@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import sqlite3
@@ -10,6 +12,7 @@ from typing import Any, Dict, Optional
 import discord
 from discord.ext import commands, tasks
 from elbow_helper.infrastructure.discord.interactions import deny
+from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
 from elbow_helper.infrastructure.discord.interactions import fail
 from elbow_helper.configuration.channels import REC_ROOM
 from elbow_helper.configuration.channels import TRIAL_LIST
@@ -20,6 +23,7 @@ from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
 
 from .config import TRIAL_DAYS_DEFAULT
+from .config import TRIAL_ENDED_THUMBNAIL
 from .config import TRIAL_RESOLVED_REMINDER_RETENTION_HOURS
 from .config import TRIAL_TICKET_PREFIXES_END
 from .config import TRIAL_TICKET_PREFIXES_START
@@ -130,37 +134,64 @@ class TrialMixin:
         return embed
 
 
+    async def _application_emoji(self, name: str) -> str | None:
+        if not callable(getattr(self.bot, "fetch_application_emojis", None)):
+            return None
+        catalog = await get_application_emoji_provider(self.bot).get(required_names=(name,))
+        return catalog.get(name)
+
+    def _trial_ended_picture(self, embed: discord.Embed) -> discord.File | None:
+        """Open the trial-ended picture to send with the reminder and show it as the embed's thumbnail."""
+        try:
+            picture = discord.File(self.bot.paths.avatar_directory / TRIAL_ENDED_THUMBNAIL,
+                                   filename=TRIAL_ENDED_THUMBNAIL)
+        except OSError as exc:
+            self.logger.warning("Thumbnail %s not attached: %s", TRIAL_ENDED_THUMBNAIL, exc)
+            return None
+        embed.set_thumbnail(url=f"attachment://{TRIAL_ENDED_THUMBNAIL}")
+        return picture
+
     def _build_trial_reminder_embed(
         self,
         ticket_channel_id: int,
         applicant_id: int,
         *,
+        days: Optional[int] = None,
         resolved_by_id: Optional[int] = None,
         resolved_at_ts: Optional[int] = None,
+        health_report: list[str] | tuple[str, ...] = (),
     ) -> discord.Embed:
         """Build the expired-trial reminder embed shown to recruiters."""
         is_resolved = bool(resolved_by_id and resolved_at_ts)
         embed = discord.Embed(
             title="Trial Ended",
-            color=discord.Color(DEFAULT_EMBED_COLOR_HEX) if not is_resolved else discord.Color.green(),
+            color=discord.Color(0x6BDC52) if is_resolved else discord.Color(DEFAULT_EMBED_COLOR_HEX),
         )
         guild = self.bot.get_guild(GUILD_ID)
         applicant_member = guild.get_member(applicant_id) if guild else None
-        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
-        embed.add_field(name="Ticket", value=f"<#{ticket_channel_id}>", inline=False)
-        embed.add_field(
-            name="Applicant",
-            value=self._mention_with_nickname(applicant_member, applicant_id),
-            inline=False,
-        )
-        if is_resolved and resolved_by_id and resolved_at_ts:
-            resolver_member = guild.get_member(resolved_by_id) if guild else None
-            embed.add_field(
-                name="Ended by",
-                value=self._mention_with_nickname(resolver_member, resolved_by_id),
-                inline=False,
+        if applicant_member:
+            embed.set_author(
+                name=applicant_member.nick or applicant_member.display_name,
+                icon_url=applicant_member.display_avatar.replace(size=64).url,
             )
-            embed.add_field(name="Ended", value=f"<t:{resolved_at_ts}:R>", inline=False)
+        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
+        top_fields = [
+            ("Applicant", f"<@{applicant_id}>\n\u200b"),
+            ("Ticket", f"<#{ticket_channel_id}>"),
+        ]
+        if isinstance(days, int):
+            top_fields.append(("Duration", f"📆 {days} day{'' if days == 1 else 's'}"))
+        top_fields.extend(("Trial Activity", value) for value in health_report)
+        name, value = top_fields[-1]
+        top_fields[-1] = (name, value + "\n\u200b")
+        for name, value in top_fields:
+            embed.add_field(name=name, value=value, inline=False)
+        if is_resolved:
+            resolver_member = guild.get_member(resolved_by_id) if guild else None
+            ended_by = (f"<@{resolved_by_id}>" if resolver_member is None
+                        else resolver_member.nick or resolver_member.display_name)
+            embed.add_field(name="Ended By", value=f"👤 {ended_by}", inline=False)
+            embed.add_field(name="Date Ended", value=f"🗓️ <t:{resolved_at_ts}:D>\n\u200b", inline=False)
             embed.add_field(
                 name="Status",
                 value="Follow-up sent. Waiting for the applicant's reply.",
@@ -210,18 +241,24 @@ class TrialMixin:
         if not message:
             return
 
+        reminder = await self._get_trial_reminder_entry(ticket_channel_id) or {}
         resolved_embed = self._build_trial_reminder_embed(
             ticket_channel_id=ticket_channel_id,
             applicant_id=applicant_id,
+            days=reminder.get("days"),
             resolved_by_id=resolver_id,
             resolved_at_ts=resolved_at_ts,
+            health_report=reminder.get("health_report") or (),
         )
+        picture = self._trial_ended_picture(resolved_embed) if resolver_id else None
         disabled_view = PersistentEndTrialView(ticket_channel_id, applicant_id)
         for item in disabled_view.children:
             item.disabled = True
 
+        # Editing with attachments replaces the list, so the reminder's spreadsheets are passed back in.
+        edit_kwargs = {"attachments": [*message.attachments, picture]} if picture else {}
         try:
-            await message.edit(content=None, embed=resolved_embed, view=disabled_view)
+            await message.edit(content=None, embed=resolved_embed, view=disabled_view, **edit_kwargs)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
             self.logger.warning(
                 "Could not update resolved trial reminder message %s for ticket %s: %s",
@@ -600,6 +637,62 @@ class TrialMixin:
             await self.recruitment_state.change(edit)
 
 
+    async def _trial_health_reports(
+        self, info: Dict[str, Any],
+    ) -> tuple[list[str], list[tuple[str, bytes]]]:
+        """Report lines for accounts with a Google Sheet, and workbooks for accounts without one."""
+        applicant_id = info.get("applicant_id", 0)
+        try:
+            links = await asyncio.to_thread(self.account_links.get_links_for_user, applicant_id)
+        except Exception:
+            self.logger.exception("Could not load linked accounts for applicant %s", applicant_id)
+            return [], []
+        if not links:
+            self.logger.info("No linked accounts for applicant %s; trial reminder has no health report", applicant_id)
+            return [], []
+        clan_health = self.bot.get_cog("ClanHealth")
+        if clan_health is None:
+            self.logger.warning("Trial health reports skipped: ClanHealth cog is not loaded")
+            return [], []
+        start_dt = datetime.fromisoformat(info["start"]).replace(tzinfo=timezone.utc)
+        days = int(info.get("days", TRIAL_DAYS_DEFAULT))
+        lines: list[str] = []
+        files: list[tuple[str, bytes]] = []
+        for link in links:
+            player_tag = link.get("player_tag")
+            try:
+                export = await clan_health.trial_player_health_export(player_tag, start_dt, days)
+                if export is None:
+                    self.logger.info("No health data for account %s; trial reminder has no report for it", player_tag)
+                    continue
+                if export.google_link:
+                    name = str(link.get("player_name_last_seen") or "").strip() or player_tag
+                    lines.append(f"[{discord.utils.escape_markdown(name)}]({export.google_link})")
+                elif export.workbook_data:
+                    files.append((export.workbook_name, export.workbook_data))
+            except Exception:
+                self.logger.exception("Could not build trial health report for account %s", player_tag)
+        return lines, files
+
+    @staticmethod
+    def _health_report_fields(lines: list[str], blank_emoji: str | None) -> list[str]:
+        """Pack account lines into Trial Activity values, leaving room for the gap after the last field."""
+        continuation = f"{blank_emoji} " if blank_emoji else ""
+        fields: list[str] = []
+        current = ""
+        for index, line in enumerate(lines):
+            entry = f"{'📊 ' if index == 0 else continuation}{line}"
+            candidate = f"{current}\n{entry}" if current else entry
+            if len(candidate) > 1022 and current:
+                fields.append(current)
+                current = entry
+            else:
+                current = candidate
+        if current:
+            fields.append(current)
+        return fields
+
+
     @tasks.loop(minutes=60)
     async def check_expired_trials(self):
         """Hourly sweep to identify trials past their duration and notify staff."""
@@ -623,6 +716,14 @@ class TrialMixin:
 
         for ticket_id, info in expired:
             try:
+                # Health data is built before any lock is taken; reminders that already exist skip it.
+                health_fields: list[str] = []
+                health_files: list[tuple[str, bytes]] = []
+                if not isinstance(self.recruitment_state.reminders().get(str(ticket_id)), dict):
+                    health_lines, health_files = await self._trial_health_reports(info)
+                    health_fields = self._health_report_fields(
+                        health_lines, await self._application_emoji("blank"),
+                    )
                 async with self._trial_lock:
                     trial_key = str(ticket_id)
                     if self.recruitment_state.trials().get(trial_key) != info:
@@ -655,16 +756,25 @@ class TrialMixin:
                     async with self._reminder_lock:
                         reminder_entry = self.recruitment_state.reminders().get(trial_key)
                         if not isinstance(reminder_entry, dict):
-                            mentions = " ".join(f"<@&{rid}>" for rid in RECRUITERS)
-                            mention_prefix = f"{mentions} " if mentions else ""
                             reminder_embed = self._build_trial_reminder_embed(
                                 ticket_id,
                                 applicant_id,
+                                days=int(info.get("days", TRIAL_DAYS_DEFAULT)),
+                                health_report=health_fields,
                             )
+                            if len(health_files) > 10:
+                                self.logger.warning(
+                                    "Trial reminder for ticket %s attaches only 10 of %s health workbooks",
+                                    ticket_id, len(health_files),
+                                )
+                            files = [discord.File(io.BytesIO(data), filename=name)
+                                     for name, data in health_files[:10]]
                             reminder_msg = await reminder_channel.send(
-                                f"{mention_prefix}Trial period ended for {ticket_channel.mention}.",
+                                f"@here Trial period ended for {ticket_channel.mention}.",
                                 embed=reminder_embed,
                                 view=PersistentEndTrialView(ticket_id, applicant_id),
+                                allowed_mentions=discord.AllowedMentions(everyone=True),
+                                **({"files": files} if files else {}),
                             )
                             entry = {
                                 "channel_id": reminder_channel.id,
@@ -675,6 +785,8 @@ class TrialMixin:
                                 "resolved_by": None,
                                 # The follow-up belongs to the trial's case.
                                 "_case_started_at": trial_started_at(info),
+                                "days": int(info.get("days", TRIAL_DAYS_DEFAULT)),
+                                "health_report": health_fields,
                             }
                             def add_reminder(state):
                                 state["reminders"][trial_key] = entry

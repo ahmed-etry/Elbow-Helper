@@ -15,6 +15,7 @@ data/
   appearance/avatar.gif
   appearance/join.webp
   appearance/leave.webp
+  appearance/trial_puddle.webp
   appearance/hib_vine_heart.webp
   appearance/hib_pekka.webp
   appearance/hib_pig.webp
@@ -51,6 +52,7 @@ data/
 | `settings/health-defaults.json` | Hand-edited health-report defaults. Anything missing uses the values built into the code. |
 | `appearance/avatar.gif` | The bot's profile image. The bot uploads it again when the file changes. |
 | `appearance/join.webp`, `appearance/leave.webp` | Pictures on join and leave posts. |
+| `appearance/trial_puddle.webp` | Picture on a trial's reminder once the trial is ended. |
 | `appearance/hib_vine_heart.webp`, `appearance/hib_pekka.webp`, `appearance/hib_pig.webp` | Pictures on hibernation posts, one for each post. |
 | `appearance/inv_golem.webp`, `appearance/inv_golem_heart.webp` | Pictures on inventories, one picked each time. |
 | `appearance/ach_king.webp` | Picture on /achievements and on achievement unlock posts. |

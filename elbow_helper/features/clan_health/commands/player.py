@@ -290,6 +290,28 @@ class ClanHealthPlayerCommandMixin:
             "complete", export=export, season_key=selected.season_key,
         )
 
+    async def trial_player_health_export(
+        self, player_tag: str, start: datetime, days: int,
+    ) -> PreparedHealthExport | None:
+        """Health export for one account over a trial of days days from start (UTC-aware); None if no data."""
+        end = start + timedelta(days=days)
+        window_label = "Last 1 day" if days == 1 else f"Last {days} days"
+        report = await self.build_player_health_export(
+            player_tag=player_tag,
+            season_key=f"last {days}d",
+            trend_season_key=_latest_completed_season_key(datetime.now(UTC)),
+            cycle_start=start, cycle_end=end,
+            window_label=window_label,
+        )
+        if report is None:
+            return None
+        return await self.prepare_health_export(
+            workbook_name=report.workbook_name,
+            workbook_title=report.workbook_title,
+            summary_lines=report.summary_lines,
+            sheets=report.sheets,
+        )
+
     def _player_row(self, player_tag: str, cycle_start: datetime, cycle_end: datetime,
                     stays: List[Dict[str, Any]] | None = None) -> Dict[str, Any] | None:
         """The account's health row for the window, worked out from the family record; None if it knows nothing."""
