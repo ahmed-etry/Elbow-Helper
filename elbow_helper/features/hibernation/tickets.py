@@ -647,12 +647,17 @@ class HibernationTicketMixin:
             LOGGER.warning("Could not resolve ticket owner from topic for channel %s during close.", channel_id)
 
         try:
-            transcript = await chat_exporter.export(
-                channel,
-                tz_info="UTC",
-                military_time=True,
-                bot=self.bot,
-            )
+            try:
+                transcript = await chat_exporter.export(
+                    channel,
+                    tz_info="UTC",
+                    military_time=True,
+                    bot=self.bot,
+                    raise_exceptions=True,
+                )
+            except Exception:
+                LOGGER.exception("Transcript export failed for reactivation ticket %s", channel_id)
+                transcript = None
             if transcript is None:
                 try:
                     await transcript_status_message.edit(

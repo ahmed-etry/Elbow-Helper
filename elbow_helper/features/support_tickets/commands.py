@@ -278,7 +278,11 @@ class SupportCommandMixin:
             else:
                 LOGGER.warning("Could not resolve support ticket owner for channel %s during close.", channel.id)
 
-            transcript = await chat_exporter.export(channel, limit=None, tz_info="UTC")
+            try:
+                transcript = await chat_exporter.export(channel, limit=None, tz_info="UTC", raise_exceptions=True)
+            except Exception:
+                LOGGER.exception("Transcript export failed for support ticket %s", channel.id)
+                transcript = None
             if transcript is None:
                 await transcript_status_message.edit(
                     embed=build_status_embed("Transcript Couldn't Be Saved", discord.Color.red())
