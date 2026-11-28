@@ -326,8 +326,8 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
         path="/finalize",
         summary="End a recruit's trial and give them full member access.",
         details=(
-            "Ends the recruit's trial, replaces trial access with member access, updates the ticket, "
-            "and posts the trial-ending message."
+            "Ends the recruit's trial, replaces trial access with member access, and updates the ticket. "
+            "After 24 hours the ticket's transcript is saved and the channel is deleted."
         ),
         category=CAT_RECRUITMENT,
         visible_to=RECRUITERS | CORE,

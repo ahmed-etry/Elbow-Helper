@@ -49,13 +49,6 @@ CHECKUP_TEMPLATE = (
     "{additional_notes}"
 )
 
-FINALIZE_TEMPLATE = (
-    "Great to hear, {user_mention} 😄\n"
-    "Your trial is complete, and you now have full member access to the server "
-    "<:pray:1209861423963045928>"
-    "{additional_notes}"
-)
-
 RARE_STATEMENTS = {
     "under16": (
         "{user} Sadly your account might be listed as being under 16. Due to this, "

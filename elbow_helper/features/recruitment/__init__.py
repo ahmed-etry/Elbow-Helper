@@ -1,5 +1,6 @@
 import discord
 from elbow_helper.configuration.guild import GUILD_ID
+from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 
 from .cog import Recruitment
 from .state import RecruitmentState
@@ -15,6 +16,7 @@ async def setup(bot) -> None:
         raise RuntimeError(
             "Recruitment requires AccountLinks and Achievements"
         )
+    bot.add_view(TranscriptLinkPromptView("recruitment_transcript_link"))
     await bot.add_cog(
         Recruitment(
             bot,

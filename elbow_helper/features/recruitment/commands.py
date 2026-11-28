@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Awaitable
 from collections.abc import Callable
 import sqlite3
+import time
 from typing import Optional
 
 import discord
@@ -18,6 +19,7 @@ from elbow_helper.configuration.channels import GET_STARTED_CHANNEL
 from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.channels import SELF_ROLES
 from elbow_helper.configuration.channels import SERVER_RULES
+from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.clans import CLAN_INFO_BOARDS
 from elbow_helper.configuration.roles import AGE_ROLE_IDS
 from elbow_helper.configuration.roles import ALLIANCE_MEMBER_ROLE_ID
@@ -33,6 +35,7 @@ from elbow_helper.domain.player_tags import parse_player_tag_list
 
 from .config import DECLINED_TICKET_PREFIXES
 from .config import TICKET_ACCEPTED
+from .config import TICKET_CLOSE_DELAY_SECONDS
 from .config import TICKET_TRIAL_ENDED
 from .config import TRIAL_DAYS_DEFAULT
 from .helpers import rename_ticket
@@ -40,11 +43,11 @@ from .helpers import new_ticket_name
 from .statements import ACCEPT_TEMPLATE
 from .statements import CHECKUP_TEMPLATE
 from .statements import DECLINE_TEMPLATE
-from .statements import FINALIZE_TEMPLATE
 from .statements import RARE_STATEMENTS
 from .state import decision_event
 from .trials import TrialStartResult
 from .views import AcceptConfirmationView
+from .views import FinalizeConfirmationView
 
 MAX_NICKNAME_LENGTH = 32
 
@@ -62,7 +65,7 @@ RARE_STATEMENT_CHOICES = [
 class RecruitmentCommandMixin:
     async def record_decision(self, kind: str, channel_id: int, applicant_id: int, *,
                               actor_id: int | None, via: str, detail: dict | None = None) -> None:
-        """Keep the decision's history once its message is out; a failed save never undoes it."""
+        """Keep the decision's history once the decision is applied; a failed save never undoes it."""
         try:
             await self.recruitment_state.record_event(decision_event(
                 kind, channel_id, applicant_id, actor_id=actor_id, via=via, detail=detail))
@@ -71,8 +74,7 @@ class RecruitmentCommandMixin:
 
     def prepare_finalize(self, applicant: discord.Member,
                          channel: discord.TextChannel | None,
-                         guild: discord.Guild,
-                         additional_notes: str | None = None) -> dict[str, object]:
+                         guild: discord.Guild) -> dict[str, object]:
         if not isinstance(channel, discord.TextChannel):
             return {"issue": "Run this command in a server text channel."}
         current_name = channel.name
@@ -85,28 +87,33 @@ class RecruitmentCommandMixin:
         remove_roles = (trial_role,) if trial_role and trial_role in applicant.roles else ()
         add_roles = tuple(role for role in (member_role, alliance_role)
                           if role and role not in applicant.roles)
-        notes = f"\n\n**Additional Notes:**\n{additional_notes}" if additional_notes else ""
-        message = FINALIZE_TEMPLATE.format(
-            user_mention=applicant.mention, additional_notes=notes,
-        )
         return {"issue": None, "applicant": applicant, "channel": channel,
                 "old_name": current_name, "new_name": new_name,
                 "remove_roles": remove_roles, "add_roles": add_roles,
-                "message": message}
+                "closes_ticket": channel.category_id == RECRUITMENT_TICKET_CATEGORY}
+
+    def _build_finalize_confirmation_embed(self, prepared: dict[str, object]) -> discord.Embed:
+        embed = discord.Embed(
+            title="Confirm Trial Finalization",
+            color=discord.Color.blurple(),
+        )
+        embed.add_field(name="Recruit", value=prepared["applicant"].mention, inline=True)
+        embed.add_field(name="Ticket", value=prepared["channel"].mention, inline=True)
+        if prepared["old_name"] != prepared["new_name"]:
+            embed.add_field(name="New Ticket Name", value=prepared["new_name"], inline=False)
+        if prepared["closes_ticket"]:
+            embed.add_field(
+                name="After 24 Hours",
+                value=f"Transcript saved in <#{TICKETS_LOG}> and ticket deleted",
+                inline=False,
+            )
+        return embed
 
     async def post_finalize(self, prepared: dict[str, object], *, actor_id: int | None = None,
                             via: str = "command") -> str:
         applicant = prepared["applicant"]
         channel = prepared["channel"]
         new_name = prepared["new_name"]
-        name_changed = False
-        rename_failed = False
-        try:
-            if new_name != channel.name:
-                await channel.edit(name=new_name)
-                name_changed = True
-        except discord.Forbidden:
-            rename_failed = True
         roles_changed: list[str] = []
         role_update_failed = False
         try:
@@ -118,24 +125,86 @@ class RecruitmentCommandMixin:
                 roles_changed.append(f"Added {role.name}")
         except discord.Forbidden:
             role_update_failed = True
-        await channel.send(prepared["message"])
         await self.record_decision("finalized", channel.id, applicant.id, actor_id=actor_id, via=via)
         # A finalized member's trial-end reminder is done, as if its button had been pressed.
         await self._mark_trial_reminder_resolved(
             ticket_channel_id=channel.id, applicant_id=applicant.id, resolver_id=actor_id, via=via)
+        closure_due_at = None
+        closure_warning = None
+        if prepared["closes_ticket"]:
+            try:
+                closure_due_at = await self.schedule_ticket_closure(channel.id, applicant.id)
+            except (OSError, sqlite3.Error):
+                self.logger.exception("Ticket closure was not scheduled for ticket %s", channel.id)
+                closure_warning = "Couldn't schedule the transcript and channel deletion."
+        # Discord rate-limits renames, so this runs last; the rest of the trial is already saved.
+        name_changed = False
+        rename_failed = False
+        try:
+            if new_name != channel.name:
+                await channel.edit(name=new_name)
+                name_changed = True
+        except discord.Forbidden:
+            rename_failed = True
         lines = [f"Completed {applicant.display_name}'s trial."]
         if name_changed:
             lines.append(f"Renamed the channel to {new_name}.")
         if roles_changed:
             lines.append(f"Updated roles: {', '.join(roles_changed)}.")
-        lines.append(f"Sent to {channel.mention}.")
+        if closure_due_at is not None:
+            lines.append(f"The transcript will be saved and the channel deleted <t:{closure_due_at}:R>.")
         if rename_failed:
             lines.append("Couldn't rename the channel — check permissions.")
         if role_update_failed:
             lines.append("Couldn't update roles — check permissions.")
+        if closure_warning:
+            lines.append(closure_warning)
         return "\n".join(lines)
 
-    def prepare_decline(self, applicant: discord.Member,
+    async def schedule_ticket_closure(self, channel_id: int, applicant_id: int) -> int:
+        """Save the ticket to close after its delay; finalizing again replaces the entry, so its transcript is saved again."""
+        due_at = int(time.time()) + TICKET_CLOSE_DELAY_SECONDS
+
+        def edit(state):
+            state.setdefault("closures", {})[str(channel_id)] = {
+                "applicant_id": applicant_id, "due_at": due_at,
+            }
+            return ()
+        await self.recruitment_state.change(edit)
+        return due_at
+
+    async def complete_finalize_confirmation(
+        self,
+        interaction: discord.Interaction,
+        payload: dict[str, object],
+    ) -> None:
+        guild = interaction.guild
+        applicant_id = int(payload["applicant_id"])
+        applicant = guild.get_member(applicant_id)
+        if applicant is None:
+            try:
+                applicant = await guild.fetch_member(applicant_id)
+            except discord.NotFound:
+                await warn(interaction, "That applicant is no longer in the server.")
+                return
+        channel = self.bot.get_channel(int(payload["channel_id"]))
+        try:
+            prepared = self.prepare_finalize(applicant, channel, guild)
+            if prepared["issue"]:
+                await warn(interaction, prepared["issue"])
+                return
+            confirmation = await self.post_finalize(prepared, actor_id=interaction.user.id)
+            await interaction.followup.send(confirmation, ephemeral=True)
+        except (discord.Forbidden, discord.HTTPException, RuntimeError, TypeError, ValueError):
+            self.logger.exception(
+                "finalize confirmation failed: invoker=%s target=%s channel=%s",
+                interaction.user.id,
+                applicant_id,
+                payload.get("channel_id"),
+            )
+            await fail(interaction)
+
+    async def prepare_decline(self, applicant: discord.Member,
                         channel: discord.TextChannel | None,
                         additional_notes: str | None = None) -> dict[str, object]:
         if not isinstance(channel, discord.TextChannel):
@@ -931,14 +1000,12 @@ class RecruitmentCommandMixin:
     @app_commands.describe(
         applicant="Recruit whose trial is ending.",
         channel="Trial ticket to update. Leave empty to use this channel.",
-        additional_notes="Extra note to include in the trial-ending message."
     )
     async def finalize_applicant(
         self,
         interaction: discord.Interaction,
         applicant: discord.Member,
         channel: Optional[discord.TextChannel] = None,
-        additional_notes: Optional[str] = None
     ):
         """Finalize an applicant's trial and update channel status"""
         
@@ -951,13 +1018,23 @@ class RecruitmentCommandMixin:
         try:
             prepared = self.prepare_finalize(
                 applicant, channel or interaction.channel,
-                interaction.guild, additional_notes,
+                interaction.guild,
             )
             if prepared["issue"]:
                 await interaction.followup.send(prepared["issue"], ephemeral=True)
                 return
-            confirmation = await self.post_finalize(prepared, actor_id=interaction.user.id)
-            await interaction.followup.send(confirmation, ephemeral=True)
+            view = FinalizeConfirmationView(
+                self,
+                payload={
+                    "applicant_id": applicant.id,
+                    "channel_id": prepared["channel"].id,
+                },
+            )
+            message = await interaction.followup.send(
+                embed=self._build_finalize_confirmation_embed(prepared), view=view, ephemeral=True, wait=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            view.bind_message(message)
 
         except (discord.Forbidden, discord.HTTPException, RuntimeError, TypeError, ValueError):
             self.logger.exception(

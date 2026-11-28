@@ -15,7 +15,7 @@ WORKFLOW = "recruitment"
 
 
 def default_state():
-    return {part: {} for part in ("trials", "reminders", "ticket_activity", "ai_messages")}
+    return {part: {} for part in ("trials", "reminders", "ticket_activity", "ai_messages", "closures")}
 
 
 def parse_ticket_activity(data: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
@@ -143,6 +143,10 @@ class RecruitmentState:
 
     def ai_messages(self) -> Dict[str, Dict[str, Any]]:
         return deepcopy(self.state["ai_messages"])
+
+    def closures(self) -> Dict[str, Dict[str, Any]]:
+        # Older saved state has no closures part until one is scheduled.
+        return deepcopy(self.state.get("closures", {}))
 
     async def startup(self):
         async with self._lock:

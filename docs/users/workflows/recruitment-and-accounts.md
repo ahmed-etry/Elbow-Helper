@@ -15,7 +15,7 @@
    period is over. If recruiters are ready to keep the recruit, ending the
    trial asks the recruit whether they want to stay and how it went.
 6. After the recruit confirms, `/finalize` completes their setup and gives them
-   full member access.
+   full member access. The ticket's transcript is saved and the channel deleted 24 hours later.
 
 ## Account links
 

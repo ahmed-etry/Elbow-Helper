@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
+import chat_exporter
 import discord
 from discord.ext import commands, tasks
 from elbow_helper.infrastructure.discord.channel_ordering import reorder_ticket_channels
 from elbow_helper.infrastructure.discord.temporary_errors import is_temporary_discord_error
+from elbow_helper.infrastructure.discord.transcript_participants import transcript_participants
+from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 from elbow_helper.configuration.channels import REC_ROOM
 from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
+from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.roles import RECRUITERS
+from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 
 from .config import REMINDER_HOURS
 from .config import TICKET_BASE_PREFIX
@@ -306,3 +313,138 @@ class TicketMixin:
     @cleanup_old_ticket_reminders.before_loop
     async def before_cleanup_old_ticket_reminders(self):
         await self.bot.wait_until_ready()
+
+
+    @tasks.loop(minutes=15)
+    async def close_finalized_tickets(self):
+        """Save and delete each finalized ticket once its delay has passed."""
+        now = int(time.time())
+        for channel_id, entry in self._due_closures(now):
+            try:
+                await self._close_finalized_ticket(channel_id, entry)
+            except Exception:
+                self.logger.exception("Finalized ticket %s was not closed; it will be retried", channel_id)
+
+    @close_finalized_tickets.before_loop
+    async def before_close_finalized_tickets(self):
+        await self.bot.wait_until_ready()
+
+    def _due_closures(self, now: int) -> list[tuple[int, dict]]:
+        due = []
+        for key, entry in self.recruitment_state.closures().items():
+            try:
+                if int(entry["due_at"]) <= now:
+                    due.append((int(key), dict(entry)))
+            except (KeyError, TypeError, ValueError):
+                self.logger.warning("Skipping invalid finalized ticket entry %s", key)
+        return due
+
+    async def _close_finalized_ticket(self, channel_id: int, entry: dict) -> None:
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except discord.NotFound:
+                await self._finish_closure(channel_id, entry)
+                return
+        if not isinstance(channel, discord.TextChannel):
+            self.logger.warning("Finalized ticket %s is not a text channel; dropping it", channel_id)
+            await self._finish_closure(channel_id, entry)
+            return
+        if entry.get("log_message_id") is None:
+            log_message_id = await self._post_closure_transcript(channel, entry)
+            if log_message_id is None:
+                return
+            # Saved before the delete, so a failed delete retries without posting the transcript again.
+            if not await self._update_closure(channel_id, entry, {"log_message_id": log_message_id}):
+                return
+            entry = {**entry, "log_message_id": log_message_id}
+        try:
+            await channel.delete(reason="Trial finalized")
+        except discord.NotFound:
+            pass
+        await self._finish_closure(channel_id, entry)
+
+    async def _post_closure_transcript(self, channel: discord.TextChannel, entry: dict) -> int | None:
+        """Post the transcript file to the ticket log; None means nothing was posted and the entry stays."""
+        guild = channel.guild
+        try:
+            transcript = await chat_exporter.export(
+                channel,
+                tz_info="UTC",
+                military_time=True,
+                bot=self.bot,
+                raise_exceptions=True,
+            )
+        except Exception:
+            self.logger.exception("Transcript export failed for finalized ticket %s", channel.id)
+            return None
+        if not transcript:
+            self.logger.warning("Transcript export was empty for finalized ticket %s", channel.id)
+            return None
+        transcript_bytes = transcript.encode()
+        if len(transcript_bytes) > guild.filesize_limit:
+            self.logger.warning(
+                "Transcript for finalized ticket %s is too large to upload (%s bytes)",
+                channel.id, len(transcript_bytes),
+            )
+            return None
+        log_channel = guild.get_channel(TICKETS_LOG)
+        if log_channel is None:
+            self.logger.warning("Ticket log %s not found; finalized ticket %s kept", TICKETS_LOG, channel.id)
+            return None
+
+        messages = [message async for message in channel.history(limit=1000)]
+        _, participant_summary = transcript_participants(messages)
+        applicant_id = int(entry["applicant_id"])
+        applicant = await self._closure_applicant(guild, applicant_id)
+        embed = discord.Embed(color=discord.Color(DEFAULT_EMBED_COLOR_HEX))
+        if applicant is not None:
+            embed.set_author(name=applicant.display_name, icon_url=applicant.display_avatar.url)
+        else:
+            embed.set_author(name="Unknown Ticket Owner")
+        embed.add_field(name="Ticket Owner", value=f"<@{applicant_id}>", inline=True)
+        embed.add_field(name="Ticket Name", value=channel.name, inline=True)
+        embed.add_field(name="Messages", value=str(len(messages)), inline=True)
+        embed.add_field(name="Participants", value=participant_summary, inline=True)
+        embed.set_footer(text="Ticket closed • Recruitment Ticket")
+        transcript_file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.html")
+        sent = await log_channel.send(
+            embed=embed,
+            file=transcript_file,
+            view=TranscriptLinkPromptView("recruitment_transcript_link"),
+        )
+        return sent.id
+
+    async def _closure_applicant(self, guild: discord.Guild, applicant_id: int):
+        member = guild.get_member(applicant_id)
+        if member is not None:
+            return member
+        try:
+            return await guild.fetch_member(applicant_id)
+        except discord.NotFound:
+            return None
+
+    async def _update_closure(self, channel_id: int, entry: dict, values: dict) -> bool:
+        """Update the entry only while it is still the one that was due; False means it was rescheduled."""
+        key = str(channel_id)
+
+        def edit(state):
+            current = state.get("closures", {}).get(key)
+            if not isinstance(current, dict) or current.get("due_at") != entry["due_at"]:
+                return None
+            current.update(values)
+            return ()
+        return await self.recruitment_state.change(edit)
+
+    async def _finish_closure(self, channel_id: int, entry: dict) -> None:
+        key = str(channel_id)
+
+        def edit(state):
+            closures = state.get("closures", {})
+            current = closures.get(key)
+            if not isinstance(current, dict) or current.get("due_at") != entry.get("due_at"):
+                return None
+            del closures[key]
+            return ()
+        await self.recruitment_state.change(edit)

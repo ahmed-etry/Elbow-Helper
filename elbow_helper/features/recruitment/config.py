@@ -15,6 +15,7 @@ TRIAL_RESOLVED_REMINDER_RETENTION_HOURS = 12
 TRIAL_ENDED_THUMBNAIL = "trial_puddle.webp"
 REMINDER_HOURS = 18
 APPLICANT_AI_CLEANUP_HOURS = 12
+TICKET_CLOSE_DELAY_SECONDS = 24 * 60 * 60
 
 # Each status is the emoji at the front of a recruitment ticket channel name.
 TICKET_OPEN = "🚧"

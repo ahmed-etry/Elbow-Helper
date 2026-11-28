@@ -9,10 +9,12 @@ from typing import Any
 
 import discord
 
+from elbow_helper.agent.discord_actions.management import guard
 from elbow_helper.agent.discord_actions.safety import check_member, check_bot_post_access, check_role, resolve_channel, resolve_member
+from elbow_helper.configuration.channels import TICKETS_LOG
 
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
-from elbow_helper.agent.conversation.wording import ACTION_RECSTATEMENT_LABEL, ACTION_RECSTATEMENT_LINE, ACTION_CHECKUP_LABEL, ACTION_CHECKUP_LINE, ACTION_DECLINE_LABEL, ACTION_DECLINE_LINE, ACTION_TICKET_RENAME, ACTION_DECLINE_RENAME_SKIP, ACTION_FINALIZE_LABEL, ACTION_FINALIZE_LINE, ACTION_ROLE_ADD_LINE, ACTION_ROLE_REMOVE_LINE, ACTION_ACCEPT_ACCOUNT, ACTION_ACCEPT_ACCOUNT_OLD, ACTION_ACCEPT_ACHIEVEMENT, ACTION_ACCEPT_LABEL, ACTION_ACCEPT_LINE, ACTION_ACCEPT_NICKNAME, ACTION_ACCEPT_WARNING, ACTION_ACCEPT_NO_LINK, ACTION_ACCEPT_ROLE_MISSING
+from elbow_helper.agent.conversation.wording import ACTION_RECSTATEMENT_LABEL, ACTION_RECSTATEMENT_LINE, ACTION_CHECKUP_LABEL, ACTION_CHECKUP_LINE, ACTION_DECLINE_LABEL, ACTION_DECLINE_LINE, ACTION_TICKET_RENAME, ACTION_DECLINE_RENAME_SKIP, ACTION_FINALIZE_LABEL, ACTION_FINALIZE_LINE, ACTION_FINALIZE_CLOSE_LINE, ACTION_ROLE_ADD_LINE, ACTION_ROLE_REMOVE_LINE, ACTION_ACCEPT_ACCOUNT, ACTION_ACCEPT_ACCOUNT_OLD, ACTION_ACCEPT_ACHIEVEMENT, ACTION_ACCEPT_LABEL, ACTION_ACCEPT_LINE, ACTION_ACCEPT_NICKNAME, ACTION_ACCEPT_WARNING, ACTION_ACCEPT_NO_LINK, ACTION_ACCEPT_ROLE_MISSING
 from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
 from elbow_helper.features.recruitment.commands import MAX_NICKNAME_LENGTH
@@ -208,12 +210,12 @@ async def prepare_finalize(context: Any,
     channel = await resolve_channel(
         context, values.get("channel") or context.source_message.channel.id,
     )
-    check_bot_post_access(channel, context.guild.me)
-    prepared = workflow.prepare_finalize(
-        member, channel, context.guild, values.get("additional_notes"),
-    )
+    prepared = workflow.prepare_finalize(member, channel, context.guild)
     if prepared["issue"]:
         raise ActionRefused(prepared["issue"])
+    if prepared["closes_ticket"]:
+        guard(context, channel=channel,
+              bot_permissions=("view_channel", "read_message_history", "manage_channels"))
 
     def check_roles() -> None:
         for role in (*prepared["remove_roles"], *prepared["add_roles"]):
@@ -232,9 +234,10 @@ async def prepare_finalize(context: Any,
     lines.extend(ACTION_ROLE_ADD_LINE.format(
         role=role.mention, member=member.mention,
     ) for role in prepared["add_roles"])
-    details = tuple(prepared["message"].split("\n"))
+    if prepared["closes_ticket"]:
+        lines.append(ACTION_FINALIZE_CLOSE_LINE.format(log=f"<#{TICKETS_LOG}>", channel=channel.mention))
     signature = (
-        prepared["old_name"], prepared["new_name"], prepared["message"],
+        prepared["old_name"], prepared["new_name"], prepared["closes_ticket"],
         tuple(role.id for role in prepared["remove_roles"]),
         tuple(role.id for role in prepared["add_roles"]),
     )
@@ -244,25 +247,21 @@ async def prepare_finalize(context: Any,
             live_member = await resolve_member(context.guild, member.id, fresh=True)
             check_member(live_member, context.guild.me,
                 requester=context.member, guild=context.guild)
-            check_bot_post_access(channel, context.guild.me)
             check_roles()
         except (ValueError, discord.DiscordException):
             return False
-        live = workflow.prepare_finalize(
-            live_member, channel, context.guild,
-            values.get("additional_notes"),
-        )
+        live = workflow.prepare_finalize(live_member, channel, context.guild)
         if live["issue"]:
             return False
         return signature == (
-            live["old_name"], live["new_name"], live["message"],
+            live["old_name"], live["new_name"], live["closes_ticket"],
             tuple(role.id for role in live["remove_roles"]),
             tuple(role.id for role in live["add_roles"]),
         )
 
     async def run() -> ActionOutcome:
         confirmation = await workflow.post_finalize(prepared, actor_id=context.member.id, via="agent")
-        text = f"Finalized {member.mention}'s trial and posted the decision in {channel.mention}."
+        text = f"Finalized {member.mention}'s trial in {channel.mention}."
         warnings = confirmation.partition("\n")[2]
         return ActionOutcome(
             "complete", "private", text="\n".join(filter(None, (text, warnings))),
@@ -273,8 +272,7 @@ async def prepare_finalize(context: Any,
         )
 
     return PreparedCommandChange(
-        ChangePreview(tuple(lines), recheck, summary=ACTION_FINALIZE_LABEL, details=details,
-                      message_body=slice(None)), run,
+        ChangePreview(tuple(lines), recheck, summary=ACTION_FINALIZE_LABEL), run,
     )
 
 
@@ -441,7 +439,7 @@ def recruitment_adapters() -> tuple[CommandAdapter, ...]:
             prepare=prepare_finalize, action_class=ActionClass.IRREVERSIBLE,
             entity_options=(("applicant", "discord_member"), ("channel", "discord_channel")),
             capability_name="finalize_trial",
-            tool_description="Carry out /finalize for an authorized requester to close out a recruit's trial and give them full member access.",
+            tool_description="Carry out /finalize for an authorized requester to close out a recruit's trial and give them full member access. The recruit's ticket is saved as a transcript and deleted 24 hours later.",
         ),
         CommandAdapter(
             "/accept", "confirm", run_accept,

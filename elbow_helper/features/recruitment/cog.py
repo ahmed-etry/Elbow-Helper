@@ -67,6 +67,7 @@ class Recruitment(HelperMixin, TrialMixin, TicketMixin, AIMixin, RecruitmentComm
         start_resilient_loop(self.check_inactive_tickets)
         start_resilient_loop(self.cleanup_old_ticket_reminders)
         start_resilient_loop(self.cleanup_applicant_ai)
+        start_resilient_loop(self.close_finalized_tickets)
 
     def _warn_recurring_issue(
         self,
@@ -124,6 +125,7 @@ class Recruitment(HelperMixin, TrialMixin, TicketMixin, AIMixin, RecruitmentComm
         self.check_inactive_tickets.cancel()
         self.cleanup_old_ticket_reminders.cancel()
         self.cleanup_applicant_ai.cancel()
+        self.close_finalized_tickets.cancel()
         for task in tuple(self._applicant_ticket_tasks):
             if not task.done():
                 task.cancel()
