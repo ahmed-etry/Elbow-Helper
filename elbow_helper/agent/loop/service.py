@@ -518,8 +518,8 @@ class LoopRun:
     def _stable_message(self, context):
         """What repeats for this asker in this channel; it leads the conversation so the prompt cache covers it."""
         built_by = _built_by(context)
-        return ((f"{self.audience_context}\n\n" if self.audience_context else "")
-                + (f"{self.reactions}\n" if self.reactions else "")
+        return ((f"{self.reactions}\n" if self.reactions else "")
+                + (f"{self.audience_context}\n\n" if self.audience_context else "")
                 + f"Community map: roles and channels on the server\n"
                 f"{self.holders}\n\n{self.channels}\n\n"
                 + f"Request context\n{_asker_context(context)}\n" + (f"{built_by}\n" if built_by else ""))
@@ -555,19 +555,16 @@ class LoopRun:
         # pass sends nothing, so it has no reply tool.
         self.registry = registry
         listed = {name: tool for name, tool in registry.items() if name != GIF_NAME}
-        banter = () if context.private_pass else (
-            banter_definition(registry, combo_due=context.state.reaction_combo_due),)
+        banter = () if context.private_pass else (banter_definition(registry),)
         if banter:
             recent_memes = await asyncio.to_thread(recent_meme_context, context)
             self.banter_context = "\n".join(filter(None, (recent_reaction_context(context), recent_memes)))
         tools = [PAGE_TOOL, *model_tools(listed)]
         if banter:
+            # Right after the tools every asker has, so the cached prefix covers them and this asker's own tools follow.
             shared = self.service.private_registry.keys() & listed.keys()
-            tools.insert(1 + len(shared), OFFER_TOOL)
-            tools.extend(banter)
-        # Offering a reaction combination changes only the end of the reply tool's schema, so it is not in the key.
-        keyed = [*tools[:-1], banter_definition(registry)] if banter else tools
-        fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in keyed]])
+            tools[1 + len(shared):1 + len(shared)] = [OFFER_TOOL, *banter]
+        fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
         session = self.service.model.create_agent_session(
             system_prompt=system, prompt=self._question_message(context, question, standing_scope), tools=tools,
             images=images, prior_messages=[{"role": "user", "content": self._stable_message(context)}, *prior],

@@ -11,12 +11,10 @@ SOCIAL_REPLY_NAME = "submit_social_reply"
 MEME_SEND_FIT = 4
 
 
-def social_reply_definition(registry, *, combo_due=False):
+def social_reply_definition(registry):
     forms = ["text"]
     if "react_to_request" in registry:
-        forms.append("text_reactions")
-        if combo_due:
-            forms.append("text_reaction_combo")
+        forms.extend(("text_reactions", "text_reaction_combo"))
     return AgentToolDefinition(
         SOCIAL_REPLY_NAME, "Respond to the social exchange in the persona's crude register. "
                            "A meme that lands is delivered alone, as your reply to the member you answer; "
@@ -63,13 +61,11 @@ def social_reply_definition(registry, *, combo_due=False):
                                "description": "True when this reply is directed to the named member, including an invited tease. False for a question about them."},
             "member_query": {"type": "string", "minLength": 1, "maxLength": 100,
                              "description": "Complete identity label from the request, including all supplied name parts and qualifiers."},
-            # Combo availability changes these two; keeping them last lets the
-            # static schema and meme catalogue before them stay in the prompt cache.
             "reply_form": {"type": "string", "enum": forms,
                            "description": "Choose the reactions that go on the member's message. "
                                "A combination is optional when offered; "
                                "the form and reaction count follow this exchange alone."},
-            "reactions": {"type": "array", "maxItems": 3 if combo_due else 1,
+            "reactions": {"type": "array", "maxItems": 3,
                           "description": "Empty for text; one for text_reactions; 2–3 distinct emojis for an offered text_reaction_combo. "
                                          "A celebration reaction requires a celebratory line, never a jab.",
                           "items": {"type": "string", "minLength": 1, "maxLength": 100}},
@@ -80,7 +76,7 @@ def social_reply_definition(registry, *, combo_due=False):
 
 def salvage_choice(choice, registry, *, combo_due=False):
     """Keep valid fields and shortlist entries independently."""
-    schema = social_reply_definition(registry, combo_due=combo_due).parameters
+    schema = social_reply_definition(registry).parameters
     if not isinstance(choice, dict):
         raise ValueError("Supply a social reply object.")
     fields = {name: value for name, value in choice.items()

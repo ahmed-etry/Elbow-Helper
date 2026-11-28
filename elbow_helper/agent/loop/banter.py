@@ -22,9 +22,9 @@ GIF_NAME = "find_gif"
 _UNRESOLVED_MEMBER = "Member identity could not be resolved. Ask which member without IDs."
 
 
-def banter_definition(registry, *, combo_due=False):
+def banter_definition(registry):
     """The old tool and schema; its instruction is the description, so the cached prefix holds it once."""
-    definition = social_reply_definition(registry, combo_due=combo_due)
+    definition = social_reply_definition(registry)
     return AgentToolDefinition(
         definition.name, definition.description + " " + SOCIAL_REPLY_INSTRUCTION, definition.parameters,
     )
