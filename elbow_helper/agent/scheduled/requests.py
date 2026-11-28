@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 import json
+import logging
 import time
 from typing import Any
 from uuid import uuid4
@@ -14,7 +15,10 @@ import discord
 from discord.ext import commands
 
 from elbow_helper.agent.safety.disclosure import can_show_in_dm
-from elbow_helper.agent.safety.access import AgentAccessLost
+from elbow_helper.agent.safety.access import AgentAccessLost, leadership_asker
+from elbow_helper.agent.engine.member_usage import MemberUsageLimit
+from elbow_helper.agent.engine.usage import RequestUsage
+from elbow_helper.agent.conversation.debug import OperatorDebugRecord
 
 from elbow_helper.agent.engine.models import AgentRequestContext, AgentTurnState, AgentIdentity
 from ..loop import LoopService
@@ -22,6 +26,8 @@ from ..actions.runner import AgentActionRunner
 from ..actions.outcomes import command_reply
 from .scope import within_scope
 from . import watchers
+
+LOGGER = logging.getLogger(__name__)
 
 DeliveryFunction = Callable[..., Awaitable[Any]]
 ContextFactory = Callable[["ScheduledMessage", discord.Member], AgentRequestContext]
@@ -51,6 +57,7 @@ class ScheduledResult:
     holding: bool | None = None
     completed: bool = False
     action_run: Mapping[str, Any] | None = None
+    skipped: bool = False
 
 
 class ScheduledContextFactory:
@@ -177,6 +184,8 @@ async def run_saved_request(
 async def check_watcher(
     context: AgentRequestContext,
     saved: Mapping[str, Any],
+    *,
+    service: LoopService,
 ) -> ScheduledResult:
     rule = saved["rule"]
     if rule.get("deliver_to") == "dm":
@@ -184,7 +193,15 @@ async def check_watcher(
     results = await watchers.read_current(context, rule["reads"])
     if results == saved["last_result"]:
         return ScheduledResult(last_result=results, holding=bool(saved["holding"]))
-    holds, alert = await watchers.evaluate(context, rule["condition"], results)
+    if service.transcript_archive is None or leadership_asker(context):
+        holds, alert = await watchers.evaluate(context, rule["condition"], results, RequestUsage())
+    else:
+        try:
+            holds, alert = await _evaluate_charged(context, rule, results, service)
+        except MemberUsageLimit:
+            return ScheduledResult(
+                last_result=saved["last_result"], holding=bool(saved["holding"]), skipped=True,
+            )
     started = holds and not saved["holding"]
     if started:
         await watchers.send_alert(
@@ -195,3 +212,24 @@ async def check_watcher(
         holding=holds,
         completed=bool(started and not rule.get("repeat", False)),
     )
+
+
+async def _evaluate_charged(context, rule, results, service):
+    """Judge a watcher on its owner's allowance, and record the model spend against that owner."""
+    limiter = service.member_usage
+    archive = service.transcript_archive
+    async with limiter.lock(context.guild.id, context.member.id):
+        await limiter.check(archive, context.guild.id, context.member.id,
+                            datetime.now(timezone.utc), notify=False)
+        usage = RequestUsage()
+        started = datetime.now(timezone.utc).isoformat()
+        try:
+            return await watchers.evaluate(context, rule["condition"], results, usage)
+        finally:
+            if usage.reported_rounds:
+                record = OperatorDebugRecord(question=rule["condition"], usage_started_at=started,
+                                             usage=asdict(usage))
+                try:
+                    await archive.write_member_usage(replace(context, private_pass=True), record)
+                except Exception:
+                    LOGGER.exception("Agent watcher usage archive write failed")

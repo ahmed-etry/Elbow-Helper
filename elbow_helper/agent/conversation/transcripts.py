@@ -122,19 +122,28 @@ class TranscriptArchive(ReplyReportArchiveMixin):
             self._prune_debug(connection, now)
 
     def member_usage(self, guild_id, member_id, since, until):
+        return self._usage(guild_id, since, until, member_id=member_id)
+
+    def guild_usage(self, guild_id, since, until):
+        """Every member's non-exempt usage in the guild, for the shared daily allowance."""
+        return self._usage(guild_id, since, until)
+
+    def _usage(self, guild_id, since, until, *, member_id=None):
+        member_filter = "" if member_id is None else "AND d.member_id = ?"
+        member_params = () if member_id is None else (member_id,)
         with self.connect() as connection:
-            rows = connection.execute("""WITH usage AS (
+            rows = connection.execute(f"""WITH usage AS (
                 SELECT COALESCE(json_extract(d.record_json, '$.usage_started_at'),
                                 q.created_at, d.created_at) AS ran_at,
                        json_extract(d.record_json, '$.usage') AS tokens
                 FROM operator_debug_records d
                 LEFT JOIN requests q ON q.message_id = d.request_message_id
-                WHERE d.guild_id = ? AND d.member_id = ? AND d.created_at > ?
+                WHERE d.guild_id = ? {member_filter} AND d.created_at > ?
                   AND COALESCE(json_extract(d.record_json, '$.usage_exempt'), 0) = 0
             )
             SELECT ran_at, tokens FROM usage
             WHERE tokens IS NOT NULL AND ran_at > ? AND ran_at <= ? ORDER BY ran_at
-            """, (guild_id, member_id, since.isoformat(), since.isoformat(), until.isoformat())).fetchall()
+            """, (guild_id, *member_params, since.isoformat(), since.isoformat(), until.isoformat())).fetchall()
         return [(at, json.loads(usage)) for at, usage in rows]
 
     @staticmethod

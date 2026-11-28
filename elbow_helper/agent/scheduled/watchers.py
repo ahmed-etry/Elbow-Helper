@@ -18,6 +18,7 @@ from elbow_helper.agent.engine.prompts import WATCHER_SYSTEM_PROMPT
 from elbow_helper.agent.conversation.text import chunk_response
 from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.safety.disclosure import can_show
+from ..engine.usage import RequestUsage
 from elbow_helper.agent.engine.prompts import WATCHER_CONTINUATION_INSTRUCTION
 
 LOGGER = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ def comparison_data(payload):
     return {key: value for key, value in payload.items() if key not in metadata}
 
 
-async def evaluate(context, condition: str, results):
+async def evaluate(context, condition: str, results, usage: RequestUsage):
     prompt = json.dumps(
         {"condition": condition, "results": results}, ensure_ascii=False, default=str
     )
@@ -81,6 +82,7 @@ async def evaluate(context, condition: str, results):
         raise AgentUnavailableError("The AI backend is not configured")
     content = ""
     for attempt in range(2):
+        usage.attempted_rounds += 1
         try:
             async with asyncio.timeout_at(context.deadline_monotonic):
                 step = await session.advance(
@@ -97,6 +99,7 @@ async def evaluate(context, condition: str, results):
             raise AgentOutOfCreditError("Watcher AI service is out of credit") from error
         except TextGenerationError as error:
             raise AgentUnavailableError("Watcher AI service is unavailable") from error
+        usage.observe(step.usage)
         content += step.content
         if not step.output_limit_reached:
             break

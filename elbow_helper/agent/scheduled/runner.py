@@ -318,7 +318,7 @@ class ScheduledRunner:
                         and result.action_run["status"] != "completed"):
                     failure = ACTION_STANDING_RUN_FAILED.format(kind=self._name(kind))
             else:
-                result = await check_watcher(context, rule)
+                result = await check_watcher(context, rule, service=self.service)
         except AgentAccessLost:
             failure = ACTION_STANDING_ACCESS_PAUSED.format(kind=self._name(kind))
         except (TimeoutError, discord.HTTPException, StandingDMUnavailable) as error:
@@ -372,7 +372,7 @@ class ScheduledRunner:
                 last_result=result.last_result,
                 holding=result.holding,
                 notice_sent=False,
-                run_completed=True,
+                run_completed=not result.skipped,
             )
         else:
             await self._finish(kind, rule, owner, notice_sent=False)
