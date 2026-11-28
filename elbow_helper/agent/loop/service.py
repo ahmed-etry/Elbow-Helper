@@ -124,6 +124,17 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _retained_output(raw):
+    """A later request sees only the kept pages of a paged result, so drop the pointer to pages it never kept."""
+    result = json.loads(raw)
+    page = result.get("result_page")
+    if not isinstance(page, dict) or not page.get("total_pages", 1) > 1:
+        return raw
+    page["next_page"] = None
+    page["content"] = "This page is included below. The other pages are no longer held."
+    return _json(result)
+
+
 def _argument_error(issue):
     message = issue.error
     if not message.startswith('Invalid arguments:'):
@@ -671,7 +682,7 @@ class LoopRun:
                 else:
                     raw = _json(shown)
             entry["sent_bytes"] = len(raw.encode("utf-8"))
-            retained = {"capability": call.name, "arguments": arguments, "output": raw,
+            retained = {"capability": call.name, "arguments": arguments, "output": _retained_output(raw),
                         "source_channels": sorted(context.state.source_channels),
                         "required_access": sorted(context.state.required_access),
                         "knowledge_sources": sorted(context.state.knowledge_sources)}
