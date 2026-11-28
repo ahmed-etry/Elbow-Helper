@@ -150,7 +150,7 @@ async def prepare_decline(context: Any,
         context, values.get("channel") or context.source_message.channel.id,
     )
     check_bot_post_access(channel, context.guild.me)
-    prepared = workflow.prepare_decline(
+    prepared = await workflow.prepare_decline(
         member, channel, values.get("additional_notes"),
     )
     if prepared["issue"]:
@@ -158,10 +158,10 @@ async def prepare_decline(context: Any,
     candidate = prepared["rename_candidate"]
     lines = [ACTION_DECLINE_LINE.format(member=member.mention,
                                         channel=channel.mention)]
-    if candidate and candidate != channel.name:
+    if candidate and candidate != prepared["old_name"]:
         lines.append((ACTION_TICKET_RENAME if len(candidate) <= 100
                       else ACTION_DECLINE_RENAME_SKIP).format(
-            old=channel.name, new=candidate,
+            old=prepared["old_name"], new=candidate,
         ))
     details = tuple(prepared["message"].split("\n"))
 
@@ -173,7 +173,7 @@ async def prepare_decline(context: Any,
             check_bot_post_access(channel, context.guild.me)
         except (ValueError, discord.DiscordException):
             return False
-        live = workflow.prepare_decline(
+        live = await workflow.prepare_decline(
             live_member, channel, values.get("additional_notes"),
         )
         return (live["issue"] is None
@@ -187,7 +187,7 @@ async def prepare_decline(context: Any,
         return ActionOutcome("complete", "private", text="\n".join(filter(None, (text, warning))),
                               result={"channel_id": channel.id},
                               after={"channel_id": channel.id,
-                                     "channel_name": channel.name})
+                                     "channel_name": await context.bot.channel_renames.name(channel)})
 
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck, summary=ACTION_DECLINE_LABEL, details=details,
@@ -210,7 +210,7 @@ async def prepare_finalize(context: Any,
     channel = await resolve_channel(
         context, values.get("channel") or context.source_message.channel.id,
     )
-    prepared = workflow.prepare_finalize(member, channel, context.guild)
+    prepared = await workflow.prepare_finalize(member, channel, context.guild)
     if prepared["issue"]:
         raise ActionRefused(prepared["issue"])
     if prepared["closes_ticket"]:
@@ -250,7 +250,7 @@ async def prepare_finalize(context: Any,
             check_roles()
         except (ValueError, discord.DiscordException):
             return False
-        live = workflow.prepare_finalize(live_member, channel, context.guild)
+        live = await workflow.prepare_finalize(live_member, channel, context.guild)
         if live["issue"]:
             return False
         return signature == (
@@ -267,7 +267,7 @@ async def prepare_finalize(context: Any,
             "complete", "private", text="\n".join(filter(None, (text, warnings))),
             result={"channel_id": channel.id, "member_id": member.id},
             after={"channel_id": channel.id, "member_id": member.id,
-                   "channel_name": channel.name,
+                   "channel_name": await context.bot.channel_renames.name(channel),
                    "role_ids": tuple(role.id for role in member.roles)},
         )
 
@@ -380,11 +380,12 @@ async def prepare_accept(context: Any,
         )
         if result["issue"]:
             raise ActionRefused(result["issue"])
+        text = (result["message"] or "" if result["failures"] else
+                f"Accepted {member.mention} for {', '.join(prepared['valid_clans'])} "
+                f"and started a {prepared['days']}-day trial.")
         return ActionOutcome(
             "complete", "private",
-            text=(result["message"] or "" if result["failures"] else
-                  f"Accepted {member.mention} for {', '.join(prepared['valid_clans'])} "
-                  f"and started a {prepared['days']}-day trial."),
+            text="\n".join(filter(None, (text, result.get("rename_notice")))),
             result={"member_id": member.id, "channel_id": channel.id,
                     "failures": list(result["failures"])},
             after={"member_id": member.id, "channel_id": channel.id,

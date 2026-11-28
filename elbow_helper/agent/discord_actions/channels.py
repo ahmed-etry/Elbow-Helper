@@ -2,6 +2,8 @@
 
 import discord
 
+from elbow_helper.infrastructure.discord.renames import rename_notice
+
 from ..actions.values import display_value
 from .channel_permissions import (
     channel_permission_tools, check_overwrite_grants, desired_overwrite, overwrite_lines,
@@ -62,8 +64,9 @@ async def editable(context, identifier):
     return channel
 
 
-def settings(channel):
-    return {"name": channel.name, "category_id": getattr(channel, "category_id", None),
+async def settings(context, channel):
+    return {"name": await context.bot.channel_renames.name(channel),
+            "category_id": getattr(channel, "category_id", None),
             "topic": getattr(channel, "topic", None),
             "slowmode_seconds": getattr(channel, "slowmode_delay", 0)}
 
@@ -135,7 +138,7 @@ async def create_action(context, arguments):
 
 async def edit_action(context, arguments, *, undo=False):
     channel = await editable(context, arguments["channel_id"])
-    before = settings(channel)
+    before = await settings(context, channel)
     desired = {**before, **{key: arguments[key] for key in SETTINGS if key in arguments}}
     if channel.type == discord.ChannelType.category and any(
         key in arguments for key in ("category_id", "topic", "slowmode_seconds")
@@ -149,17 +152,23 @@ async def edit_action(context, arguments, *, undo=False):
         current = await editable(context, channel.id)
         if moving:
             await category(context, desired["category_id"])
-        return settings(current)
+        return await settings(context, current)
 
     async def apply(reason):
         current = await editable(context, channel.id)
         parent = await category(context, desired["category_id"]) if moving else current.category
-        options = {"name": desired["name"]}
-        if channel.type == discord.ChannelType.text:
-            options.update(category=parent, sync_permissions=False, topic=desired["topic"],
-                           slowmode_delay=desired["slowmode_seconds"])
-        await current.edit(reason=reason, **options)
-        return complete(desired, text=f"{'Restored settings for' if undo else 'Updated'} {channel.mention}.")
+        other_changes = any(desired[key] != before[key] for key in SETTINGS if key != "name")
+        if other_changes and channel.type == discord.ChannelType.text:
+            await current.edit(reason=reason, category=parent, sync_permissions=False,
+                               topic=desired["topic"], slowmode_delay=desired["slowmode_seconds"])
+        due_at = None
+        if desired["name"] != before["name"]:
+            due_at = await context.bot.channel_renames.rename(current, desired["name"], reason=reason)
+        done = f"{'Restored settings for' if undo else 'Updated'} {channel.mention}."
+        if due_at:
+            notice = rename_notice(current, due_at)
+            done = f"{done}\n{notice}" if other_changes else notice
+        return complete(desired, text=done)
 
     labels = {"name": "Name", "category_id": "Category", "topic": "Topic",
               "slowmode_seconds": "Slowmode"}
@@ -191,7 +200,7 @@ async def prepare_edit(context, arguments):
 
 async def prepare_delete(context, arguments):
     channel = await editable(context, arguments["channel_id"])
-    before = settings(channel)
+    before = await settings(context, channel)
     if channel.type == discord.ChannelType.category:
         estimate = f"Channels in this category: {len(channel.channels)}"
     else:
@@ -200,7 +209,7 @@ async def prepare_delete(context, arguments):
         estimate = f"Messages: {'at least' if count == 1001 else 'about'} {count}"
 
     async def load():
-        return settings(await editable(context, channel.id))
+        return await settings(context, await editable(context, channel.id))
 
     async def apply(reason):
         await (await editable(context, channel.id)).delete(reason=reason)

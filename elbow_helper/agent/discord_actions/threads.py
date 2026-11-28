@@ -13,6 +13,7 @@ from ..plan.executor import resolve_arguments
 
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
+from elbow_helper.infrastructure.discord.renames import rename_notice
 from elbow_helper.agent.safety.access import require_evidence_access
 from ..actions.contracts import (
     ActionClass, ChangePreview, PreparedAction, audit_reason, earlier_result_label,
@@ -219,6 +220,12 @@ def _thread_change(operation: str, name: str | None = None) -> tuple[str, Any, s
     }[operation]
 
 
+async def _thread_value(context: AgentRequestContext, thread: Any, field: str) -> Any:
+    if field == "name":
+        return await context.bot.channel_renames.name(thread)
+    return getattr(thread, field)
+
+
 def _thread_update_action(context: AgentRequestContext, thread_id: int,
                           *, field: str, before: Any, after: Any,
                           operation: str, detail: str = "", undo: bool = False,
@@ -232,20 +239,27 @@ def _thread_update_action(context: AgentRequestContext, thread_id: int,
             await _check_thread_power(context, thread, owner_may=owner_may, created_here=created_here)
         except (DiscordActionRefused, discord.NotFound):
             return False
-        return getattr(thread, field) == before
+        return await _thread_value(context, thread, field) == before
 
     async def run() -> ActionOutcome:
         thread = await _thread(context, thread_id, fresh=True)
         await _check_thread_power(context, thread, owner_may=owner_may, created_here=created_here)
-        await thread.edit(**{field: after}, reason=audit_reason(context.member))
+        done = f"{finished} {label}{detail}."
+        if field == "name":
+            due_at = await context.bot.channel_renames.rename(
+                thread, after, reason=audit_reason(context.member))
+            if due_at:
+                done = rename_notice(thread, due_at)
+        else:
+            await thread.edit(**{field: after}, reason=audit_reason(context.member))
         return ActionOutcome(
-            "complete", text=f"{finished} {label}{detail}.",
+            "complete", text=done,
             after={field: after}, result={"thread_id": thread_id},
         )
 
     async def verify() -> bool:
         thread = await _thread(context, thread_id, fresh=True)
-        return getattr(thread, field) == after
+        return await _thread_value(context, thread, field) == after
 
     thread = context.guild.get_channel_or_thread(thread_id)
     label = thread.mention if thread is not None else f"<#{thread_id}>"
@@ -286,7 +300,8 @@ async def prepare_update_thread(context: AgentRequestContext,
                 raise DiscordActionRefused("The earlier action did not return a thread.")
             thread = await _thread(context, thread_id)
             return _thread_update_action(
-                context, thread_id, field=field, before=getattr(thread, field),
+                context, thread_id, field=field,
+                before=await _thread_value(context, thread, field),
                 after=after, operation=arguments["operation"], detail=detail,
                 created_here=created_here,
             )
@@ -312,7 +327,7 @@ async def prepare_update_thread(context: AgentRequestContext,
             "rename", "archive", "unarchive"))
     except DiscordActionRefused as error:
         return error.result()
-    before = getattr(thread, field)
+    before = await _thread_value(context, thread, field)
     if before == after:
         return {"status": "no_change"}
     context.state.proposed_changes.append(_thread_update_action(
@@ -336,7 +351,7 @@ async def prepare_thread_update_undo(context: AgentRequestContext,
     return _thread_update_action(
         context, thread.id, field=field, before=expected, after=previous,
         operation=operation, detail=detail, undo=True,
-        changed=getattr(thread, field) != expected,
+        changed=await _thread_value(context, thread, field) != expected,
     )
 
 

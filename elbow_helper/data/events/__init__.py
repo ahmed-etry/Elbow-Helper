@@ -121,7 +121,7 @@ class EventsStore:
                 (discord_id, discord_id)).rowcount
             for workflow in KINDS:
                 state = load_state(connection, workflow)
-                if state is None:
+                if state is None or workflow == "renames":
                     continue
                 if workflow == "transfers":
                     for queue in state["clans"].values():

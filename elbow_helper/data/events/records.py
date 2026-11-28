@@ -13,6 +13,8 @@ KINDS = {
     # Server stay times live in the family record; these carry only what it cannot know.
     "lifecycle": frozenset({"joined", "left", "voided"}),
     "leadership_news": frozenset({"news_published", "voided"}),
+    # Saved state for the bot's channel renames; records no events.
+    "renames": frozenset(),
     "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "queue_cleared", "voided"}),
     "support": frozenset({"ticket_opened", "ticket_closed", "ticket_reopened", "ticket_deleted", "voided"}),
     "hibernation": frozenset({"hibernated", "reactivated", "voided"}),

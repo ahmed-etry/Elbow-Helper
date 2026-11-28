@@ -18,6 +18,7 @@ from elbow_helper.infrastructure.discord.usage import log_command_usage
 from elbow_helper.infrastructure.discord.usage import on_app_command_completion
 from elbow_helper.infrastructure.discord.usage import on_interaction
 from elbow_helper.infrastructure.discord.publishing import PublishingQueue
+from elbow_helper.infrastructure.discord.renames import ChannelRenames
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.clans import CLANS
 from elbow_helper.configuration.files import (
@@ -110,6 +111,8 @@ def create_bot(
     bot.tree.error(handle_app_command_error)
     store = FamilyStore(paths.data_root / FAMILY_DATABASE)
     bot.workflow_events = EventsStore(paths.data_root / EVENTS_DATABASE)
+    bot.channel_renames = ChannelRenames(bot, bot.workflow_events)
+    bot.add_listener(bot.channel_renames.on_ready, "on_ready")
     bot.link_service = LinkService(store)
 
     bot.people_reads = PeopleReads(store, link_service=bot.link_service)

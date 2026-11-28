@@ -26,7 +26,6 @@ from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from .config import REMINDER_HOURS
 from .config import TICKET_BASE_PREFIX
 from .config import TICKET_OPEN
-from .config import TICKET_RENAME_EMOJIS
 from .config import TICKET_STATUS_ORDER
 from .config import TICKET_TRIAL_ENDED
 
@@ -94,10 +93,7 @@ class TicketMixin:
                 return
             base_name = re.sub(r"[^\w-]", "", user.name.lower())
             new_name = f"ticket-{base_name}"
-            if channel.name != new_name:
-                await channel.edit(name=new_name)
-            if not any(channel.name.startswith(emoji) for emoji in TICKET_RENAME_EMOJIS):
-                await channel.edit(name=f"{TICKET_OPEN}{new_name}")
+            await self.bot.channel_renames.rename(channel, f"{TICKET_OPEN}{new_name}")
         except discord.Forbidden:
             self.logger.warning("Missing permission to rename ticket channel %s (%s)", channel.name, channel.id)
         except discord.HTTPException as e:
@@ -151,10 +147,11 @@ class TicketMixin:
         reminder_channel = self.bot.get_channel(REC_ROOM)
         for guild in self.bot.guilds:
             for channel in guild.text_channels:
-                if not any(channel.name.startswith(f"{status}{TICKET_BASE_PREFIX}")
-                           for status in (TICKET_OPEN, TICKET_TRIAL_ENDED)):
-                    continue
                 if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+                    continue
+                name = await self.bot.channel_renames.name(channel)
+                if not any(name.startswith(f"{status}{TICKET_BASE_PREFIX}")
+                           for status in (TICKET_OPEN, TICKET_TRIAL_ENDED)):
                     continue
                 try:
                     messages = [msg async for msg in channel.history(limit=20, oldest_first=False)]

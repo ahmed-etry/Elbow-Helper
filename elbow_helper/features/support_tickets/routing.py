@@ -50,7 +50,7 @@ class RoutingMixin:
             return
         old_name = channel.name
         try:
-            await channel.edit(name=new_name, reason="Rename support ticket")
+            await self.bot.channel_renames.rename(channel, new_name, reason="Rename support ticket")
         except discord.Forbidden:
             LOGGER.warning("Missing permissions to rename #%s", old_name)
         except discord.HTTPException as exc:

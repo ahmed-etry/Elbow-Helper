@@ -182,6 +182,7 @@ class HibernationTicketMixin:
                 thread = await fetch_thread(self.bot, thread_id)
                 if thread is not None:
                     if thread.archived:
+                        renaming = thread.name != self._fallback_thread_name_for_member(user)
                         try:
                             await thread.edit(
                                 name=self._fallback_thread_name_for_member(user),
@@ -196,6 +197,8 @@ class HibernationTicketMixin:
                                 f"Couldn't reopen the private hibernation thread <#{thread.id}>: {exc}",
                             )
                             return None
+                        if renaming:
+                            await self.bot.channel_renames.count(thread.id)
                     elif thread.name != self._fallback_thread_name_for_member(user):
                         try:
                             await thread.edit(
@@ -204,6 +207,8 @@ class HibernationTicketMixin:
                             )
                         except (discord.Forbidden, discord.HTTPException):
                             LOGGER.warning("Failed renaming fallback thread %s for user %s", thread.id, user.id)
+                        else:
+                            await self.bot.channel_renames.count(thread.id)
                     try:
                         await thread.fetch_member(user.id)
                     except discord.NotFound:

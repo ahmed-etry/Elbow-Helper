@@ -2,44 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
 from typing import Optional
-from weakref import WeakValueDictionary
 
 import discord
 from elbow_helper.configuration.clans import CLAN_INFO_BOARDS
 
-# In-memory rename throttle.
-channel_rename_timestamps = {}
-_channel_rename_locks = WeakValueDictionary()
-
-def can_rename(channel_id):
-    # Per-channel soft cap: at most two successful renames every 10 minutes.
-    now = datetime.now(timezone.utc)
-    timestamps = channel_rename_timestamps.get(channel_id, [])
-    timestamps = [ts for ts in timestamps if (now - ts).total_seconds() < 600]
-    channel_rename_timestamps[channel_id] = timestamps
-    return len(timestamps) < 2
-
-
-async def rename_ticket(channel: discord.TextChannel, name: str) -> bool:
-    """Apply the soft cap per channel, charging only completed renames."""
-    async with _channel_rename_locks.setdefault(channel.id, asyncio.Lock()):
-        if not can_rename(channel.id):
-            return False
-        await channel.edit(name=name)
-        channel_rename_timestamps[channel.id].append(datetime.now(timezone.utc))
-        return True
-
-
-def new_ticket_name(channel: discord.TextChannel, prefixes: list[tuple[str, str]]) -> Optional[str]:
-    """Return the channel's name with its first matching prefix swapped, or None if none match.
+def new_ticket_name(name: str, prefixes: list[tuple[str, str]]) -> Optional[str]:
+    """Return the name with its first matching prefix swapped, or None if none match.
 
     This only works out the name; the caller does the rename."""
     for old_prefix, new_prefix in prefixes:
-        if channel.name.startswith(old_prefix):
-            return channel.name.replace(old_prefix, new_prefix, 1)
+        if name.startswith(old_prefix):
+            return name.replace(old_prefix, new_prefix, 1)
     return None
 
 

@@ -161,7 +161,7 @@ class ExaminationRoutingFlowMixin:
         if channel.name == new_name:
             return
         try:
-            await channel.edit(name=new_name, reason="Rename an exam ticket")
+            await self.bot.channel_renames.rename(channel, new_name, reason="Rename an exam ticket")
         except (discord.Forbidden, discord.HTTPException):
             return
 

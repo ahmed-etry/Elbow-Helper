@@ -21,13 +21,13 @@ from elbow_helper.configuration.roles import CORE
 from elbow_helper.configuration.roles import RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
+from elbow_helper.infrastructure.discord.renames import rename_notice as scheduled_rename_notice
 
 from .config import TRIAL_DAYS_DEFAULT
 from .config import TRIAL_ENDED_THUMBNAIL
 from .config import TRIAL_RESOLVED_REMINDER_RETENTION_HOURS
 from .config import TRIAL_TICKET_PREFIXES_END
 from .config import TRIAL_TICKET_PREFIXES_START
-from .helpers import rename_ticket
 from .helpers import new_ticket_name
 from .state import recruitment_event
 from .state import reminder_case
@@ -42,6 +42,7 @@ from .views import PersistentEndTrialView
 class TrialStartResult:
     started: bool
     ticket_renamed: bool = True
+    rename_due: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,20 +70,24 @@ class TrialMixin:
         channel = self.bot.get_channel(ticket_channel_id)
         trial = self.recruitment_state.trials().get(str(ticket_channel_id))
         reminder = await self._get_trial_reminder_entry(ticket_channel_id)
+        name = await self.bot.channel_renames.name(channel) if channel else None
         return {"channel_id": ticket_channel_id,
-                "channel_name": getattr(channel, "name", None),
-                "new_name": new_ticket_name(channel, TRIAL_TICKET_PREFIXES_END)
+                "channel_name": name,
+                "new_name": new_ticket_name(name, TRIAL_TICKET_PREFIXES_END)
                 if channel else None,
                 "trial": dict(trial) if isinstance(trial, dict) else None,
                 "reminder": reminder}
 
 
-    async def _rename_trial_ticket(self, channel: discord.TextChannel) -> bool:
-        new_name = new_ticket_name(channel, TRIAL_TICKET_PREFIXES_START)
+    async def _rename_trial_ticket(self, channel: discord.TextChannel) -> TrialStartResult:
+        new_name = new_ticket_name(
+            await self.bot.channel_renames.name(channel), TRIAL_TICKET_PREFIXES_START)
         if not new_name:
-            return True
+            return TrialStartResult(started=True)
         try:
-            return await rename_ticket(channel, new_name)
+            return TrialStartResult(
+                started=True,
+                rename_due=await self.bot.channel_renames.rename(channel, new_name))
         except (discord.Forbidden, discord.HTTPException) as error:
             self.logger.warning(
                 "Failed to rename channel %s (%s): %s",
@@ -90,7 +95,7 @@ class TrialMixin:
                 channel.id,
                 error,
             )
-            return False
+            return TrialStartResult(started=True, ticket_renamed=False)
 
     def _build_trial_tracking_embed(
         self,
@@ -379,10 +384,7 @@ class TrialMixin:
                 except (TypeError, ValueError):
                     existing_applicant_id = None
                 if existing_applicant_id == applicant_id:
-                    return TrialStartResult(
-                        started=True,
-                        ticket_renamed=await self._rename_trial_ticket(channel),
-                    )
+                    return await self._rename_trial_ticket(channel)
                 self.logger.error(
                     "Trial start refused: ticket %s already tracks applicant %s",
                     channel.id,
@@ -437,10 +439,7 @@ class TrialMixin:
                     )
                 raise
 
-            return TrialStartResult(
-                started=True,
-                ticket_renamed=await self._rename_trial_ticket(channel),
-            )
+            return await self._rename_trial_ticket(channel)
 
 
     async def end_trial_now(
@@ -554,20 +553,20 @@ class TrialMixin:
                     via=via,
                 )
             rename_notice: Optional[str] = None
-            new_name = new_ticket_name(ticket_channel, TRIAL_TICKET_PREFIXES_END)
-            if new_name and new_name != ticket_channel.name:
+            current_name = await self.bot.channel_renames.name(ticket_channel)
+            new_name = new_ticket_name(current_name, TRIAL_TICKET_PREFIXES_END)
+            if new_name and new_name != current_name:
                 if len(new_name) > 100:
                     rename_notice = "The channel wasn't renamed because the new name exceeds Discord's 100-character limit."
                 else:
                     try:
-                        if not await rename_ticket(ticket_channel, new_name):
-                            rename_notice = "The channel was renamed too recently. Try again later."
+                        due_at = await self.bot.channel_renames.rename(ticket_channel, new_name)
+                        if due_at:
+                            rename_notice = scheduled_rename_notice(ticket_channel, due_at)
                     except discord.Forbidden:
                         rename_notice = "The channel wasn't renamed because the bot can't manage this channel."
                     except discord.HTTPException as e:
-                        if e.status == 429:
-                            rename_notice = "Discord temporarily limited channel renames. Try again shortly."
-                        elif e.code == 50035:
+                        if e.code == 50035:
                             rename_notice = "Discord rejected the new channel name, so the channel wasn't renamed."
                         else:
                             rename_notice = "Discord couldn't rename the channel."

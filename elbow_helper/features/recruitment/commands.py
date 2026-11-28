@@ -32,13 +32,13 @@ from elbow_helper.configuration.roles import RECRUITERS
 from elbow_helper.configuration.roles import TRIAL_ROLE_ID
 
 from elbow_helper.domain.player_tags import parse_player_tag_list
+from elbow_helper.infrastructure.discord.renames import rename_notice
 
 from .config import DECLINED_TICKET_PREFIXES
 from .config import TICKET_ACCEPTED
 from .config import TICKET_CLOSE_DELAY_SECONDS
 from .config import TICKET_TRIAL_ENDED
 from .config import TRIAL_DAYS_DEFAULT
-from .helpers import rename_ticket
 from .helpers import new_ticket_name
 from .statements import ACCEPT_TEMPLATE
 from .statements import CHECKUP_TEMPLATE
@@ -72,12 +72,12 @@ class RecruitmentCommandMixin:
         except (OSError, sqlite3.Error, TypeError, ValueError):
             self.logger.exception("Recruitment %s history was not saved for ticket %s", kind, channel_id)
 
-    def prepare_finalize(self, applicant: discord.Member,
+    async def prepare_finalize(self, applicant: discord.Member,
                          channel: discord.TextChannel | None,
                          guild: discord.Guild) -> dict[str, object]:
         if not isinstance(channel, discord.TextChannel):
             return {"issue": "Run this command in a server text channel."}
-        current_name = channel.name
+        current_name = await self.bot.channel_renames.name(channel)
         new_name = (current_name.replace(TICKET_TRIAL_ENDED, TICKET_ACCEPTED)
                     if TICKET_TRIAL_ENDED in current_name else current_name)
         trial_role = guild.get_role(TRIAL_ROLE_ID) if TRIAL_ROLE_ID else None
@@ -140,15 +140,18 @@ class RecruitmentCommandMixin:
         # Discord rate-limits renames, so this runs last; the rest of the trial is already saved.
         name_changed = False
         rename_failed = False
+        rename_due = None
         try:
-            if new_name != channel.name:
-                await channel.edit(name=new_name)
-                name_changed = True
+            if new_name != prepared["old_name"]:
+                rename_due = await self.bot.channel_renames.rename(channel, new_name)
+                name_changed = rename_due is None
         except discord.Forbidden:
             rename_failed = True
         lines = [f"Completed {applicant.display_name}'s trial."]
         if name_changed:
             lines.append(f"Renamed the channel to {new_name}.")
+        if rename_due:
+            lines.append(rename_notice(channel, rename_due))
         if roles_changed:
             lines.append(f"Updated roles: {', '.join(roles_changed)}.")
         if closure_due_at is not None:
@@ -189,7 +192,7 @@ class RecruitmentCommandMixin:
                 return
         channel = self.bot.get_channel(int(payload["channel_id"]))
         try:
-            prepared = self.prepare_finalize(applicant, channel, guild)
+            prepared = await self.prepare_finalize(applicant, channel, guild)
             if prepared["issue"]:
                 await warn(interaction, prepared["issue"])
                 return
@@ -213,27 +216,33 @@ class RecruitmentCommandMixin:
         message = DECLINE_TEMPLATE.format(
             user_mention=applicant.mention, additional_notes=notes,
         )
-        rename_candidate = new_ticket_name(channel, DECLINED_TICKET_PREFIXES)
+        current_name = await self.bot.channel_renames.name(channel)
+        rename_candidate = new_ticket_name(current_name, DECLINED_TICKET_PREFIXES)
         return {"issue": None, "applicant": applicant, "channel": channel,
-                "message": message, "rename_candidate": rename_candidate}
+                "message": message, "old_name": current_name,
+                "rename_candidate": rename_candidate}
 
     async def post_decline(self, prepared: dict[str, object], *, actor_id: int | None = None,
                            via: str = "command") -> str:
         applicant = prepared["applicant"]
         channel = prepared["channel"]
         candidate = prepared["rename_candidate"]
+        await channel.send(prepared["message"])
+        await self.record_decision("declined", channel.id, applicant.id, actor_id=actor_id, via=via)
+        # Discord rate-limits renames, so this runs last; the decline is already sent and recorded.
         rename_failed = False
-        if candidate and candidate != channel.name:
+        rename_due = None
+        if candidate and candidate != await self.bot.channel_renames.name(channel):
             if len(candidate) > 100:
                 rename_failed = True
             else:
                 try:
-                    rename_failed = not await rename_ticket(channel, candidate)
+                    rename_due = await self.bot.channel_renames.rename(channel, candidate)
                 except (discord.Forbidden, discord.HTTPException):
                     rename_failed = True
-        await channel.send(prepared["message"])
-        await self.record_decision("declined", channel.id, applicant.id, actor_id=actor_id, via=via)
         lines = [f"Declined {applicant.display_name}. Message sent to {channel.mention}."]
+        if rename_due:
+            lines.append(rename_notice(channel, rename_due))
         if rename_failed:
             lines.append("Couldn't rename the channel — check permissions.")
         return "\n".join(lines)
@@ -667,6 +676,8 @@ class RecruitmentCommandMixin:
             failures.append("Trial tracking was not started.")
         elif not trial_result.ticket_renamed:
             failures.append("Ticket was not renamed for the trial.")
+        scheduled = (rename_notice(target_channel, trial_result.rename_due)
+                     if trial_result.rename_due else None)
 
         try:
             await self.achievement_rewards.award_achievement(
@@ -696,8 +707,8 @@ class RecruitmentCommandMixin:
                 "Other acceptance steps were completed.",
             ]
             return {"issue": None, "failures": tuple(failures),
-                    "message": "\n".join(lines)}
-        return {"issue": None, "failures": (), "message": None}
+                    "message": "\n".join(lines), "rename_notice": scheduled}
+        return {"issue": None, "failures": (), "message": None, "rename_notice": scheduled}
 
     async def _perform_accept_flow(
         self, interaction: discord.Interaction, *, user: discord.Member,
@@ -721,6 +732,8 @@ class RecruitmentCommandMixin:
                 await warn(interaction, result["issue"])
             elif result["message"]:
                 await warn(interaction, result["message"])
+            if result.get("rename_notice"):
+                await interaction.followup.send(result["rename_notice"], ephemeral=True)
         except (
             discord.Forbidden, discord.HTTPException, OSError,
             RuntimeError, TypeError, ValueError, sqlite3.Error,
@@ -929,7 +942,7 @@ class RecruitmentCommandMixin:
         await interaction.response.defer(ephemeral=True)
         
         try:
-            prepared = self.prepare_decline(
+            prepared = await self.prepare_decline(
                 applicant, channel or interaction.channel, additional_notes,
             )
             if prepared["issue"]:
@@ -1016,7 +1029,7 @@ class RecruitmentCommandMixin:
         await interaction.response.defer(ephemeral=True)
         
         try:
-            prepared = self.prepare_finalize(
+            prepared = await self.prepare_finalize(
                 applicant, channel or interaction.channel,
                 interaction.guild,
             )
