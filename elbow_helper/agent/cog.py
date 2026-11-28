@@ -389,7 +389,8 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
             from .files.gif_media import has_image_content
             if has_image_content(message):
                 return "Respond to the image, sticker or GIF in this message."
-            return ""
+            identity = agent_identity(self.bot, getattr(message, "guild", None))
+            return f"@{identity.display_name}" if identity is not None else ""
         identity = agent_identity(self.bot, getattr(message, "guild", None))
         if identity is None:
             return content.strip()
