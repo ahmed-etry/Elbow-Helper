@@ -8,6 +8,7 @@ import re
 
 import discord
 
+from elbow_helper.agent.discord_actions.gif_library import ITEM_BY_ID
 from elbow_helper.agent.engine.social_members import REPLIED_MEMBER_INSTRUCTION, social_member_identity
 from elbow_helper.agent.engine.social_reply import salvage_choice, social_plan, social_reply_definition
 from elbow_helper.agent.plan.checker import PlanCheck, argument_issue
@@ -113,7 +114,9 @@ class Banter:
         else:
             # Media selection failed or the meme did not fit: the authored line is the reply.
             self.reply = text
-        return json.dumps({"sent": sent_id, "reactions": list(state.reactions.emojis)}, ensure_ascii=False)
+        # The GIF's meaning rides in the result: this call ends the request, so the model sees it only in later turns.
+        return json.dumps({"sent": sent_id, **({"shows": ITEM_BY_ID[sent_id]["shows"]} if sent_id else {}),
+                           "reactions": list(state.reactions.emojis)}, ensure_ascii=False)
 
     def _addressed(self, context, identity):
         """Note who the reply is for; the replied-to message's author is pinged by the reply itself."""

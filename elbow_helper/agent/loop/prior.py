@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import re
 
 import discord
 
-from elbow_helper.agent.conversation.own_output import action_turn_text
+from elbow_helper.agent.conversation.own_output import action_outcome
 from elbow_helper.agent.conversation.reply_context import prepare_reply_context, turn_identity
 from elbow_helper.agent.conversation.text import message_text
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, own_message_text
+from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME
 from elbow_helper.agent.files.images import earlier_images
 from elbow_helper.agent.safety.access import accessible_message_channel, has_lookup_access, require_evidence_access
 
@@ -37,28 +39,62 @@ async def resolve_reference(message):
         return None
 
 
+_REACTION_NOTE = re.compile(r"\[Reactions you added to the asker's message: ([^\]]*)\]\Z")
+
+
+def _legacy_reactions(answer):
+    """Saved before reactions had their own field: the emojis a reply's closing note named, and the reply without it."""
+    lines = answer.split("\n")
+    found = _REACTION_NOTE.match(lines[-1].strip())
+    if found is None:
+        return answer, ()
+    return "\n".join(lines[:-1]), tuple(found.group(1).split())
+
+
+def _ended_with_reply(output):
+    """True when this result is a banter call's final line: the call is the whole reply, so no text follows it."""
+    try:
+        result = json.loads(output)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(result, dict) and ("sent" in result or "asked" in result)
+
+
 async def prior_messages(context, referenced, resolve_reference):
     await require_evidence_access(context)
     state = context.state
     authorized = state.authorized_history or ()
     pictures = await earlier_images(context, authorized)
+    # What came of each request's Confirm card, to go with the call that proposed it.
+    outcomes = {}
+    resolved_outcomes = set()
+    for turn in authorized:
+        data = json.loads(turn.text) if turn.record is None else {}
+        if (outcome := action_outcome(data)) is not None and type(data.get("proposal_request_id")) is int:
+            outcomes.setdefault(data["proposal_request_id"], []).append(outcome)
     prior = []
     for index, turn in enumerate(authorized):
         record = turn.record
         data = json.loads(turn.text) if record is None else {}
-        if (action := action_turn_text(data)) is not None:
-            # A confirmed change's outcome, or a Confirm card that closed without running.
-            prior.append({"role": "assistant", "content": action})
+        request_id, reply_ids = turn_identity(turn)
+        if (outcome := action_outcome(data)) is not None:
+            if request_id is None and type(data.get("proposal_request_id")) is int:
+                request_id = data["proposal_request_id"]
+            if request_id not in resolved_outcomes:
+                # No retained proposal to attach it to (older records): the card's result as context, not as a reply.
+                prior.append({"role": "user", "content": "Confirm card result: " + _json(outcome)})
         question = record.question if record else data.get("question")
         answer = record.delivered_answer if record else data.get("answer")
-        request_id, reply_ids = turn_identity(turn)
         images = pictures.get(index, ())
         if question or images:
             message = {"role": "user", "content": question or ""}
             if images:
                 message["images"] = images
             prior.append(message)
-        for index, encoded in enumerate(record.lookup_results if record else data.get("lookup_results", ())):
+        replayed = False
+        reply_was_call = False
+        proposal = None
+        for number, encoded in enumerate(record.lookup_results if record else data.get("lookup_results", ())):
             lookup = json.loads(encoded) if isinstance(encoded, str) else encoded
             requirements = frozenset(lookup["required_access"])
             sources = frozenset(lookup["source_channels"])
@@ -70,15 +106,37 @@ async def prior_messages(context, referenced, resolve_reference):
             state.source_channels.update(sources)
             state.knowledge_sources.update(lookup.get("knowledge_sources", ()))
             await require_evidence_access(context)
-            call_id = f"prior_{request_id}_{index}"
+            call_id = f"prior_{request_id}_{number}"
             prior.extend((
                 {"type": "function_call", "call_id": call_id, "name": lookup["capability"],
                  "arguments": _json(lookup["arguments"])},
                 {"type": "function_call_output", "call_id": call_id, "output": lookup["output"]},
             ))
-        if answer:
-            for card_id in sorted(state.open_confirmation_ids.intersection(reply_ids)):
-                answer = f"[Open Confirm card ID: {card_id}]\n{answer}"
+            if lookup.get("kind") == "action":
+                replayed = True
+                reply_was_call = reply_was_call or (
+                    lookup["capability"] == SOCIAL_REPLY_NAME and _ended_with_reply(lookup["output"]))
+                if lookup.get("confirm"):
+                    proposal = prior[-1]
+        if proposal is not None and request_id in outcomes:
+            # The card ran or closed after the model's turn ended; its result tells how the proposal ended.
+            later = outcomes[request_id]
+            result = json.loads(proposal["output"])
+            proposal["output"] = _json({**result, "after_confirm": later[0] if len(later) == 1 else later})
+            resolved_outcomes.add(request_id)
+        if answer and not replayed:
+            # Saved before calls were kept: the reactions its closing note named are what react_to_request ran.
+            reactions = record.reactions if record else data.get("reactions", ())
+            if not reactions:
+                answer, reactions = _legacy_reactions(answer)
+            if reactions:
+                call_id = f"prior_{request_id}_reactions"
+                prior.extend((
+                    {"type": "function_call", "call_id": call_id, "name": "react_to_request",
+                     "arguments": _json({"emoji": list(reactions)})},
+                    {"type": "function_call_output", "call_id": call_id, "output": _json({"reacted": True})},
+                ))
+        if answer and not reply_was_call:
             prior.append({"role": "assistant", "content": describe_sent_gifs(answer)})
         state.source_channels.update(turn.source_channels)
         state.required_access.update(turn.required_access)
@@ -105,12 +163,14 @@ async def prior_messages(context, referenced, resolve_reference):
             seen.add(item.id)
             if item.channel.id != channel_id:
                 break
-            role = "assistant" if item.author.id == context.guild.me.id else "user"
-            content = own_message_text(item) if role == "assistant" else message_text(item)
+            own = item.author.id == context.guild.me.id
+            content = own_message_text(item) if own else message_text(item)
             row = {"message_id": item.id, "author_id": item.author.id,
                    "author": item.author.display_name, "content": content, "source": item.jump_url,
                    "timestamp": item.created_at.isoformat()}
-            linked.append((row, {"role": role, "content": f"{row['author']} (member_id={row['author_id']}): {content}"}))
+            # Context in a user entry, never the model's own voice, so it can't copy this format into a reply.
+            label = f"You ({row['author']})" if own else f"{row['author']} (member_id={row['author_id']})"
+            linked.append((row, {"role": "user", "content": f"Earlier message in this reply chain, from {label}: {content}"}))
             item = await resolve_reference(item)
     state.local_messages = [row for row, _ in reversed(linked)]
     prior.extend(message for _, message in reversed(linked))

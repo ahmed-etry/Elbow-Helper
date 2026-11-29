@@ -247,6 +247,10 @@ def decode_conversation(
                 record["image_sources"] = tuple(tuple(source) for source in record["image_sources"])
             if "lookup_results" in record:
                 record["lookup_results"] = tuple(record["lookup_results"])
+            if "reactions" in record:
+                record["reactions"] = tuple(record["reactions"])
+            if "files_sent" in record:
+                record["files_sent"] = tuple(tuple(item) for item in record["files_sent"])
             for value in (record["request_message_id"], record["member_id"], *record["reply_ids"]):
                 _integer(value)
             if (

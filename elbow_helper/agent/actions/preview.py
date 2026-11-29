@@ -189,7 +189,8 @@ class ConfirmationView(discord.ui.View):
     def closed_turn(self, how: str) -> ConversationTurn:
         """The conversation's record that this card ended without running (cancelled, expired or replaced)."""
         return ConversationTurn(
-            text=json.dumps({"confirmation": how, "actions": list(dict.fromkeys(
+            text=json.dumps({"proposal_request_id": self.context.source_message.id,
+                             "confirmation": how, "actions": list(dict.fromkeys(
                 proposal.preview.summary or proposal.path for proposal in self.proposals))}, ensure_ascii=False),
             source_channels=frozenset(self.context.state.source_channels),
             required_access=frozenset(self.context.state.required_access))

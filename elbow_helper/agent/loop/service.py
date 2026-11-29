@@ -18,6 +18,7 @@ from elbow_helper.agent.actions.preview import preview_text
 from elbow_helper.agent.commands.bridge import build_command_tools
 from elbow_helper.agent.conversation.debug import OperatorDebugRecord
 from elbow_helper.agent.conversation.preparation import prepare_history
+from elbow_helper.agent.conversation.reply_context import turn_identity
 from elbow_helper.agent.conversation.wording import ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED, AGENT_PRIVATE_CHECK_BUTTON
 from elbow_helper.agent.discord_actions.meme_usage import recent_meme_context
 from elbow_helper.agent.discord_actions.permission_checks import asker_permissions
@@ -219,12 +220,23 @@ def _asker_context(context):
             f"Channel Discord ID: {context.source_message.channel.id}")
 
 
+def _open_cards(state):
+    """Each open Confirm card with the start of the earlier reply that carries it."""
+    replies = {}
+    for turn in state.authorized_history or ():
+        record = turn.record
+        answer = record.delivered_answer if record else json.loads(turn.text).get("answer")
+        for reply_id in turn_identity(turn)[1]:
+            replies[reply_id] = (answer or "")[:100]
+    return [{"id": card_id, "reply": replies.get(card_id, "")} for card_id in sorted(state.open_confirmation_ids)]
+
+
 def _question_context(context):
     """The request lines that can change between two questions."""
     mentioned = [{"member_id": member.id, "display_name": member.display_name}
                  for member in getattr(context.source_message, "mentions", ())]
     instructions = [asdict(instruction) for instruction in context.state.authorized_instructions]
-    open_cards = sorted(context.state.open_confirmation_ids)
+    open_cards = _open_cards(context.state)
     return (f"Request time: {context.source_message.created_at.isoformat()}"
             + (f"\nMentioned members: {_json(mentioned)}" if mentioned else "")
             + (f"\nYour open Confirm card IDs: {_json(open_cards)}" if open_cards else "")
@@ -659,13 +671,20 @@ class LoopRun:
                                         "section_offset", "next_section_offset")}
                                       for section in (*result.get("sections", []), *result.get("hits", [])))
             if call.name in (OFFER_TOOL.name, SOCIAL_REPLY_NAME) or (tool is not None and is_action(tool)):
-                # Offers, replies, changes and commands are not lookups: their outcomes reach the thread through the turn.
+                # Offers, replies, changes and commands are not lookups. Their calls are kept as they happened,
+                # so a later turn sees what the model did as calls, not as notes in its own reply.
                 if call.name not in (OFFER_TOOL.name, SOCIAL_REPLY_NAME):
                     entry["source"] = "action"
                     if "error" in result:
                         # A refused action names its access the way a refused lookup does.
                         raw = _json(shape(context, arguments, result, name=call.name))
                 entry["sent_bytes"] = len(raw.encode("utf-8"))
+                if isinstance(arguments, dict):
+                    kept = self._retained(context, call.name, arguments, raw)
+                    kept["kind"] = "action"
+                    if result.get("status") == "confirmation_required":
+                        kept["confirm"] = True
+                    context.state.lookup_results.append(_json(kept))
                 return raw
             if call.name != PAGE_TOOL.name:
                 shown = shape(context, arguments, result, name=call.name)
@@ -679,10 +698,7 @@ class LoopRun:
                 else:
                     raw = _json(shown)
             entry["sent_bytes"] = len(raw.encode("utf-8"))
-            retained = {"capability": call.name, "arguments": arguments, "output": _retained_output(raw),
-                        "source_channels": sorted(context.state.source_channels),
-                        "required_access": sorted(context.state.required_access),
-                        "knowledge_sources": sorted(context.state.knowledge_sources)}
+            retained = self._retained(context, call.name, arguments, raw)
             context.state.lookup_results.append(_json(retained))
             entry.update({key: retained[key] for key in
                           ("source_channels", "required_access", "knowledge_sources")})
@@ -693,6 +709,14 @@ class LoopRun:
             raise
         finally:
             entry["elapsed_ms"] = int((time.monotonic() - started) * 1000)
+
+    @staticmethod
+    def _retained(context, name, arguments, raw):
+        """A call and its result as a later turn replays them, with the access the result rests on."""
+        return {"capability": name, "arguments": arguments, "output": _retained_output(raw),
+                "source_channels": sorted(context.state.source_channels),
+                "required_access": sorted(context.state.required_access),
+                "knowledge_sources": sorted(context.state.knowledge_sources)}
 
     async def _execute(self, context, registry, name, arguments, call=None):
         await require_evidence_access(context)

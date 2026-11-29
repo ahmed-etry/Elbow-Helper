@@ -15,16 +15,16 @@ from ..actions.targets import target_links
 LOGGER = logging.getLogger(__name__)
 
 
-def _sent_file_lines(attachments):
+def _sent_files(attachments):
     """The files and spreadsheet links a reply carried, which its text does not mention."""
-    return [f"[Google Sheet you linked: {item.filename}]" if item.google_link
-            else f"[File you attached: {item.filename}]" for item in attachments]
+    return tuple((item.filename, bool(item.google_link)) for item in attachments)
 
 
 class AgentTurnMixin:
     async def _record_action_outcome(self, context, run, message) -> None:
         await self._append_outcome_turn(context, ConversationTurn(
             text=json.dumps({
+                "proposal_request_id": context.source_message.id,
                 "action_run_id": run["run_id"],
                 "status": run["status"],
                 "actions": [{
@@ -111,12 +111,9 @@ class AgentTurnMixin:
         if delivery.attempted_nonces or context.state.reactions.emojis:
             self._commit_reports(conversation, context.state)
             conversation.working = context.state.working
-            reaction_reply = (
-                "[Reactions you added to the asker's message: " + " ".join(context.state.reactions.emojis) + "]"
-                if context.state.reactions.emojis else ""
-            )
-            sent_files = _sent_file_lines(context.state.attachments) if delivery.complete else ()
-            delivered_answer = "\n".join(filter(None, (*delivery.text_parts, *sent_files, reaction_reply)))
+            reactions = tuple(context.state.reactions.emojis)
+            files_sent = _sent_files(context.state.attachments) if delivery.complete else ()
+            delivered_answer = "\n".join(filter(None, delivery.text_parts))
             visible_previews = tuple(action.preview for action in context.state.proposed_changes
                                      if not action.details_hidden)
             entity_ids = set(context.state.resolved_members)
@@ -136,6 +133,9 @@ class AgentTurnMixin:
                     "local_context": local_context[:12_000],
                     "report_ids": list(context.state.reports),
                     "resolved_entities": resolved_entities,
+                    **({"reactions": list(reactions)} if reactions else {}),
+                    **({"files_sent": [{"name": name, "google_sheet": sheet} for name, sheet in files_sent]}
+                       if files_sent else {}),
                 }, ensure_ascii=False),
                 source_channels=frozenset(context.state.source_channels).union(
                     *(preview.disclosure_sources for preview in visible_previews)),
@@ -149,8 +149,10 @@ class AgentTurnMixin:
                     generated_answer="\n\n".join(filter(None, (
                         (context.state.preview_reply, response) if context.state.preview_first
                         else (response, context.state.preview_reply)
-                    ) + (reaction_reply,))),
+                    ))),
                     delivered_answer=delivered_answer,
+                    reactions=reactions,
+                    files_sent=files_sent,
                     local_context=local_context,
                     evidence=tuple(context.state.evidence),
                     report_ids=tuple(context.state.reports),

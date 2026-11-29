@@ -50,9 +50,20 @@ class ConversationRecord:
     generated_parts: tuple[str, ...] = ()
     image_sources: tuple[tuple[int, int], ...] = ()
     lookup_results: tuple[str, ...] = ()
+    # What the bot did besides the text it said: emojis put on the request, and (filename, is_google_sheet) files sent.
+    reactions: tuple[str, ...] = ()
+    files_sent: tuple[tuple[str, bool], ...] = ()
     retained_bytes: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if (
+            not isinstance(self.reactions, tuple)
+            or any(not isinstance(value, str) for value in self.reactions)
+            or not isinstance(self.files_sent, tuple)
+            or any(not isinstance(item, tuple) or len(item) != 2 or not isinstance(item[0], str)
+                   or type(item[1]) is not bool for item in self.files_sent)
+        ):
+            raise ValueError("Invalid conversation reaction or file record")
         if (
             type(self.request_message_id) is not int
             or self.request_message_id <= 0
@@ -88,6 +99,7 @@ class ConversationRecord:
         values = (
             self.created_at, self.question, self.generated_answer, self.delivered_answer,
             self.local_context, *self.evidence, *self.report_ids, *self.generated_parts, *self.lookup_results,
+            *self.reactions, *(name for name, _ in self.files_sent),
         )
         size = sum(len(value.encode("utf-8")) for value in values) + 8 * (
             2 + len(self.reply_ids) + len(self.attempted_nonces) + 2 * len(self.image_sources)
