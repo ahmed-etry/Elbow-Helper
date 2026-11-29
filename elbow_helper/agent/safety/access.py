@@ -1,4 +1,4 @@
-"""Agent rollout, source-channel, and retained-evidence access."""
+"""Agent entry, source-channel, and retained-evidence access."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 
 import discord
 
-from elbow_helper.configuration.roles import AGENT_TESTER_ROLE_ID, CORE, CWL_HELPERS, EXAMINERS, LEAD, LEAD_PLUS, RECRUITERS, SLEEPING_CO_ROLE_ID, SLEEPING_CROSS_ROLE_ID, implied_role_ids
+from elbow_helper.configuration.roles import AGENT_USERS, CORE, CWL_HELPERS, EXAMINERS, LEAD, LEAD_PLUS, RECRUITERS, SLEEPING_CO_ROLE_ID, SLEEPING_CROSS_ROLE_ID, implied_role_ids
 
 from elbow_helper.agent.engine.models import AgentRequestContext
 
@@ -81,13 +81,12 @@ READ_ACCESS_ROLE_SETS = {
     for level, roles in ACCESS_ROLE_SETS.items()
 }
 KNOWN_ACCESS_REQUIREMENTS = frozenset(ACCESS_ROLE_SETS) | {ACCESS_VIEW_AUDIT_LOG}
-AGENT_ROLLOUT_ROLE_IDS = LEAD_PLUS | CORE | {AGENT_TESTER_ROLE_ID}
 
 
 def has_agent_entry_access(member: Any) -> bool:
-    """Keep current beta eligibility separate from the agent's identity."""
+    """The agent answers people who hold the Trial or Member role."""
     return any(
-        getattr(role, "id", None) in AGENT_ROLLOUT_ROLE_IDS
+        getattr(role, "id", None) in AGENT_USERS
         for role in getattr(member, "roles", ())
     )
 

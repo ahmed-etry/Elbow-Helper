@@ -16,7 +16,6 @@ import zlib
 
 from elbow_helper.agent.safety.access import can_access_message_channel, has_reader_access_requirements, require_evidence_access
 from elbow_helper.agent.reads.member_commands import MemberCommands
-from elbow_helper.configuration.roles import AGENT_TESTER_ROLE_ID
 
 QUERY_SECONDS = 20.0  # a full pass over the largest table takes ~10s; tool timeout is 30s
 DEFAULT_QUERY_ROWS = 1000
@@ -452,7 +451,7 @@ async def query_context(context, sql, params=None, max_rows=DEFAULT_QUERY_ROWS, 
         }
         rows = (
             (member_id, role.id, role.name) for member_id, roles in members
-            for role in roles if not role.is_default() and role.id != AGENT_TESTER_ROLE_ID
+            for role in roles if not role.is_default()
         )
         command_rows = (
             (member_id, path, ", ".join(grant["through_roles"]))

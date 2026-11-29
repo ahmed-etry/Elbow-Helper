@@ -21,7 +21,7 @@ class RoleCategoryScopeTests(unittest.IsolatedAsyncioTestCase):
         self.core = next(iter(roles.CORE))
         read = discord.Permissions(view_channel=True, read_message_history=True).value
         identifiers = {1, self.recruiter, self.examiner, self.core,
-                       roles.MEMBER_ROLE_ID, roles.AGENT_TESTER_ROLE_ID, 77}
+                       roles.MEMBER_ROLE_ID, 77}
         self.guild = discord.Guild(state=self.client._connection, data={
             "id": "1", "name": "Synthetic guild", "owner_id": "10", "member_count": 4,
             "roles": [{"id": str(identifier), "name": str(identifier),
@@ -33,7 +33,7 @@ class RoleCategoryScopeTests(unittest.IsolatedAsyncioTestCase):
                          "roles": [str(role) for role in member_roles],
                          "joined_at": "2026-01-01T00:00:00+00:00", "flags": 0}
                         for identifier, member_roles in (
-                            (10, [self.recruiter, self.examiner, roles.AGENT_TESTER_ROLE_ID]),
+                            (10, [self.recruiter, self.examiner]),
                             (11, [self.core]), (12, [roles.MEMBER_ROLE_ID]), (99, [77]))],
         })
         self.room = self.channel(channels.REC_ROOM, channels.RECRUITMENT_CATEGORY,
