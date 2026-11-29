@@ -295,7 +295,11 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         roster_id, member_id, mode=mode,
         for_other_member=for_other_member)
     roster, picker = state
-    if roster is None or roster.guild_id != context.guild.id or not picker.accounts:
+    if roster is None or roster.guild_id != context.guild.id:
+        return {"status": "needs_input", "issue": 'That roster is unavailable.'}
+    if roster.buttons_hidden and not can_manage_roster(context):
+        return {"status": "needs_input", "issue": "This roster's post has no Signup or Opt-out button."}
+    if not picker.accounts:
         return {"status": "needs_input", "issue": picker.message if picker else 'That roster is unavailable.'}
     selected, issue = workflow.resolve_roster_account_choices(
         picker.accounts, list(values["accounts"]))

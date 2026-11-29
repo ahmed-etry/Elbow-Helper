@@ -24,7 +24,8 @@ def cycle_dates(roster, cycle):
     return {'cycle_key': cycle.cycle_key if cycle else None,
             'opened_at': utc(cycle.opened_ts) if cycle else None,
             'closed_at': utc(cycle.closed_ts) if cycle else None,
-            'taking_signups': bool(cycle and roster.status == 'open' and cycle.id == roster.active_cycle_id)}
+            'taking_signups': bool(cycle and roster.status == 'open' and not roster.buttons_hidden
+                                   and cycle.id == roster.active_cycle_id)}
 
 
 async def league_cycles(context, roster_id):

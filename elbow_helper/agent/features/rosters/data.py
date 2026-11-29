@@ -15,7 +15,9 @@ SOURCES = (
                 "none",
                 "One roster; status open/closed; active_cycle_id identifies current "
                 "signups; recurring schedule times are local to schedule_utc_offset; "
-                "one_off_open_ts and one_off_close_ts are UTC Unix seconds.",
+                "one_off_open_ts and one_off_close_ts are UTC Unix seconds; buttons_hidden 1 "
+                "means its posts have no Signup or Opt-out button, so members cannot sign up "
+                "there themselves.",
             ),
             (
                 "roster_cycles",
