@@ -388,7 +388,7 @@ class CwlRosterAnalysisMixin:
             if str(row.player_tag)
         }
         all_tags = set(signed_tags)
-        directory = self._load_directory_players(all_tags)
+        directory = await asyncio.to_thread(self._load_directory_players, all_tags)
         live_locations = {
             player_tag: location
             for player_tag in all_tags
