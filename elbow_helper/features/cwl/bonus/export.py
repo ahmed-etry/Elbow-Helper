@@ -60,7 +60,7 @@ class BonusWorkbookWriter:
 
     @staticmethod
     def _bonus_sheet_clan_code(sheet_name: str) -> Optional[str]:
-        match = re.match(r"^(BEH|BE4|BES|BE1|BEM|BEC|BEP|BEE)(?:_|$)", sheet_name)
+        match = re.match(r"^(BEH|BE4|BES|BE1|BEM|BEC|BEP|BEE|BEW)(?:_|$)", sheet_name)
         return match.group(1) if match else None
 
 

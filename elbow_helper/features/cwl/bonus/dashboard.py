@@ -49,7 +49,7 @@ BONUS_STATUS_ON_HOLD = "on_hold"
 BONUS_STATUS_SKIPPED = "skipped"
 BONUS_BOARD_MODE_REVIEW = "review"
 BONUS_BOARD_MODE_FINAL = "final"
-BONUS_CLAN_ORDER = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEP", "BEE")
+BONUS_CLAN_ORDER = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEP", "BEE", "BEW")
 BONUS_CLAN_COLORS = {
     "BEH": {"accent": "#b52e2e", "soft": "#f6d9d9"},
     "BE4": {"accent": "#ac5414", "soft": "#f4dfcf"},
@@ -162,6 +162,10 @@ class CwlBonusDashboardMixin:
 
     def _default_bonus_board(self, *, mode: str, month_key: int, channel_id: int) -> Dict[str, Any]:
         now_ts = int(datetime.now(dt_timezone.utc).timestamp())
+        clan_order = tuple(
+            code for code in BONUS_CLAN_ORDER
+            if code != "BEW" or month_key >= self._bonus_month_key()
+        )
         return {
             "mode": mode,
             "month_key": month_key,
@@ -170,8 +174,13 @@ class CwlBonusDashboardMixin:
             "closed": False,
             "created_at": now_ts,
             "updated_at": now_ts,
-            "clans": {clan_code: self._default_bonus_clan_state() for clan_code in BONUS_CLAN_ORDER},
+            "clans": {clan_code: self._default_bonus_clan_state() for clan_code in clan_order},
         }
+
+    @staticmethod
+    def _bonus_board_clan_order(board: Dict[str, Any]) -> tuple[str, ...]:
+        clans = board.get("clans", {})
+        return tuple(code for code in BONUS_CLAN_ORDER if code in clans)
 
     def _normalize_bonus_board(self, board: Dict[str, Any], *, mode: str, month_key: int, channel_id: int) -> Dict[str, Any]:
         now_ts = int(datetime.now(dt_timezone.utc).timestamp())
@@ -183,7 +192,13 @@ class CwlBonusDashboardMixin:
         board.setdefault("created_at", now_ts)
         board.setdefault("updated_at", now_ts)
         board.setdefault("clans", {})
+        include_bew = (
+            int(board.get("month_key") or self._bonus_month_key()) >= self._bonus_month_key()
+            and not board.get("closed")
+        )
         for clan_code in BONUS_CLAN_ORDER:
+            if clan_code == "BEW" and clan_code not in board["clans"] and not include_bew:
+                continue
             clan_state = board["clans"].get(clan_code)
             if not isinstance(clan_state, dict):
                 board["clans"][clan_code] = self._default_bonus_clan_state()
@@ -312,7 +327,8 @@ class CwlBonusDashboardMixin:
 
         rows: List[List[str]] = []
         status_fills: List[str] = []
-        for clan_code in BONUS_CLAN_ORDER:
+        clan_order = self._bonus_board_clan_order(board)
+        for clan_code in clan_order:
             clan_state = clans.get(clan_code, {})
             if not isinstance(clan_state, dict):
                 clan_state = self._default_bonus_clan_state()
@@ -393,7 +409,7 @@ class CwlBonusDashboardMixin:
             cell.get_text().set_color("#0F172A")
 
         for row_index in range(1, row_count + 1):
-            clan_code = BONUS_CLAN_ORDER[row_index - 1]
+            clan_code = clan_order[row_index - 1]
             palette = BONUS_CLAN_COLORS.get(clan_code, {"accent": "#475569", "soft": "#F8FAFC"})
             base_color = "#FFFFFF"
             for col_index in range(3):
@@ -1270,7 +1286,10 @@ class BonusClanSelectView(discord.ui.View):
             placeholder="Choose your clan",
             min_values=1,
             max_values=1,
-            options=[discord.SelectOption(label=CLAN_NAMES[code], value=code) for code in BONUS_CLAN_ORDER],
+            options=[
+                discord.SelectOption(label=CLAN_NAMES[code], value=code)
+                for code in cog._bonus_board_clan_order(board)
+            ],
         )
         self.select_menu.callback = self.select_clan
         self.add_item(self.select_menu)

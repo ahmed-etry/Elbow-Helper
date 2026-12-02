@@ -19,8 +19,8 @@ from elbow_helper.features.rosters.models import Roster
 from elbow_helper.features.rosters.models import RosterMember
 from elbow_helper.features.rosters.services.profiles import fetch_account_profiles
 from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
+from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
 from elbow_helper.configuration.channels import CLAN_TRANSFERS
-from elbow_helper.configuration.channels import CLAN_WAR_CHANNELS
 from elbow_helper.configuration.channels import CWL_FULL_ROSTERS_THREAD
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
@@ -388,11 +388,11 @@ class CwlTransferHubMixin:
                 continue
             lines: List[str] = []
             info_channel_id = CLAN_CWL_INFO_CHANNELS.get(clan_code)
-            war_channel_id = CLAN_WAR_CHANNELS.get(clan_code)
+            discussion_channel_id = CLAN_CWL_DISCUSSION_CHANNELS.get(clan_code)
             if info_channel_id:
                 lines.append(f"CWL info: <#{info_channel_id}>")
-            if war_channel_id:
-                lines.append(f"War discussion: <#{war_channel_id}>")
+            if discussion_channel_id:
+                lines.append(f"War discussion: <#{discussion_channel_id}>")
             if lines:
                 embed.add_field(name=clan_code, value="\n".join(lines), inline=False)
         return embed

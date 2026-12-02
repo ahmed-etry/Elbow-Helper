@@ -6,7 +6,7 @@ from discord import app_commands
 from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
 
 REQUEST_TTL_HOURS = 12
-CWL_SEASON_TRANSFER_CLANS = frozenset({"BEE", "BEP"})
+CWL_SEASON_TRANSFER_CLANS = frozenset({"BEE", "BEP", "BEW"})
 
 # Per-clan queue thread routing.
 CLAN_TRANSFER_THREADS = {
@@ -18,6 +18,7 @@ CLAN_TRANSFER_THREADS = {
     "BEC": 1450676793504694413,
     "BEE": 1450676861813264444,
     "BEP": 1450676899939483841,
+    "BEW": 1577477957054636134,
 }
 
 CLAN_TRANSFER_QUEUES = {

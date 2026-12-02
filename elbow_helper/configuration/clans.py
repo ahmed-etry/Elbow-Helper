@@ -145,9 +145,9 @@ CLANS: dict[str, ClanConfig] = {
         is_utility=True,
         member_role_id=1202327291477373028,
         war_role_id=1245647848792653885,
-        cwl_role_id=None,
+        cwl_role_id=1577431448619716628,
         leadership_role_id=None,
-        cwl_helper_role_id=None,
+        cwl_helper_role_id=1577476384715186217,
         cwl_bench_role_id=None,
     ),
 }

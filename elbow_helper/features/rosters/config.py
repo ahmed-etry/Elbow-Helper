@@ -39,4 +39,5 @@ CWL_CLAN_ROSTER_IDS = {
     "BEC": 9,
     "BEP": 10,
     "BEE": 11,
+    "BEW": 26,
 }
