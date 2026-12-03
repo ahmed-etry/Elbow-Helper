@@ -46,7 +46,8 @@ from elbow_helper.agent.plan.checker import argument_issue
 from elbow_helper.agent.reads.snapshots import SLICE_COLUMNS
 from elbow_helper.agent.reports.tools import original_tool
 from elbow_helper.agent.safety.access import (
-    READ_ACCESS_ROLE_SETS, AgentAccessLost, leadership_asker, require_access, require_evidence_access,
+    READ_ACCESS_ROLE_SETS, AgentAccessLost, accessible_message_channel, leadership_asker,
+    require_access, require_evidence_access,
 )
 from elbow_helper.agent.safety.disclosure import log_scope, request_scope
 from elbow_helper.infrastructure.ai import OutOfCreditError, TextGenerationError
@@ -231,14 +232,25 @@ def _open_cards(state):
     return [{"id": card_id, "reply": replies.get(card_id, "")} for card_id in sorted(state.open_confirmation_ids)]
 
 
-def _question_context(context):
+async def _question_context(context):
     """The request lines that can change between two questions."""
+    message = context.source_message
     mentioned = [{"member_id": member.id, "display_name": member.display_name}
-                 for member in getattr(context.source_message, "mentions", ())]
+                 for member in getattr(message, "mentions", ())]
+    channels = []
+    for channel_id in dict.fromkeys(getattr(message, "raw_channel_mentions", ())):
+        channel = await accessible_message_channel(context, channel_id, relevant=False)
+        member = context.guild.get_member(context.member.id)
+        if channel is not None and member is not None and channel.permissions_for(member).view_channel:
+            channels.append({"channel_id": channel.id, "name": channel.name})
+            context.state.source_channels.add(channel.id)
+    roles = [{"role_id": role.id, "name": role.name} for role in getattr(message, "role_mentions", ())]
     instructions = [asdict(instruction) for instruction in context.state.authorized_instructions]
     open_cards = _open_cards(context.state)
-    return (f"Request time: {context.source_message.created_at.isoformat()}"
+    return (f"Request time: {message.created_at.isoformat()}"
             + (f"\nMentioned members: {_json(mentioned)}" if mentioned else "")
+            + (f"\nMentioned channels: {_json(channels)}" if channels else "")
+            + (f"\nMentioned roles: {_json(roles)}" if roles else "")
             + (f"\nYour open Confirm card IDs: {_json(open_cards)}" if open_cards else "")
             + (f"\nInstructions remembered for this thread: {_json(instructions)}" if instructions else ""))
 
@@ -536,9 +548,9 @@ class LoopRun:
                 f"{self.holders}\n\n{self.channels}\n\n"
                 + f"Request context\n{_asker_context(context)}\n" + (f"{built_by}\n" if built_by else ""))
 
-    def _question_message(self, context, question, standing_scope=""):
+    async def _question_message(self, context, question, standing_scope=""):
         combo = COMBO_AVAILABLE if context.state.reaction_combo_due else ""
-        return (f"{_question_context(context)}\n"
+        return (f"{await _question_context(context)}\n"
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
                 + (f"{standing_scope}\n\n" if standing_scope else "") + question)
@@ -578,7 +590,7 @@ class LoopRun:
             tools[1 + len(shared):1 + len(shared)] = [OFFER_TOOL, *banter]
         fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
         session = self.service.model.create_agent_session(
-            system_prompt=system, prompt=self._question_message(context, question, standing_scope), tools=tools,
+            system_prompt=system, prompt=await self._question_message(context, question, standing_scope), tools=tools,
             images=images, prior_messages=[{"role": "user", "content": self._stable_message(context)}, *prior],
             sent_reasoning_effort="high",
             max_output_tokens=limits.AGENT_MAX_OUTPUT_TOKENS,
