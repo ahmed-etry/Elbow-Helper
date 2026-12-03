@@ -89,7 +89,7 @@ async def cwl_rosters(context, arguments):
             cycle_id = cycle.id if cycle else None
             rosters.append({'roster_id': roster.id, 'name': roster.name, 'clan_code': roster.clan_code,
                 'cycle_id': cycle_id, 'season': league_month(cycle) if cycle else None,
-                'status': roster.status, **cycle_dates(roster, cycle),
+                **cycle_dates(roster, cycle),
                 'accounts': len(snapshot.members), 'source_posts': posts})
             rows.extend({'roster_id': roster.id, 'cycle_id': cycle_id,
                 'member_id': member.discord_user_id,
@@ -113,4 +113,6 @@ async def cwl_rosters(context, arguments):
         'roster_population': population, 'selected_population': selected_count,
         'unobserved_accounts': unobserved,
         'missing_sources': missing, 'selection_complete': not missing,
-        'coverage': 'Roster cycles by league month (season) and their published source channels; signing up is not a final clan placement.'}
+        'coverage': ('The family CWL signup list by league month (season); signing up is not a clan placement.'
+                     if pool else
+                     "Each clan's CWL roster by league month (season), as posted in source_posts: the accounts placed in that clan for CWL.")}

@@ -31,18 +31,7 @@ def shape(context, arguments, result, *, name=None):
     if result.get('kind') == 'family':
         result = {key: value for key, value in result.items()
                   if key not in ('next_cursor', 'next_offset')}
-    return named(_war_lists_once(_roster_state(result)), labels, skip=skip)
-
-
-def _roster_state(result):
-    """A CWL roster row's status is the roster's state now, not its cycle's: name it so."""
-    rosters = result.get('rosters')
-    if not isinstance(rosters, list) or not any(
-            isinstance(row, dict) and 'taking_signups' in row and 'status' in row for row in rosters):
-        return result
-    return {**result, 'rosters': [
-        {('roster_status' if key == 'status' else key): value for key, value in row.items()}
-        if isinstance(row, dict) and 'taking_signups' in row else row for row in rosters]}
+    return named(_war_lists_once(result), labels, skip=skip)
 
 
 def _war_lists_once(result):
