@@ -52,7 +52,13 @@ class TransferState:
         self.events.register_member_deletion("transfers", self.refresh_after_deletion)
 
     def _load(self, connection):
-        return initialize_state(connection, 'transfers', build_default_state)
+        state = initialize_state(connection, 'transfers', build_default_state)
+        missing = [code for code in CLAN_TRANSFER_QUEUES if code not in state["clans"]]
+        if missing:
+            for code in missing:
+                state["clans"][code] = default_clan_state(code)
+            save_state(connection, 'transfers', state)
+        return state
 
     async def change(self, edit):
         async with self._lock:
