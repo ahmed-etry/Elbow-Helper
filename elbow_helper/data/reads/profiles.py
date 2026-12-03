@@ -47,7 +47,9 @@ def roster_fields(connection, clan_tag, at):
         tag = identity.get("tag")
         if tag:
             values.setdefault(tag, {})[parts[2]] = value
-    return values
+    # Hourly counters outlive a member's departure until the next hourly pass;
+    # the identity fields are removed at once, so only a tag with them is on the roster.
+    return {tag: fields for tag, fields in values.items() if "tag" in fields}
 
 
 def summary(connection, tag, at, cache=None):

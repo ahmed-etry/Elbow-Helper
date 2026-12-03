@@ -10,13 +10,11 @@ from typing import Any
 import discord
 from discord import app_commands
 from discord.ext import commands
-from discord.ext import tasks
 from elbow_helper.infrastructure.discord.interactions import deny
 from elbow_helper.infrastructure.discord.interactions import fail
 from elbow_helper.infrastructure.discord.interactions import warn
 
 from elbow_helper.domain.player_tags import normalize_player_tag, parse_player_tag_list
-from elbow_helper.core.background import start_resilient_loop
 from elbow_helper.data.collectors import ProfileDemand
 from elbow_helper.configuration.clans import CLANS
 from elbow_helper.configuration.guild import GUILD_ID
@@ -29,7 +27,6 @@ from .config import COC_HTTP_TOTAL_TIMEOUT_SECONDS
 from .config import CLAN_FETCH_BACKOFF_SECONDS
 from .config import CLAN_FETCH_RETRIES
 from .config import LINK_ROLE_AT_OR_ABOVE_ELDER
-from .config import POLL_INTERVAL_MINUTES
 from .config import TRACKED_CLAN_CODES
 from .database import AccountLinksDbMixin
 from .matching import find_best_candidate
@@ -59,15 +56,12 @@ class AccountLinks(commands.Cog, AccountLinksDbMixin, AccountLinksReviewMixin):
         self._last_snapshot_complete = False
 
     async def cog_load(self) -> None:
-        start_resilient_loop(self._poll_clans_loop)
         try:
             await self.register_pending_suggestion_views()
         except (OSError, RuntimeError, sqlite3.Error):
             LOGGER.exception("Account-link suggestion views unavailable")
 
     def cog_unload(self) -> None:
-        if self._poll_clans_loop.is_running():
-            self._poll_clans_loop.cancel()
         if self._ready_refresh_task and not self._ready_refresh_task.done():
             self._ready_refresh_task.cancel()
 
@@ -218,10 +212,7 @@ class AccountLinks(commands.Cog, AccountLinksDbMixin, AccountLinksReviewMixin):
 
     async def refresh_board_for_clan(self, clan_code: str) -> None:
         if self._board_refresher is not None:
-            await self._board_refresher.refresh_missing_elder_board_now(
-                clan_code,
-                reposition_if_buried=False,
-            )
+            await self._board_refresher.refresh_missing_elder_board_now(clan_code)
 
     def set_board_refresher(self, board_refresher) -> None:
         """Supply the clan-board updater after ClanReporting loads."""
@@ -430,14 +421,10 @@ class AccountLinks(commands.Cog, AccountLinksDbMixin, AccountLinksReviewMixin):
     async def wait_until_snapshot_ready(self) -> None:
         await self._snapshot_ready.wait()
 
-    @tasks.loop(minutes=POLL_INTERVAL_MINUTES)
-    async def _poll_clans_loop(self) -> None:
+    @commands.Cog.listener()
+    async def on_family_clans_collected(self) -> None:
         await self.bot.wait_until_ready()
         await self.refresh_now()
-
-    @_poll_clans_loop.before_loop
-    async def _before_poll_clans_loop(self) -> None:
-        await self.bot.wait_until_ready()
 
     def get_missing_elder_rows(self, clan_code: str) -> list[dict[str, Any]]:
         links = self.get_all_links()

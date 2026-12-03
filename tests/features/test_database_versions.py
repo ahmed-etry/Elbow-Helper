@@ -10,9 +10,8 @@ from tests.temp_directory import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-from elbow_helper.features.account_links.cog import AccountLinks
 from elbow_helper.features.achievements import schema as achievements_schema
 from elbow_helper.features.achievements.database import AchievementsDatabaseMixin
 from elbow_helper.features.achievements.cog import Achievements
@@ -371,15 +370,6 @@ class DatabaseStartupTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(UnversionedSQLiteSchemaError):
                 await Achievements.cog_load(SimpleNamespace(init_database=fail))
             start.assert_not_called()
-
-
-    async def test_account_links_suggestion_state_failure_keeps_record_refresh_running(self):
-        owner = SimpleNamespace(_poll_clans_loop=object(), register_pending_suggestion_views=AsyncMock(
-            side_effect=sqlite3.OperationalError("synthetic suggestion failure")))
-        with (patch("elbow_helper.features.account_links.cog.start_resilient_loop") as start,
-              self.assertLogs("elbow_helper.features.account_links.cog", level="ERROR")):
-            await AccountLinks.cog_load(owner)
-        start.assert_called_once_with(owner._poll_clans_loop)
 
 
 if __name__ == "__main__":

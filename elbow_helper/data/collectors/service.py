@@ -212,8 +212,10 @@ class FamilyCollectors(commands.Cog):
             if self._closing:
                 return
             specs = [(kind, clan.tag) for clan in self.clans for kind in ("clan_profile", "clan_roster")]
+            wrote = False
 
             async def operation(run):
+                nonlocal wrote
                 # Sequential clans bound fanout and stay within the shared
                 # client cache/limiter. Each profile includes its memberList;
                 # the two validation items share that one fetch's diagnostics.
@@ -229,8 +231,13 @@ class FamilyCollectors(commands.Cog):
                         responses.append(None)
                     self.profiles.observed("clan", clan.tag, responses[-1])
                 await self.store.call(collect_clans, run, self.clans, responses, now_us())
+                wrote = True
 
             report = await self._run("clans", "family_clans", specs, operation)
+            # Features that follow the clan record refresh once it has changed.
+            dispatch = getattr(self.bot, "dispatch", None)
+            if wrote and callable(dispatch):
+                dispatch("family_clans_collected")
             return report
 
     async def collect_players(self):

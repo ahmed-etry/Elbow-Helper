@@ -44,6 +44,7 @@ class ClanReporting(
         self.state = initial_state if initial_state is not None else load_state()
         self.queries = ClanReportingQueries(account_links.get_missing_elder_rows)
         self._board_last_repost_at: dict[str, float] = {}
+        self._board_messages_seen: dict[str, int] = {}
         self._board_repost_locks: dict[str, asyncio.Lock] = {}
         self._refresh_task: Optional[asyncio.Task] = None
         self._background_tasks: set[asyncio.Task[None]] = set()
@@ -128,10 +129,10 @@ class ClanReporting(
     async def refresh_missing_elder_board_from_accounts(self, clan_code: str) -> bool:
         """Refresh linked accounts and one board for its button and the agent."""
         await self.account_links.refresh_now(refresh_boards=False)
-        return await self._update_missing_elder_message(clan_code, reposition_if_buried=False)
+        return await self._update_missing_elder_message(clan_code)
 
-    async def refresh_missing_elder_board_now(self, clan_code: str, *, reposition_if_buried: bool = False) -> None:
-        await self._update_missing_elder_message(clan_code, reposition_if_buried=reposition_if_buried)
+    async def refresh_missing_elder_board_now(self, clan_code: str) -> None:
+        await self._update_missing_elder_message(clan_code)
 
     async def refresh_all_missing_elder_boards_from_links(self) -> None:
         for clan_code in CLAN_LEADERSHIP_CHANNELS:
