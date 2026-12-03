@@ -64,6 +64,7 @@ def _reply_text(message):
         content=getattr(message, "content", ""),
         embeds=getattr(message, "embeds", ()),
         attachments=(),
+        message_snapshots=getattr(message, "message_snapshots", ()),
     ))
 
 

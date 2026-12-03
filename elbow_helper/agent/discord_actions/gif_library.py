@@ -93,6 +93,7 @@ def own_message_text(message, identity=None):
     others = SimpleNamespace(
         content=describe_sent_gifs(message.content or ""), stickers=getattr(message, "stickers", ()),
         embeds=getattr(message, "embeds", ()),
+        message_snapshots=getattr(message, "message_snapshots", ()),
         attachments=[item for item in getattr(message, "attachments", ())
                      if "attachment://" + item.filename not in ITEM_BY_KEY],
         mentions=getattr(message, "mentions", ()), guild=getattr(message, "guild", None))

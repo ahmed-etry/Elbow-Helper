@@ -17,7 +17,7 @@ import discord
 
 from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext
-from elbow_helper.agent.conversation.text import message_text
+from elbow_helper.agent.conversation.text import forwarded_message_text, message_text
 from elbow_helper.agent.discord_actions.safety import post_access
 from elbow_helper.agent.discord_actions.gif_library import own_message_text, sent_gif_name_lines, with_sent_gifs
 from elbow_helper.agent.engine.validation import bounded_int, invalid_arguments
@@ -46,6 +46,17 @@ def discussion_result_characters() -> int:
     return COMPLETE_HISTORY_CHARACTER_BUDGET + discussion_envelope_characters()
 
 
+def _search_snapshots(message):
+    return tuple(SimpleNamespace(
+        content=snapshot.get("content") or "",
+        embeds=[discord.Embed.from_dict(item) for item in (snapshot.get("embeds") or ())
+                if isinstance(item, dict)],
+        attachments=[SimpleNamespace(filename=item["filename"], content_type=item.get("content_type"))
+                     for item in (snapshot.get("attachments") or ())
+                     if isinstance(item, dict) and isinstance(item.get("filename"), str)],
+    ) for snapshot in getattr(message, "message_snapshots", ()))
+
+
 def search_message_text(message, guild) -> str:
     own = message.author_id == guild.me.id
     names = list(message.attachment_names)
@@ -55,14 +66,18 @@ def search_message_text(message, guild) -> str:
         content=message.content,
         embeds=[discord.Embed.from_dict(item) for item in message.embeds],
         attachments=[SimpleNamespace(filename=name) for name in names],
+        message_snapshots=_search_snapshots(message),
         guild=guild,
     ))
     return with_sent_gifs(text, message.attachment_names) if own else text
 
 
 def history_content(message, guild, complete_content: bool) -> str:
-    content = message.content if complete_content else search_message_text(message, guild)
-    if complete_content and message.author_id == guild.me.id:
+    if not complete_content:
+        return search_message_text(message, guild)
+    forwarded = forwarded_message_text(SimpleNamespace(message_snapshots=_search_snapshots(message), guild=guild))
+    content = "\n".join(filter(None, (message.content, forwarded)))
+    if message.author_id == guild.me.id:
         return with_sent_gifs(content, message.attachment_names)
     return content
 
@@ -589,7 +604,8 @@ async def searchable_channel_ids(context: AgentRequestContext, *, limit: int | N
 
 
 def discord_message_evidence(guild_id: int, message: discord.Message, *, complete_content=False) -> dict[str, Any]:
-    content = getattr(message, "content", "") if complete_content else message_text(message)
+    content = ("\n".join(filter(None, (getattr(message, "content", ""), forwarded_message_text(message))))
+               if complete_content else message_text(message))
     if message.author.id == getattr(getattr(getattr(message, "guild", None), "me", None), "id", None):
         if not complete_content:
             content = own_message_text(message)

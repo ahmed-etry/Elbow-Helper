@@ -40,6 +40,7 @@ class DiscordSearchMessage:
     attachment_names: tuple[str, ...] = ()
     author_is_bot: bool = False
     reply_to_message_id: int | None = None
+    message_snapshots: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +363,12 @@ def _parse_search_message(raw: object) -> DiscordSearchMessage | None:
         content=content,
         timestamp=timestamp,
         reply_to_message_id=_reply_message_id(raw, channel_id),
+        message_snapshots=tuple(
+            item["message"] for item in (
+                raw["message_snapshots"] if isinstance(raw.get("message_snapshots"), list) else ()
+            )
+            if isinstance(item, dict) and isinstance(item.get("message"), dict)
+        ),
         embeds=tuple(
             item for item in (raw["embeds"] if isinstance(raw.get("embeds"), list) else ())
             if isinstance(item, dict)

@@ -11,6 +11,19 @@ from elbow_helper.agent.engine.models import AgentIdentity
 def message_text(
     message: discord.Message, *, identity: AgentIdentity | None = None,
 ) -> str:
+    return "\n".join(filter(None, (
+        render_member_mentions(_message_body(message), message, identity=identity),
+        forwarded_message_text(message, identity=identity),
+    )))
+
+
+def forwarded_message_text(message, *, identity: AgentIdentity | None = None) -> str:
+    parts = [f"[forwarded]\n{body}" for snapshot in getattr(message, "message_snapshots", ())
+             if (body := _message_body(snapshot))]
+    return render_member_mentions("\n".join(parts), message, identity=identity)
+
+
+def _message_body(message) -> str:
     parts = [str(message.content or "").strip()]
     for sticker in getattr(message, "stickers", ()):
         parts.append(f"[sticker: {sticker.name}]")
@@ -44,9 +57,7 @@ def message_text(
         for embed in getattr(message, "embeds", ())
     ):
         parts.append("[image]")
-    return render_member_mentions(
-        "\n".join(part for part in parts if part), message, identity=identity,
-    )
+    return "\n".join(part for part in parts if part)
 
 
 def render_member_mentions(
