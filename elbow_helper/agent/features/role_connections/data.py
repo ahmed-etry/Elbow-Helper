@@ -11,7 +11,6 @@ SOURCES = (
         "state",
         STATE_FILE,
         state_name="role_connections",
-        level="lead",
         note=(
             "{connections:[{id:string,target_role_id:int,all:[{has:role_id}|{not:role_id}],"
             "any:[{has:role_id}|{not:role_id}]}]}; role connection rules."

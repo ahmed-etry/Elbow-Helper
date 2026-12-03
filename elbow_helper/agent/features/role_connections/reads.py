@@ -9,7 +9,7 @@ from elbow_helper.features.role_connections.queries import connection_matches
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import ACCESS_LEAD, lookup_level, require_evidence_access
+from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 
 
@@ -40,13 +40,11 @@ def role_connection_tools() -> tuple[RegisteredAgentTool, ...]:
             read_role_connections,
             contract=CapabilityContract(
                 entity_fields=(("member_id", "discord_member"),),
-                required_access=frozenset({ACCESS_LEAD}),
-                    ),
+            ),
         ),
     )
 
 
-@lookup_level(ACCESS_LEAD)
 async def read_role_connections(
     context: AgentRequestContext, arguments: Mapping[str, Any],
 ) -> Mapping[str, Any]:
