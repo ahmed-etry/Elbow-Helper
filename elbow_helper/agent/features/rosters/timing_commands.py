@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import Any
 import discord
 from elbow_helper.agent.discord_actions.safety import check_member, check_role
-from elbow_helper.agent.safety.access import ACCESS_LEAD_PLUS
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
 from elbow_helper.agent.conversation.wording import ACTION_ROSTER_NO_ROLE, ACTION_VALUE_YES, ACTION_VALUE_NO, ACTION_FIELD_CHANGE, ACTION_ROSTER_TIMING_CLEAR, ACTION_ROSTER_TIMING_SET, ACTION_ROSTER_TIMING_RESET, ACTION_ROSTER_TIMING_KEEP, ACTION_ROSTER_TIMING_LABEL, ACTION_ROSTER_SCHEDULE_DISABLE, ACTION_ROSTER_SCHEDULE_RULE, ACTION_ROSTER_SCHEDULE_WINDOW, ACTION_ROSTER_SCHEDULE_RESET, ACTION_ROSTER_SCHEDULE_KEEP, ACTION_ROSTER_SCHEDULE_LABEL, ACTION_ROSTER_SCHEDULE_FIELDS, ACTION_VALUE_CURRENT, ACTION_VALUE_NEXT
 from elbow_helper.agent.actions.outcomes import ActionOutcome
@@ -133,7 +132,6 @@ async def prepare_roster_timing(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_TIMING_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}),
                       before={"roster_id": roster.id,
                               "one_off_open_ts": roster.one_off_open_ts,
                               "one_off_close_ts": roster.one_off_close_ts}),
@@ -265,7 +263,6 @@ async def prepare_roster_schedule(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_SCHEDULE_LABEL, details=tuple(details),
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}),
                       before={"roster_id": roster.id,
                               "schedule_enabled": roster.schedule_enabled}),
         run,

@@ -6,7 +6,6 @@ from typing import Any
 import discord
 from elbow_helper.agent.discord_actions.safety import check_bot_post_access, resolve_channel
 from elbow_helper.features.help.discovery import ParameterInfo
-from elbow_helper.agent.safety.access import ACCESS_LEAD_PLUS
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
 from elbow_helper.agent.engine.models import AgentAttachment
 from elbow_helper.agent.conversation.wording import ACTION_ROSTER_POST_ACCOUNTS, ACTION_ROSTER_POST_CHANNEL_OPTION, ACTION_ROSTER_POST_CLOSED, ACTION_ROSTER_POST_CONTROLS, ACTION_ROSTER_POST_HIDDEN, ACTION_ROSTER_POST_LABEL, ACTION_ROSTER_POST_LINE, ACTION_ROSTER_POST_OPEN, ACTION_ROSTER_POST_RESET, ACTION_ROSTER_POST_PAGE, ACTION_ROSTER_POST_IMAGE, ACTION_PREVIEW_BLANK, ACTION_ROSTER_EXPORT_ACCOUNT, ACTION_ROSTER_EXPORT_GOOGLE, ACTION_ROSTER_EXPORT_LABEL, ACTION_ROSTER_EXPORT_LINE
@@ -90,7 +89,7 @@ async def prepare_roster_post(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_POST_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}), details=tuple(details),
+                      details=tuple(details),
                       before={"roster_id": roster.id, "status": roster.status}),
         run,
     )
@@ -157,7 +156,6 @@ async def prepare_roster_export(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_EXPORT_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}),
                       before={"roster_id": roster.id,
                               "accounts": plan["accounts"]}),
         run,

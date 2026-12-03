@@ -173,8 +173,7 @@ async def prepare_roster_row_removal(context: AgentRequestContext,
     context.state.proposed_changes.append(PreparedAction(
         "remove_roster_signup_rows", {"roster_id": roster.id,
                                       "accounts": [row.player_tag for row in selected]},
-        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_REMOVE_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})),
+        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_REMOVE_LABEL),
         run, action_class=ActionClass.CHANGE,
     ))
     return {"status": "confirmation_required"}
@@ -253,8 +252,7 @@ async def prepare_bulk_roster_add(context: AgentRequestContext,
 
     context.state.proposed_changes.append(PreparedAction(
         "bulk_add_roster_accounts", {"roster_id": roster.id},
-        ChangePreview((), recheck, summary=ACTION_ROSTER_BULK_LABEL, details=(*lines, *details),
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})),
+        ChangePreview((), recheck, summary=ACTION_ROSTER_BULK_LABEL, details=(*lines, *details)),
         run, action_class=ActionClass.CHANGE,
     ))
     return {"status": "confirmation_required"}
@@ -367,9 +365,7 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
     context.state.proposed_changes.append(PreparedAction(
         "signup_roster_accounts" if mode == "signup" else "remove_roster_accounts",
         {"roster_id": roster_id, "member_id": member_id, "accounts": selected},
-        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_ACCOUNT_LABEL,
-                      detail_access=(frozenset({ACCESS_LEAD_PLUS})
-                                     if member_id != context.member.id else frozenset())),
+        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_ACCOUNT_LABEL),
         run, action_class=ActionClass.CHANGE,
     ))
     return {"status": "confirmation_required"}

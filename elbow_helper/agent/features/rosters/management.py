@@ -202,8 +202,7 @@ async def prepare_roster_refresh(context: AgentRequestContext,
 
     context.state.proposed_changes.append(PreparedAction(
         "refresh_roster", dict(values),
-        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_REFRESH_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})),
+        ChangePreview(tuple(lines), recheck, summary=ACTION_ROSTER_REFRESH_LABEL),
         run, action_class=ActionClass.CHANGE,
     ))
     return {"status": "confirmation_required"}
@@ -255,8 +254,7 @@ async def prepare_roster_layout(context: AgentRequestContext,
     context.state.proposed_changes.append(PreparedAction(
         "set_roster_layout", {"roster_id": roster_id},
         ChangePreview((), recheck, summary=ACTION_ROSTER_LAYOUT_LABEL, details=(*lines, *details),
-                      before={"layout": before},
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})), run,
+                      before={"layout": before}), run,
     ))
     return {"status": "confirmation_required"}
 
@@ -303,8 +301,7 @@ async def prepare_roster_layout_undo(context: AgentRequestContext,
     return PreparedAction(
         "undo_roster_layout", {"roster_id": roster_id},
         ChangePreview((), recheck, summary=ACTION_ROSTER_LAYOUT_LABEL, details=(*lines, *details),
-                      before={"layout": expected},
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})), run,
+                      before={"layout": expected}), run,
     )
 
 
@@ -406,7 +403,7 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         {"roster_id": roster_id, **({"operation": values["operation"]}
                                   if operation != "clear" else {})},
         ChangePreview(tuple(lines), recheck,
-                      summary=label, detail_access=frozenset({ACCESS_LEAD_PLUS})),
+                      summary=label),
         run, action_class=classification,
     ))
     return {"status": "confirmation_required"}

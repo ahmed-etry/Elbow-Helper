@@ -7,7 +7,6 @@ from typing import Any
 from elbow_helper.agent.discord_actions.safety import check_member, check_role
 from elbow_helper.features.rosters.config import DEFAULT_MAX_MEMBERS
 from elbow_helper.features.rosters import settings as roster_settings
-from elbow_helper.agent.safety.access import ACCESS_LEAD_PLUS
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
 from elbow_helper.agent.conversation.wording import ACTION_ROSTER_CREATE_CLAN, ACTION_ROSTER_CREATE_LABEL, ACTION_ROSTER_CREATE_LINE, ACTION_ROSTER_CREATE_LIMIT, ACTION_SIGNUP_ROLE, ACTION_ROSTER_CLONE_CONTROLS, ACTION_ROSTER_CLONE_LABEL, ACTION_ROSTER_CLONE_LINE, ACTION_ROSTER_CLONE_MINIMUM, ACTION_ROSTER_CLONE_RESET, ACTION_ROSTER_CLONE_SCHEDULE, ACTION_ROSTER_CLONE_START, ACTION_ROSTER_NO_ROLE, ACTION_VALUE_YES, ACTION_VALUE_NO, ACTION_VALUE_HIDDEN, ACTION_VALUE_VISIBLE, ACTION_VALUE_OFF, ACTION_ROSTER_DELETE_LABEL, ACTION_ROSTER_DELETE_LINE, ACTION_MEMBER_LINE, ACTION_ROSTER_DELETE_POST, ACTION_ROSTER_DELETE_ROLE, ACTION_ROSTER_CYCLE_ONE, ACTION_ROSTER_CYCLE_MANY, ACTION_ROSTER_SIGNUP_ONE, ACTION_ROSTER_SIGNUP_MANY, ACTION_FIELD_CHANGE, ACTION_ROSTER_EDIT_FIELDS, ACTION_ROSTER_EDIT_LABEL, ACTION_ROSTER_EDIT_LINE
 from elbow_helper.agent.actions.outcomes import ActionOutcome
@@ -78,8 +77,7 @@ async def prepare_roster_create(context: Any,
 
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
-                      summary=ACTION_ROSTER_CREATE_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})),
+                      summary=ACTION_ROSTER_CREATE_LABEL),
         run,
     )
 
@@ -166,8 +164,7 @@ async def prepare_roster_clone(context: Any,
 
     return PreparedCommandChange(
         ChangePreview(lines[:1], recheck,
-                      summary=ACTION_ROSTER_CLONE_LABEL, details=lines[1:],
-                      detail_access=frozenset({ACCESS_LEAD_PLUS})), run,
+                      summary=ACTION_ROSTER_CLONE_LABEL, details=lines[1:]), run,
     )
 
 
@@ -242,7 +239,6 @@ async def prepare_roster_delete(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_DELETE_LABEL,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}),
                       before={"roster_id": roster.id}),
         run,
     )
@@ -356,7 +352,6 @@ async def prepare_roster_edit(context: Any,
     return PreparedCommandChange(
         ChangePreview(tuple(lines), recheck,
                       summary=ACTION_ROSTER_EDIT_LABEL, details=details,
-                      detail_access=frozenset({ACCESS_LEAD_PLUS}),
                       before={"roster_id": roster.id,
                               "values": {key: getattr(roster, key) for key in changes}}),
         run,
