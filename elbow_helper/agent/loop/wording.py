@@ -72,9 +72,8 @@ SOCIAL_REPLY_INSTRUCTION = (
     "member_query to that recipient. A request merely about someone keeps address_member=false. "
     "For a named third party, set member_query to their "
     "complete name as the asker wrote it in this conversation, keeping qualifiers even when unpunctuated. "
-    "Resolve the complete label before media or prose; a shared first name is insufficient. Omit it for the asker "
-    "or when no member is named. Identity resolution returns before any media runs; "
-    "then compose for that member without borrowing facts about a namesake. "
+    "A shared first name is insufficient. Omit it for the asker or when no member is named. "
+    "A typed name needs a resolved find_discord_members lookup first; a mentioned or replied-to member needs none. "
     "Use empty reactions when unused. For facts, corrections or serious help, "
     "answer without this tool."
 )
