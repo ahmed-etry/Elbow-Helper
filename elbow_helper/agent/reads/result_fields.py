@@ -180,7 +180,7 @@ RESULT_FIELDS.update({
 })
 
 RESULT_FIELDS['read_conversation_evidence'].update(names('remaining_message_id,projection,selection_complete'))
-RESULT_FIELDS['read_conversation_evidence']['rows'][0].update(names('source'))
+RESULT_FIELDS['read_conversation_evidence']['rows'][0].update(names('source,agent_request_status?'))
 RESULT_FIELDS.update({
  'search_bot_code': {**names('total_matches,offset,files_searched,next_offset?,more_matches?'), 'matches': ['']},
  'read_bot_code': {**names('path,start_line,end_line,total_lines,truncated?,next_start_line?'), 'lines': ['']},

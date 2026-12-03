@@ -404,7 +404,8 @@ class LoopService:
             record.terminal_cause = state.terminal_cause
             log_scope(context)
             try:
-                if charge_member and record.usage["reported_rounds"]:
+                if charge_member and (record.usage["reported_rounds"]
+                                      or state.member_limit_refused and not context.private_pass):
                     await archive.write_member_usage(context, record)
                 elif context.transcript_archive is not None:
                     context.transcript_archive.enqueue_debug(context, record)

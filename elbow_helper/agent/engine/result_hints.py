@@ -24,8 +24,8 @@ from ..plan.results import LIMIT_FIELDS
 from .result_fields import format_returns, names, result_fields
 
 
-MESSAGE = names("message_id,channel_id,channel,author_id,author,timestamp,content,source,reply_to_message_id?")
-CONTEXT_MESSAGE = names("message_id,author_id,author,timestamp,content,source,is_requested_message,reply_to_message_id?")
+MESSAGE = names("message_id,channel_id,channel,author_id,author,timestamp,content,source,reply_to_message_id?,agent_request_status?")
+CONTEXT_MESSAGE = names("message_id,author_id,author,timestamp,content,source,is_requested_message,reply_to_message_id?,agent_request_status?")
 CLASH_SUMMARIES = {
     "player": {**dict.fromkeys(PLAYER_FIELDS, ""), "clan": dict.fromkeys(PLAYER_CLAN_FIELDS, ""),
                "league": dict.fromkeys(LEAGUE_FIELDS, ""),
@@ -260,7 +260,7 @@ RESULT_FIELDS = {
     "read_message_context": {
         **names("channel_id,channel,requested_message_id,requested_message_found"),
         "messages": [CONTEXT_MESSAGE],
-        "reply_target?": names("message_id,status,author_id?,author?,timestamp?,content?,source?,reply_to_message_id?"),
+        "reply_target?": names("message_id,status,author_id?,author?,timestamp?,content?,source?,reply_to_message_id?,agent_request_status?"),
     },
     "read_discord_research_job": {
         **JOB, "matched_count": "", "messages": [MESSAGE], "next_offset": "",

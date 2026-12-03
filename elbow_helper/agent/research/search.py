@@ -9,6 +9,7 @@ from typing import Any
 
 import discord
 
+from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
 from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext
 from elbow_helper.agent.engine.validation import bounded_int
@@ -241,6 +242,7 @@ async def _search_raw(context, arguments, scope):
 
 async def _search_matches(context, arguments, scope, raw_results, *, character_budget,
                           complete_content=False):
+    refused = await allowance_refusals(context, (message.message_id for message in raw_results))
     matches: list[dict[str, Any]] = []
     characters = 0
     scanned = 0
@@ -275,6 +277,8 @@ async def _search_matches(context, arguments, scope, raw_results, *, character_b
             entry["content_complete"] = True
         if result.reply_to_message_id is not None:
             entry["reply_to_message_id"] = result.reply_to_message_id
+        if result.message_id in refused:
+            entry.update(ALLOWANCE_REFUSED)
         size = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":"))) + 1
         # As in history reads: a whole page always takes its first message, even one larger than
         # the page, so a long message is never cut and a page never comes back empty.

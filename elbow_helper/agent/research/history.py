@@ -18,6 +18,7 @@ import discord
 from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext
 from elbow_helper.agent.conversation.text import forwarded_message_text, message_text
+from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
 from elbow_helper.agent.discord_actions.safety import post_access
 from elbow_helper.agent.discord_actions.gif_library import own_message_text, sent_gif_name_lines, with_sent_gifs
 from elbow_helper.agent.engine.validation import bounded_int, invalid_arguments
@@ -273,6 +274,7 @@ async def _read_history_page(context, arguments, *, character_budget, complete_c
         return {
             "error": "Discord returned messages outside the requested history scope."
         }
+    refused = await allowance_refusals(context, (message.message_id for message in page.messages))
     messages = []
     message_characters = 0
     scanned_messages = 0
@@ -313,6 +315,8 @@ async def _read_history_page(context, arguments, *, character_budget, complete_c
             }
             if message.reply_to_message_id is not None:
                 entry["reply_to_message_id"] = message.reply_to_message_id
+        if message.message_id in refused:
+            entry.update(ALLOWANCE_REFUSED)
         # Complete family chunks are encoded as columns and rows for the model.
         # Budget that readable representation rather than repeating every JSON
         # field name for every short chat message.
@@ -552,6 +556,20 @@ async def read_message_context(
     ) if anchor is not None else None
     if await accessible_message_channel(context, channel_id) is None:
         return message_channel_unavailable(context, channel_id)
+    evidence = [
+        {**discord_message_evidence(context.guild.id, message, complete_content=complete_content),
+         "is_requested_message": message.id == message_id}
+        for message in messages
+    ]
+    shown = [*evidence]
+    if reply_target is not None and reply_target["status"] == "read":
+        shown.append(reply_target)
+    refused = await allowance_refusals(context, (entry["message_id"] for entry in shown))
+    for entry in shown:
+        if entry["message_id"] in refused:
+            entry.update(ALLOWANCE_REFUSED)
+    if await accessible_message_channel(context, channel_id) is None:
+        return message_channel_unavailable(context, channel_id)
     context.state.source_channels.add(channel_id)
     return {
         "channel_id": channel_id,
@@ -559,11 +577,7 @@ async def read_message_context(
         "requested_message_id": message_id,
         "requested_message_found": anchor is not None,
         "reply_target": reply_target,
-        "messages": [
-            {**discord_message_evidence(context.guild.id, message, complete_content=complete_content),
-             "is_requested_message": message.id == message_id}
-            for message in messages
-        ],
+        "messages": evidence,
     }
 
 

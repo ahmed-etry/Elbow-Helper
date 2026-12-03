@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, sent_gif_lines
 from elbow_helper.agent.safety.access import accessible_message_channel
+from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
 from elbow_helper.agent.conversation.text import message_text
 from elbow_helper.agent.research.history import jump_url
 
@@ -97,6 +98,8 @@ async def prepare_reply_context(context):
                       source=jump_url(context.guild.id, channel_id, message_id),
                       reply_to_message_id=getattr(getattr(referenced, "reference", None), "message_id", None))
         context.state.source_channels.add(channel_id)
+        if await allowance_refusals(context, (message_id,)):
+            result.update(ALLOWANCE_REFUSED)
     for turn in reversed(context.state.authorized_history or ()):
         request_id, reply_ids = turn_identity(turn)
         if message_id != request_id and message_id not in reply_ids:

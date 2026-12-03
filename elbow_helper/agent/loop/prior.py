@@ -10,6 +10,7 @@ import discord
 from elbow_helper.agent.conversation.own_output import action_outcome
 from elbow_helper.agent.conversation.reply_context import prepare_reply_context, turn_identity
 from elbow_helper.agent.conversation.text import message_text
+from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, own_message_text
 from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME
 from elbow_helper.agent.files.images import earlier_images
@@ -78,6 +79,7 @@ async def prior_messages(context, referenced, resolve_reference):
         data = json.loads(turn.text) if turn.record is None else {}
         if (outcome := action_outcome(data)) is not None and type(data.get("proposal_request_id")) is int:
             outcomes.setdefault(data["proposal_request_id"], []).append(outcome)
+    refused = await allowance_refusals(context, (turn_identity(turn)[0] for turn in authorized))
     prior = []
     for index, turn in enumerate(authorized):
         record = turn.record
@@ -96,6 +98,8 @@ async def prior_messages(context, referenced, resolve_reference):
             member_id = record.member_id if record else data.get("member_id")
             message = {"role": "user",
                        "content": question_with_asker(question or "", data.get("asker"), member_id)}
+            if request_id in refused:
+                message["content"] = _json(ALLOWANCE_REFUSED) + "\n" + message["content"]
             if images:
                 message["images"] = images
             prior.append(message)
@@ -178,10 +182,19 @@ async def prior_messages(context, referenced, resolve_reference):
                    "timestamp": item.created_at.isoformat()}
             # Context in a user entry, never the model's own voice, so it can't copy this format into a reply.
             label = f"You ({row['author']})" if own else f"{row['author']} (member_id={row['author_id']})"
-            linked.append((row, {"role": "user", "content": f"Earlier message in this reply chain, from {label}: {content}"}))
+            linked.append((row, label))
             item = await resolve_reference(item)
-    state.local_messages = [row for row, _ in reversed(linked)]
-    prior.extend(message for _, message in reversed(linked))
+    refused = await allowance_refusals(context, (row["message_id"] for row, _ in linked))
+    state.local_messages = []
+    for row, label in reversed(linked):
+        status = ""
+        if row["message_id"] in refused:
+            row.update(ALLOWANCE_REFUSED)
+            status = " " + _json(ALLOWANCE_REFUSED)
+        state.local_messages.append(row)
+        prior.append({"role": "user", "content": (
+            f"Earlier message in this reply chain, from {label}{status}: {row['content']}"
+        )})
     return context, prior
 
 
