@@ -20,6 +20,12 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def question_with_asker(question, display_name, member_id):
+    identifier = f"(member_id={member_id})" if member_id is not None else ""
+    label = " ".join(filter(None, (display_name, identifier)))
+    return f"{label}: {question}" if label else question
+
+
 async def resolve_reference(message):
     """The message this one replies to, only from the same channel."""
     reference = message.reference
@@ -75,9 +81,9 @@ async def prior_messages(context, referenced, resolve_reference):
     prior = []
     for index, turn in enumerate(authorized):
         record = turn.record
-        data = json.loads(turn.text) if record is None else {}
+        data = json.loads(turn.text)
         request_id, reply_ids = turn_identity(turn)
-        if (outcome := action_outcome(data)) is not None:
+        if record is None and (outcome := action_outcome(data)) is not None:
             if request_id is None and type(data.get("proposal_request_id")) is int:
                 request_id = data["proposal_request_id"]
             if request_id not in resolved_outcomes:
@@ -87,7 +93,9 @@ async def prior_messages(context, referenced, resolve_reference):
         answer = record.delivered_answer if record else data.get("answer")
         images = pictures.get(index, ())
         if question or images:
-            message = {"role": "user", "content": question or ""}
+            member_id = record.member_id if record else data.get("member_id")
+            message = {"role": "user",
+                       "content": question_with_asker(question or "", data.get("asker"), member_id)}
             if images:
                 message["images"] = images
             prior.append(message)

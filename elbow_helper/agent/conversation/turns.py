@@ -64,6 +64,7 @@ class AgentTurnMixin:
             bot=self.bot,
             guild=message.guild,
             member=member,
+            asker_display_name=member.display_name,
             source_message=message,
             account_links=self.account_links,
             message_search=self.message_search,
@@ -127,7 +128,7 @@ class AgentTurnMixin:
                     resolved_entities.append({'kind': 'member', 'id': identifier, 'display_name': entity.display_name})
             conversation.append(ConversationTurn(
                 text=json.dumps({
-                    "asker": member.display_name, "member_id": member.id,
+                    "asker": context.asker_display_name, "member_id": member.id,
                     "question": question, "answer": delivered_answer[:16_000],
                     "answer_truncated": len(delivered_answer) > 16_000,
                     "local_context": local_context[:12_000],

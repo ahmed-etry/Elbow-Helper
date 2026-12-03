@@ -263,6 +263,7 @@ class AgentRequestContext:
     read_dependencies: Any = None
     # Runner-owned reservation: each search page shares request lookup/evidence caps.
     reserve_search_page: Callable[[int], Awaitable[int]] | None = None
+    asker_display_name: str | None = None
 
 
 AgentToolHandler = Callable[

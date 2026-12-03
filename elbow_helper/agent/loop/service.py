@@ -57,7 +57,7 @@ from elbow_helper.agent.conversation.identity import guild_identity
 
 from .banter import GIF_NAME, Banter, banter_definition
 from .community_map import load_meanings
-from .prior import last_result_id, prior_messages, resolve_reference
+from .prior import last_result_id, prior_messages, question_with_asker, resolve_reference
 from .results import row_pages, shape
 from .structure import Server, Structure
 from .tools import REPLACES_CARD_ID, model_tools
@@ -550,6 +550,8 @@ class LoopRun:
 
     async def _question_message(self, context, question, standing_scope=""):
         combo = COMBO_AVAILABLE if context.state.reaction_combo_due else ""
+        question = question_with_asker(
+            question, context.asker_display_name or context.member.display_name, context.member.id)
         return (f"{await _question_context(context)}\n"
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
