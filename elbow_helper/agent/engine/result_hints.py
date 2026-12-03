@@ -239,7 +239,7 @@ RESULT_FIELDS = {
     },
     "find_discord_roles": {
         **names("matched_count,next_offset"),
-        "roles": [{**names("role_id,name,position,managed,permissions,member_count"),
+        "roles": [{**names("role_id,name,position,colour,hoist,mentionable,managed,permissions,member_count"),
                    "clan_purposes": [names("clan_code,purpose")]}],
     },
     "find_discord_threads": {
