@@ -312,6 +312,7 @@ class AgentDeliveryMixin:
                                 ACTION_NOT_PREPARED, ACTION_UNAVAILABLE,
                                 ACTION_PRIVATE_NOTE, ACTION_PRIVATE_ANSWER)
                 or context.state.provider_failed or context.state.member_limit_refused
+                or context.state.social_reply_completed
                 or context.state.terminal_cause
                 # Keep hints out of follow-up repairs by omitting conversation follow-ups.
                 or context.history or context.state.reply_context.get("conversation")

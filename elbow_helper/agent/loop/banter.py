@@ -91,6 +91,7 @@ class Banter:
         else:
             # Media selection failed or the meme did not fit: the authored line is the reply.
             self.reply = text
+        state.social_reply_completed = True
         # The GIF's meaning rides in the result: this call ends the request, so the model sees it only in later turns.
         return json.dumps({"sent": sent_id, **({"shows": ITEM_BY_ID[sent_id]["shows"]} if sent_id else {}),
                            "reactions": list(state.reactions.emojis)}, ensure_ascii=False)

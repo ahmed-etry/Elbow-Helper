@@ -198,6 +198,7 @@ class AgentTurnState:
     feedback_lookup_problem: bool = False
     provider_failed: bool = False
     member_limit_refused: bool = False
+    social_reply_completed: bool = False
     terminal_cause: str | None = None
     family_catalogue: bool = False
     proposed_changes: list[Any] = field(default_factory=list)
