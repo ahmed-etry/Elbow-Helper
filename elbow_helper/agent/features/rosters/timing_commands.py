@@ -48,26 +48,26 @@ async def prepare_roster_timing(context: Any,
     opens_now = (not plan["clear"]
                  and plan["window"].opens_at <= plan["now"] < plan["window"].closes_at)
 
-    async def role_lines():
+    async def role_lines(member_ids):
         if not opens_now:
             return ()
-        return await _opening_role_lines(workflow, roster, state["member_ids"],
+        return await _opening_role_lines(workflow, roster, member_ids,
                                          reset=options["reset_on_open"])
 
-    def check_targets() -> None:
+    def check_targets(member_ids) -> None:
         if plan["clear"] or not roster.role_id:
             return
         check_role(context.guild.get_role(roster.role_id),
                    context.guild, context.guild.me, {}, requester=context.member)
         if not opens_now:
             return
-        for member_id in state["member_ids"]:
+        for member_id in member_ids:
             member = context.guild.get_member(member_id)
             if member is not None:
                 check_member(member, context.guild.me,
                     requester=context.member, guild=context.guild)
 
-    check_targets()
+    check_targets(state["member_ids"])
     if plan["clear"]:
         lines = [ACTION_ROSTER_TIMING_CLEAR.format(name=roster.name)]
     else:
@@ -79,7 +79,7 @@ async def prepare_roster_timing(context: Any,
         )]
         lines.append(ACTION_ROSTER_TIMING_RESET if options["reset_on_open"]
                      else ACTION_ROSTER_TIMING_KEEP)
-    affected_roles = await role_lines()
+    affected_roles = await role_lines(state["member_ids"])
     lines.extend(affected_roles)
 
     async def recheck() -> bool:
@@ -95,12 +95,14 @@ async def prepare_roster_timing(context: Any,
             live_plan["window"].opens_at <= live_plan["now"] < live_plan["window"].closes_at
         ) != opens_now:
             return False
+        live = await workflow.roster_edit_state(roster)
+        if live["posts"] != state["posts"] or (opens_now and options["reset_on_open"] and live != state):
+            return False
         try:
-            check_targets()
+            check_targets(live["member_ids"])
         except ValueError:
             return False
-        return (await workflow.roster_edit_state(roster) == state
-                and await role_lines() == affected_roles)
+        return await role_lines(live["member_ids"]) == affected_roles
 
     async def run() -> ActionOutcome:
         live_plan = workflow.plan_roster_timing(roster, **options)
@@ -171,26 +173,26 @@ async def prepare_roster_schedule(context: Any,
     effect = workflow.roster_schedule_preview(roster, plan)
     state = await workflow.roster_edit_state(roster)
 
-    def check_targets() -> None:
+    def check_targets(member_ids) -> None:
         if not plan["enabled"] or not roster.role_id:
             return
         check_role(context.guild.get_role(roster.role_id),
                    context.guild, context.guild.me, {}, requester=context.member)
         if not effect["starts_cycle"]:
             return
-        for member_id in state["member_ids"]:
+        for member_id in member_ids:
             member = context.guild.get_member(member_id)
             if member is not None:
                 check_member(member, context.guild.me,
                     requester=context.member, guild=context.guild)
 
-    async def role_lines():
+    async def role_lines(member_ids):
         if not plan["enabled"] or not effect["starts_cycle"]:
             return ()
-        return await _opening_role_lines(workflow, roster, state["member_ids"],
+        return await _opening_role_lines(workflow, roster, member_ids,
                                          reset=plan["reset_on_open"])
 
-    check_targets()
+    check_targets(state["member_ids"])
     lines = [] if plan["enabled"] else [ACTION_ROSTER_SCHEDULE_DISABLE.format(name=roster.name)]
     details = []
     for key, new in plan["changes"].items():
@@ -218,7 +220,7 @@ async def prepare_roster_schedule(context: Any,
                 opens=discord.utils.format_dt(effect["window"].opens_at),
                 closes=discord.utils.format_dt(effect["window"].closes_at),
             ))
-    affected_roles = await role_lines()
+    affected_roles = await role_lines(state["member_ids"])
     lines.extend(affected_roles)
 
     async def recheck() -> bool:
@@ -230,12 +232,14 @@ async def prepare_roster_schedule(context: Any,
             return False
         if workflow.roster_schedule_preview(roster, plan) != effect:
             return False
+        live = await workflow.roster_edit_state(roster)
+        if live["posts"] != state["posts"] or (effect["starts_cycle"] and plan["reset_on_open"] and live != state):
+            return False
         try:
-            check_targets()
+            check_targets(live["member_ids"])
         except ValueError:
             return False
-        return (await workflow.roster_edit_state(roster) == state
-                and await role_lines() == affected_roles)
+        return await role_lines(live["member_ids"]) == affected_roles
 
     async def run() -> ActionOutcome:
         if workflow.roster_schedule_preview(roster, plan) != effect:

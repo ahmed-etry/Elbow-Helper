@@ -278,20 +278,22 @@ async def prepare_roster_edit(context: Any,
             and changes["max_members"] < state["account_count"]):
         raise ActionRefused(workflow.roster_capacity_issue(state["account_count"]))
 
-    def check_targets() -> None:
-        if "role_id" not in changes or changes["role_id"] == roster.role_id:
+    changes_role = "role_id" in changes and changes["role_id"] != roster.role_id
+
+    def check_targets(member_ids) -> None:
+        if not changes_role:
             return
         for role_id in (roster.role_id, changes["role_id"]):
             if role_id is not None:
                 check_role(context.guild.get_role(role_id),
                            context.guild, context.guild.me, {}, requester=context.member)
-        for member_id in state["member_ids"]:
+        for member_id in member_ids:
             member = context.guild.get_member(member_id)
             if member is not None:
                 check_member(member, context.guild.me,
                     requester=context.member, guild=context.guild)
 
-    check_targets()
+    check_targets(state["member_ids"])
 
     def display(key: str, value: object) -> str:
         if key == "role_id":
@@ -303,21 +305,21 @@ async def prepare_roster_edit(context: Any,
         field=ACTION_ROSTER_EDIT_FIELDS[key],
         old=display(key, getattr(roster, key)), new=display(key, new),
     ) for key, new in changes.items())
-    async def role_changes():
-        if "role_id" not in changes or changes["role_id"] == roster.role_id:
+    async def role_changes(member_ids):
+        if not changes_role:
             return ()
         updated = replace(roster, role_id=changes["role_id"])
         changes_to_show = []
         for item, should_have in ((roster, False), (updated, True)):
             if item.role_id is None:
                 continue
-            for member_id in state["member_ids"]:
+            for member_id in member_ids:
                 if await workflow.roster_signup_role_changes(item, member_id, should_have=should_have):
                     verb = "get" if should_have else "lose"
                     changes_to_show.append(f"<@{member_id}> will {verb} <@&{item.role_id}>.")
         return tuple(changes_to_show)
 
-    affected_roles = await role_changes()
+    affected_roles = await role_changes(state["member_ids"])
     lines.extend(affected_roles)
 
     async def recheck() -> bool:
@@ -330,12 +332,15 @@ async def prepare_roster_edit(context: Any,
                     context.guild.id, changes["name"],
                 )):
             return False
+        live = await workflow.roster_edit_state(roster)
+        if (live["posts"] != state["posts"]
+                or ("max_members" in changes and live["account_count"] > changes["max_members"])):
+            return False
         try:
-            check_targets()
+            check_targets(live["member_ids"])
         except ValueError:
             return False
-        return (await workflow.roster_edit_state(roster) == state
-                and await role_changes() == affected_roles)
+        return await role_changes(live["member_ids"]) == affected_roles
 
     async def run() -> ActionOutcome:
         updated = await workflow.update_roster_settings(roster, changes)

@@ -118,26 +118,20 @@ async def prepare_roster_row_removal(context: AgentRequestContext,
     role = context.guild.get_role(roster.role_id) if roster.role_id else None
     if role is not None:
         check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-    owners = {}
-    for row in selected:
-        owner = context.guild.get_member(row.discord_user_id)
-        if owner is None:
-            try:
-                owner = await context.guild.fetch_member(row.discord_user_id)
-            except discord.NotFound:
-                owner = None
-        if owner is not None:
-            check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-        owners[row.discord_user_id] = owner
+    owner_ids = tuple(dict.fromkeys(row.discord_user_id for row in selected))
+    owners = await present_members(context.guild, owner_ids)
+    for owner in owners.values():
+        check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
     await check_roster_posts(context, state["posts"])
     selected_tags = {row.player_tag for row in selected}
-    remaining = {row.discord_user_id for row in state["members"]
-                 if row.player_tag not in selected_tags}
-    losing_role = {
-        member.id for member in owners.values()
-        if role is not None and member is not None and member.id not in remaining
-        and await workflow.roster_signup_role_changes(roster, member.id, should_have=False)
-    }
+
+    async def role_losses(rows, present):
+        remaining = {row.discord_user_id for row in rows if row.player_tag not in selected_tags}
+        return {member_id for member_id in present if role is not None
+                and member_id not in remaining
+                and await workflow.roster_signup_role_changes(roster, member_id, should_have=False)}
+
+    losing_role = await role_losses(state["members"], owners)
     lines = [
         f"➖ Remove **{row.player_name}** `{row.player_tag}`, "
         f"signed up by <@{row.discord_user_id}>, from **{roster.name}**"
@@ -149,20 +143,18 @@ async def prepare_roster_row_removal(context: AgentRequestContext,
 
     async def recheck() -> bool:
         current = await workflow.roster_signed_rows(values["roster_id"])
-        if current != state:
+        if (current is None or current["roster"] != roster or current["posts"] != state["posts"]
+                or any(row not in current["members"] for row in selected)):
             return False
         try:
             if role is not None:
-                check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-            for owner in owners.values():
-                if owner is not None:
-                    check_member(owner, context.guild.me,
-                        requester=context.member, guild=context.guild)
-                    if role is not None and owner.id not in remaining:
-                        loses_role = await workflow.roster_signup_role_changes(
-                            roster, owner.id, should_have=False)
-                        if loses_role != (owner.id in losing_role):
-                            return False
+                check_role(context.guild.get_role(roster.role_id), context.guild, context.guild.me, {},
+                           requester=context.member)
+            present = await present_members(context.guild, owner_ids)
+            for owner in present.values():
+                check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+            if await role_losses(current["members"], present) != losing_role:
+                return False
             await check_roster_posts(context, current["posts"])
         except (discord.DiscordException, ValueError):
             return False

@@ -180,7 +180,8 @@ async def prepare_roster_refresh(context: AgentRequestContext,
 
     async def recheck() -> bool:
         current = await workflow.roster_management_state(roster_id)
-        if current is None or current != state:
+        if (current is None or current["roster"] != roster or current["posts"] != state["posts"]
+                or current["member_ids"] != state["member_ids"]):
             return False
         try:
             await check_roster_posts(context, state["posts"])
@@ -361,8 +362,9 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
 
     def signature(snapshot: Mapping[str, Any]) -> tuple[Any, ...]:
         item = snapshot["roster"]
+        signups = (snapshot["account_count"], snapshot["member_ids"]) if operation == "clear" or resets else ()
         return (item.guild_id, item.status, item.buttons_hidden, item.active_cycle_id,
-                item.role_id, snapshot["account_count"], snapshot["member_ids"], snapshot["posts"])
+                item.role_id, snapshot["posts"], signups)
 
     async def recheck() -> bool:
         current = await workflow.roster_management_state(roster_id)
