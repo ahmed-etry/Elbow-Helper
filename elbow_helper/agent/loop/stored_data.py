@@ -30,7 +30,7 @@ class StoredData:
         """Return the shared catalogue, visible entries by access, and unavailable names."""
         levels = reader_levels(context)
         labels = access_labels(context.guild, READ_ACCESS_ROLE_SETS)
-        public = ["Family clans:", self.guide.clans]
+        public = ["Family clans the bot tracks:", self.guide.clans]
         restricted = {}
         if "recruitment" in levels:
             restricted["recruitment"] = [RECRUITMENT]

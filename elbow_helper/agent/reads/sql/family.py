@@ -108,7 +108,7 @@ SOURCES = (
              "first_observed_at/last_observed_at are UTC microseconds, not server join dates."),
             ("clans", "none",
              "One clan identity; id joins clan_membership.clan_id, tag joins war_sides.clan_tag. "
-             "is_family=1 selects family clans; family_code is the configured clan code. No time column."),
+             "is_family=1 marks the family clans the bot tracks. family_code is the configured clan code. No time column."),
             ("clan_membership", "none",
              "One observed account-in-clan interval; join account_id=accounts.id and clan_id=clans.id. "
              "from_at/to_at/last_observed_at are UTC microseconds. to_at IS NULL selects current "
@@ -160,7 +160,7 @@ SOURCES = (
              'participation_lineup_known means participation can check absence, including old lineups '
              'without a team size. Flags are 0/1; missing values are NULL. History may omit wars.'),
             ('account_wars', 'none',
-             'One account per family clan per war, including accounts that made no attacks. '
+             'One account per family clan per war, including accounts that made no attacks and the war in progress (state inWar); completed wars have state warEnded. '
              'war_id/clan_tag and clan_code/name, opponent_tag/name, type/state, start_at/end_at, '
              'date/month have the same meaning as participation.wars. player_tag joins family.accounts; '
              'player_name, townhall and map_position are from this war. attacks_expected/used are '
