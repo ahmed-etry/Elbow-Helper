@@ -429,7 +429,7 @@ def capability_returns(tool) -> str:
         if name == "read_clash":
             hint += ";summary data by kind=" + ";".join(
                 kind + ":{" + format_returns(shape) + "}" for kind, shape in CLASH_SUMMARIES.items()
-            ) + ";full,war,raid data:{*}"
+            ) + ";full,war,raid data:{*};clan_search:{status,items:[{tag,name,clanLevel,members,location}],next_cursor}"
         return hint
     if tool.effect.value == "command":
         return "status"
