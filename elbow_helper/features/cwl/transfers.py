@@ -53,18 +53,21 @@ class CwlTransferMixin:
     def transfer_reminder_state(self) -> tuple[dict[str, object], ...]:
         return tuple(dict(entry) for entry in self.transfer_state.get("reminder_messages", []))
 
-    def transfer_reminder_content(self, mismatches: dict[str, list[int]]) -> str:
+    def transfer_reminder_content(self, mismatches: dict[str, list[tuple[int, list[str]]]]) -> str:
         lines: list[str] = [
             "# CWL Transfer Reminder", "",
             "## Please move to your CWL clan as soon as possible so you don't miss "
             "the spin <:pray:1209861423963045928>", "",
         ]
         for code in CWL_CLAN_CODES:
-            ids = mismatches.get(code)
-            if not ids:
+            entries = mismatches.get(code)
+            if not entries:
                 continue
             clan_name = CLAN_NAMES.get(code, code)
-            mentions = " ".join(f"<@{user_id}>" for user_id in ids)
+            mentions = " ".join(
+                f"<@{user_id}> ({', '.join(names)})" if names else f"<@{user_id}>"
+                for user_id, names in entries
+            )
             lines.append(f"### {mentions}")
             lines.append(f"Move to {clan_name} ({code}) for CWL.")
             lines.append("")
@@ -113,6 +116,23 @@ class CwlTransferMixin:
             roster_members[clan_code] = members
             if not members:
                 empty_rosters.add(clan_code)
+        alt_check_members: Dict[str, List[RosterMember]] = {}
+        for clan_code in CWL_CLAN_CODES:
+            if clan_code in checked_codes or clan_code not in CWL_CLAN_ROSTER_IDS:
+                continue
+            try:
+                roster = await self.roster_queries.get(CWL_CLAN_ROSTER_IDS[clan_code])
+                if (roster is None or roster.clan_code != clan_code
+                        or roster.guild_id != guild_id):
+                    continue
+                alt_check_members[clan_code] = await self.roster_queries.members(roster)
+            except (OSError, sqlite3.Error):
+                LOGGER.exception("Could not read native CWL roster for alt check clan=%s", clan_code)
+        tags_by_user: Dict[int, Set[str]] = {}
+        for members in [*roster_members.values(), *alt_check_members.values()]:
+            for member in members:
+                tags_by_user.setdefault(member.discord_user_id, set()).add(member.player_tag)
+        alt_user_ids = {user_id for user_id, tags in tags_by_user.items() if len(tags) > 1}
         accounts_by_tag: Dict[str, LinkedAccount] = {}
         for members in roster_members.values():
             for member in members:
@@ -157,7 +177,7 @@ class CwlTransferMixin:
             result_lines.insert(0, "I couldn't check every CWL roster, so the reminder wasn't changed.")
             return {"issue": None, "status": "unavailable",
                     "result_lines": tuple(result_lines)}
-        mismatches = self._native_roster_mismatches(roster_members, profiles)
+        mismatches = self._native_roster_mismatches(roster_members, profiles, alt_user_ids)
         content = None
         target_channel = None
         if not mismatches:
@@ -527,20 +547,23 @@ class CwlTransferMixin:
     def _native_roster_mismatches(
         roster_members: Dict[str, List[RosterMember]],
         profiles: Dict[str, LinkedAccount],
-    ) -> Dict[str, List[int]]:
-        mismatches: Dict[str, List[int]] = {}
+        alt_user_ids: Set[int],
+    ) -> Dict[str, List[tuple[int, List[str]]]]:
+        # Each entry is (discord id, account names to show). Names are only shown for members with an alt.
+        mismatches: Dict[str, List[tuple[int, List[str]]]] = {}
         for clan_code, members in roster_members.items():
-            mismatched_ids: List[int] = []
-            seen_ids: Set[int] = set()
+            mismatched_accounts: Dict[int, Dict[str, str]] = {}
             for member in members:
                 profile = profiles.get(member.player_tag)
                 if profile is None or profile.clan_code == clan_code:
                     continue
-                if member.discord_user_id not in seen_ids:
-                    seen_ids.add(member.discord_user_id)
-                    mismatched_ids.append(member.discord_user_id)
-            if mismatched_ids:
-                mismatches[clan_code] = mismatched_ids
+                accounts = mismatched_accounts.setdefault(member.discord_user_id, {})
+                accounts[member.player_tag] = member.player_name
+            if mismatched_accounts:
+                mismatches[clan_code] = [
+                    (user_id, list(accounts.values()) if user_id in alt_user_ids else [])
+                    for user_id, accounts in mismatched_accounts.items()
+                ]
         return mismatches
 
 
