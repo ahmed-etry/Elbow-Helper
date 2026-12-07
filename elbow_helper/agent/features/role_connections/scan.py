@@ -38,7 +38,6 @@ async def prepare_role_connection_scan(context: AgentRequestContext,
     workflow = context.bot.get_cog("RoleConnections")
     if workflow is None:
         raise ActionRefused('Role connections are unavailable.')
-    signature = workflow.connections_board_signature()
     plan = await workflow.role_connection_scan_plan(context.guild)
     changes = [(member, role, add) for member, actions in plan
                for role, add in actions]
@@ -52,14 +51,13 @@ async def prepare_role_connection_scan(context: AgentRequestContext,
         context.state.proposed_changes.append(_scan_action(
             context, workflow, member.id, role.id, add,
             member_label=member.mention, role_label=role.mention,
-            signature=signature,
         ))
     return {"status": "confirmation_required"}
 
 
 def _scan_action(context: AgentRequestContext, workflow: Any,
                  member_id: int, role_id: int, add: bool, *,
-                 member_label: str, role_label: str, signature: str,
+                 member_label: str, role_label: str,
                  undo: bool = False) -> PreparedAction:
     async def targets():
         member = await resolve_member(context.guild, member_id, fresh=True)
@@ -68,13 +66,14 @@ def _scan_action(context: AgentRequestContext, workflow: Any,
         check_role(role, context.guild, context.guild.me, {}, requester=context.member)
         return member, role
 
-    async def recheck() -> bool:
-        try:
-            member, role = await targets()
-        except ValueError:
-            return False
-        return (workflow.connections_board_signature() == signature
-                and (role in member.roles) != add)
+    async def recheck() -> str | None:
+        member, role = await targets()
+        if (role in member.roles) == add:
+            return ("The member already has that role." if add
+                    else "The member no longer has that role.")
+        if not undo and (role, add) not in workflow.role_connection_member_changes(member):
+            return "The role connection rules no longer call for that change to the member."
+        return None
 
     async def run() -> ActionOutcome:
         member, role = await targets()
@@ -110,7 +109,7 @@ async def prepare_role_connection_scan_undo(context: AgentRequestContext,
         context, workflow, member.id, role.id,
         log["before"]["has_role"],
         member_label=member.mention, role_label=role.mention,
-        signature=workflow.connections_board_signature(), undo=True,
+        undo=True,
     )
 
 

@@ -44,16 +44,22 @@ async def prepare_raffle_purchase(context: AgentRequestContext,
         ACTION_RAFFLE_BUY_BALANCE.format(new=balance, coin_word="coin" if balance == 1 else "coins"),
     )
 
-    async def recheck() -> bool:
-        return await workflow.raffle_purchase_state(context.member.id) == before
+    async def recheck() -> str | None:
+        live = await workflow.raffle_purchase_state(context.member.id)
+        if live["month_key"] != before["month_key"]:
+            return "The raffle month rolled over."
+        if live["cost"] != cost:
+            return "The raffle ticket price changed."
+        return live["issue"]
 
     async def run() -> ActionOutcome:
         ok, message = await workflow.buy_raffle_ticket(context.member.id)
         if not ok:
             raise ActionRefused(message)
+        after = await workflow.raffle_purchase_state(context.member.id)
         return ActionOutcome("complete", "private", text=(
             f"Bought this month's raffle ticket for {context.member.mention} for {cost} {coin_word}."),
-                              after={"balance": balance,
+                              after={"balance": after["balance"],
                                      "has_ticket": True})
 
     context.state.proposed_changes.append(PreparedAction(

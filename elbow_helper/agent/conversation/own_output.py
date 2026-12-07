@@ -11,6 +11,7 @@ def action_outcome(data):
     if "action_run_id" in data:
         return {"ran_after_confirm": data.get("status"), "changes": [
             {"label": action.get("label"), "status": action.get("status"),
+             **({"reason": action["reason"]} if action.get("reason") else {}),
              **({"links": list(action["target_links"])} if action.get("target_links") else {})}
             for action in data.get("actions", ())]}
     if data.get("confirmation") in CARD_ENDS:

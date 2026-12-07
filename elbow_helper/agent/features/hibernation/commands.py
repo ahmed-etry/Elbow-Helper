@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import discord
 
 from elbow_helper.agent.discord_actions.safety import check_member, check_role, resolve_member
 
@@ -59,23 +58,24 @@ async def prepare_hibernate(context: Any,
         tuple(role.id for role in plan["to_add"]), notice,
     )
 
-    async def recheck() -> bool:
-        try:
-            current_member = await resolve_member(context.guild, member.id, fresh=True)
-            check_member(current_member, context.guild.me,
-                requester=context.member, guild=context.guild)
-            current = workflow.prepare_hibernation(context.guild, current_member)
-            if current["issue"] or current["missing_role_ids"]:
-                return False
-            check_roles(current)
-        except (ValueError, discord.DiscordException):
-            return False
-        return signature == (
+    async def recheck() -> str | None:
+        current_member = await resolve_member(context.guild, member.id, fresh=True)
+        check_member(current_member, context.guild.me, requester=context.member, guild=context.guild)
+        current = workflow.prepare_hibernation(context.guild, current_member)
+        if current["issue"]:
+            return "The member is no longer eligible for hibernation."
+        if current["missing_role_ids"]:
+            return "A role needed to hibernate the member is no longer available."
+        check_roles(current)
+        if signature[:4] != (
             tuple(current["stored_role_ids"]), tuple(current["snapshot_role_ids"]),
             tuple(role.id for role in current["to_remove"]),
             tuple(role.id for role in current["to_add"]),
-            workflow.hibernation_notice_preview(current_member),
-        )
+        ):
+            return "The roles that would be saved, removed, or added changed."
+        if workflow.hibernation_notice_preview(current_member) != signature[4]:
+            return "The hibernation notice that would be sent changed."
+        return None
 
     async def run() -> ActionOutcome:
         plan["via"] = "agent"
@@ -165,21 +165,32 @@ async def prepare_reactivate(context: Any,
 
     initial = signature(plan)
 
-    async def recheck() -> bool:
-        try:
-            live_target = await resolve_member(context.guild, target.id, fresh=True)
-            check_member(live_target, context.guild.me,
-                requester=context.member, guild=context.guild)
-            current = workflow.prepare_reactivation(
-                guild=context.guild, actor=context.member,
-                target=live_target, force_reactivate=force,
-            )
-            if current["issue"] or current["missing_role_ids"]:
-                return False
-            check_roles(current)
-        except (ValueError, discord.DiscordException):
-            return False
-        return signature(current) == initial
+    async def recheck() -> str | None:
+        live_target = await resolve_member(context.guild, target.id, fresh=True)
+        check_member(live_target, context.guild.me, requester=context.member, guild=context.guild)
+        current = workflow.prepare_reactivation(
+            guild=context.guild, actor=context.member,
+            target=live_target, force_reactivate=force,
+        )
+        if current["issue"]:
+            return "The member can no longer be reactivated with the selected option."
+        if current["missing_role_ids"]:
+            return "A role needed to reactivate the member is no longer available."
+        check_roles(current)
+        live = signature(current)
+        if live[0] != initial[0]:
+            return "The member's saved hibernation details changed."
+        if live[1:3] != initial[1:3]:
+            return "The roles that would be added or removed changed."
+        if live[3] != initial[3]:
+            return "The fallback thread for the reactivation changed."
+        if live[4] != initial[4]:
+            return "The reactivation ticket would have a different name."
+        if live[5:8] != initial[5:8]:
+            return "The reactivation ticket's destination or access changed."
+        if live[8:] != initial[8:]:
+            return "The message that would be posted in the reactivation ticket changed."
+        return None
 
     async def run() -> ActionOutcome:
         plan["via"] = "agent"

@@ -61,8 +61,7 @@ async def _message(context: AgentRequestContext, channel_id: int,
                    message_id: int, *, reaction: bool, add: bool) -> tuple[Any, Any]:
     channel = await resolve_channel(context, channel_id)
     check_view_access(channel, context.member, context.guild.me)
-    # The bot acts with its own permission, so the asker needs the same one: pinning
-    # and removing a reaction take Manage Messages, adding one takes Add Reactions.
+    # Removing the bot's reaction is removing someone else's reaction for the asker.
     if reaction and add:
         guard(context, "add_reactions", "read_message_history", channel=channel)
     elif reaction:
@@ -72,7 +71,9 @@ async def _message(context: AgentRequestContext, channel_id: int,
     try:
         message = await channel.fetch_message(message_id)
     except discord.NotFound as error:
-        raise DiscordActionRefused("That message is unavailable.") from error
+        raise DiscordActionRefused(
+            "That message is unavailable.", reason="The message no longer exists.",
+        ) from error
     return channel, message
 
 
@@ -94,12 +95,14 @@ def _control_action(context: AgentRequestContext, *, channel_id: int,
         active = (_reaction_active(message, emoji) if reaction else message.pinned)
         return channel, message, active
 
-    async def recheck() -> bool:
-        try:
-            _, _, active = await current()
-        except DiscordActionRefused:
-            return False
-        return active == before
+    async def recheck() -> str | None:
+        _, _, active = await current()
+        if active == before:
+            return None
+        if reaction:
+            return ("The bot's reaction is already on that message." if active
+                    else "The bot's reaction is no longer on that message.")
+        return "The message is already pinned." if active else "The message is no longer pinned."
 
     async def run() -> ActionOutcome:
         _, message, active = await current()

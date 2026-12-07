@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from elbow_helper.configuration.clans import CLAN_ORDER
+from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 
 from ..config import CLAN_PROFILE_BY_CODE, DB_PATH, UTC
 from .schema import DATABASE
@@ -157,9 +158,11 @@ def save_player_config(
     if errors:
         raise ConfigValidationError(errors)
 
-    now_iso = _utc_now_iso()
     actor_id, actor_name = _actor_parts(actor)
-    with closing(_connect()) as conn, conn:
+    with closing(_connect()) as conn, sqlite_transaction(conn, immediate=True):
+        now = datetime.now(UTC)
+        revision = now.isoformat()
+        now_iso = now.replace(microsecond=0).isoformat()
         cursor = conn.cursor()
         cursor.execute(
             "SELECT payload_json, updated_at_utc FROM clan_player_health_config WHERE clan_code = ?",
@@ -167,7 +170,7 @@ def save_player_config(
         )
         row = cursor.fetchone()
         exists = row is not None
-        current_updated_at = str(row["updated_at_utc"] or "") if row else None
+        current_updated_at = str(row["updated_at_utc"] or "") if row else ""
         if expected_updated_at is not None and current_updated_at != expected_updated_at:
             raise ConfigConflictError("These settings changed after you opened the panel. Reload it and try again.")
         if row is not None:
@@ -184,7 +187,7 @@ def save_player_config(
         if exists:
             cursor.execute(
                 "UPDATE clan_player_health_config SET payload_json = ?, updated_at_utc = ? WHERE clan_code = ?",
-                (payload_json, now_iso, code),
+                (payload_json, revision, code),
             )
         else:
             cursor.execute(
@@ -193,7 +196,7 @@ def save_player_config(
                     clan_code, seed_template, seeded_at_utc, updated_at_utc, payload_json
                 ) VALUES (?, ?, ?, ?, ?)
                 """,
-                (code, template, now_iso, now_iso, payload_json),
+                (code, template, now_iso, revision, payload_json),
             )
         for changed_key in changed_keys:
             block, key = changed_key.split(".", 1)
@@ -215,6 +218,5 @@ def save_player_config(
                     actor_name,
                 ),
             )
-        conn.commit()
     invalidate_cache(code)
     return len(changed_keys)

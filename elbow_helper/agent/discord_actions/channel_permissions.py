@@ -130,10 +130,16 @@ async def permission_action(context, values, desired=None, *, undo=False):
 
     lines = [line for target, old, new in zip(targets, before, after)
              for line in overwrite_lines(target, channel, old, new, undo=undo)]
+
+    def differences(expected, live):
+        if expected != live:
+            return "A permission overwrite this change would replace has changed."
+        return None
+
     return state_action(
         context, "change_channel_permissions", values,
         "Undo channel permissions" if undo else "Change channel permissions",
-        lines, before, load, apply,
+        lines, before, load, apply, differences=differences,
     )
 
 

@@ -64,23 +64,32 @@ async def prepare_roster_announcement(
     ) for name in names)
     details = tuple(content.split("\n"))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         live_channel = await workflow.resolve_roster_announcement_channel()
-        if live_channel is None or live_channel.id != channel.id:
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-        except ValueError:
-            return False
+        if live_channel is None:
+            return "The roster announcement channel is no longer available."
+        if live_channel.id != channel.id:
+            return "The roster announcement would go to a different channel."
+        check_bot_post_access(live_channel, context.guild.me)
         live = workflow.prepare_roster_announcement(
             **_options(values), require_hub=False,
         )
-        if (live["issue"] or live["content_preview"] != prepared["content_preview"]
-                or live["hub_url"] != prepared["hub_url"]):
-            return False
-        return (await workflow.roster_announcement_cycles(context.guild.id) == cycles
-                and await workflow.roster_announcement_roster_names(cycles) == names
-                and workflow.roster_announcement_release_state() == prior_release)
+        if live["issue"]:
+            return "The roster announcement options or deadline are no longer valid."
+        if live["content_preview"] != prepared["content_preview"]:
+            return "The roster announcement text changed after the card was shown."
+        if live["hub_url"] != prepared["hub_url"]:
+            return "The roster hub link in the announcement changed."
+        live_cycles = await workflow.roster_announcement_cycles(context.guild.id)
+        if live_cycles is None:
+            return "The CWL rosters are no longer available."
+        if live_cycles != cycles:
+            return "The signup cycles the announcement would release changed."
+        if await workflow.roster_announcement_roster_names(cycles) != names:
+            return "The names of the rosters in the announcement changed."
+        if workflow.roster_announcement_release_state() != prior_release:
+            return "The roster announcement release changed after the card was shown."
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.post_roster_announcement(prepared, channel)

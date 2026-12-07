@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
 from elbow_helper.configuration.clans import CLAN_ORDER
 from elbow_helper.features.clan_health.config_labels import PLAYER_BLOCK_ORDER, PLAYER_LABELS
-from elbow_helper.features.clan_health.database.config_store import ConfigValidationError
+from elbow_helper.features.clan_health.database.config_store import ConfigConflictError, ConfigValidationError
 from elbow_helper.features.clan_health.ui.config_panel import player_health_settings_snapshot, prepare_player_config_block, save_player_config_block
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
@@ -61,7 +62,7 @@ def clan_health_settings_tools() -> tuple[RegisteredAgentTool, ...]:
 async def read_health_settings(context: AgentRequestContext,
                                values: Mapping[str, Any]) -> Mapping[str, Any]:
     await require_evidence_access(context)
-    payload, _ = player_health_settings_snapshot(values["clan_code"])
+    payload, _ = await asyncio.to_thread(player_health_settings_snapshot, values["clan_code"])
     blocks = (values["block"],) if values.get("block") else PLAYER_BLOCK_ORDER
     return {"clan_code": values["clan_code"],
             "sections": [{"name": PLAYER_LABELS[block]["_title"],
@@ -89,7 +90,8 @@ async def prepare_health_settings(context: AgentRequestContext,
     await require_evidence_access(context)
     clan, block = values["clan_code"], values["block"]
     try:
-        before, after, revision = prepare_player_config_block(clan, block, dict(values["values"]))
+        before, after, revision = await asyncio.to_thread(
+            prepare_player_config_block, clan, block, dict(values["values"]))
     except ConfigValidationError as exc:
         return {"status": "needs_input", "issue": "\n".join(exc.errors)}
     except (RuntimeError, ValueError) as exc:
@@ -99,18 +101,27 @@ async def prepare_health_settings(context: AgentRequestContext,
     result_verb = "Updated"
     lines = _lines(clan, block, before[block], after[block], action="Set")
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        nonlocal revision
         try:
-            current, _, current_revision = prepare_player_config_block(
-                clan, block, dict(values["values"]))
-            return current == before and current_revision == revision
-        except ValueError:
-            return False
+            current, _, live_revision = await asyncio.to_thread(
+                prepare_player_config_block, clan, block, dict(values["values"]))
+        except ConfigValidationError:
+            return "This edit no longer passes Clan Health settings validation."
+        if current[block] != before[block]:
+            return "This Clan Health section changed after the card was shown."
+        revision = live_revision
+        return None
 
     async def run() -> ActionOutcome:
-        saved = save_player_config_block(
-            clan, block, dict(values["values"]), context.member,
-            expected_updated_at=revision)
+        try:
+            saved = await asyncio.to_thread(
+                save_player_config_block, clan, block, dict(values["values"]), context.member,
+                expected_updated_at=revision or "")
+        except ConfigConflictError as error:
+            raise ActionRefused(
+                str(error), reason="Clan Health settings changed while the edit was being saved.",
+            ) from error
         return ActionOutcome("complete", "private", text=f"{result_verb} {clan}'s {PLAYER_LABELS[block]['_title']}.",
                               after={"payload": saved[block]})
 
@@ -128,7 +139,7 @@ async def prepare_health_settings_undo(context: AgentRequestContext,
     clan, block = log["targets"]["clan_code"], log["targets"]["block"]
     expected, prior = log["after"]["payload"], log["before"]["payload"]
     try:
-        current, _, revision = prepare_player_config_block(clan, block, prior)
+        current, _, revision = await asyncio.to_thread(prepare_player_config_block, clan, block, prior)
     except (RuntimeError, ValueError) as exc:
         raise ActionRefused('Those Clan Health settings have changed.') from exc
     if current[block] != expected:
@@ -136,13 +147,25 @@ async def prepare_health_settings_undo(context: AgentRequestContext,
     result_verb = "Restored"
     lines = _lines(clan, block, expected, prior, action="Restore")
 
-    async def recheck() -> bool:
-        live, _, live_revision = prepare_player_config_block(clan, block, prior)
-        return live[block] == expected and live_revision == revision
+    async def recheck() -> str | None:
+        nonlocal revision
+        try:
+            live, _, live_revision = await asyncio.to_thread(prepare_player_config_block, clan, block, prior)
+        except ConfigValidationError:
+            return "Restoring this section no longer passes Clan Health settings validation."
+        if live[block] != expected:
+            return "This Clan Health section was edited after the undo card was shown."
+        revision = live_revision
+        return None
 
     async def run() -> ActionOutcome:
-        saved = save_player_config_block(clan, block, prior, context.member,
-                                         expected_updated_at=revision)
+        try:
+            saved = await asyncio.to_thread(
+                save_player_config_block, clan, block, prior, context.member,
+                expected_updated_at=revision or "",
+            )
+        except ConfigConflictError as error:
+            raise ActionRefused("Clan Health settings changed while the undo was being saved.") from error
         return ActionOutcome("complete", "private", text=f"{result_verb} {clan}'s {PLAYER_LABELS[block]['_title']}.",
                               after={"payload": saved[block]})
 

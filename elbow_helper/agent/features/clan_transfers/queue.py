@@ -11,6 +11,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview, PreparedAction
+from elbow_helper.agent.discord_actions.safety import resolve_member
 from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.conversation.wording import ACTION_TRANSFER_CLEAR_LINE, ACTION_TRANSFER_CLEAR_MEMBER, ACTION_TRANSFER_CLEAR_PING, ACTION_TRANSFER_CLEAR_LABEL
@@ -51,9 +52,20 @@ async def prepare_clear_transfer_queue(context: AgentRequestContext,
             thread=f"<#{state['thread_id']}>",
         ))
 
-    async def recheck() -> bool:
-        return (workflow._is_queue_manager(actor, clan_code)
-                and workflow.transfer_queue_clear_state(clan_code) == state)
+    async def recheck() -> str | None:
+        requester = await resolve_member(context.guild, context.member.id, fresh=True)
+        if not workflow._is_queue_manager(SimpleNamespace(user=requester), clan_code):
+            return "The requester can no longer clear that transfer queue."
+        live = workflow.transfer_queue_clear_state(clan_code)
+        if live is None:
+            return "That transfer queue is no longer available."
+        if live["member_ids"] != state["member_ids"]:
+            return "The requests that would be removed from the transfer queue changed."
+        if bool(live["ping_message_id"]) != bool(state["ping_message_id"]):
+            return "Whether a transfer queue ping would be cleared changed."
+        if live["ping_message_id"] and live["thread_id"] != state["thread_id"]:
+            return "The transfer queue ping to clear is now in a different thread."
+        return None
 
     async def run() -> ActionOutcome:
         text = await workflow.clear_transfer_queue(clan_code, actor_discord_id=context.member.id, via="agent")

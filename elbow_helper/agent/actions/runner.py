@@ -20,7 +20,7 @@ from .outcomes import ActionOutcome
 from .private_view import PrivateResultView
 from elbow_helper.agent.conversation.text import chunk_response
 from elbow_helper.agent.conversation.wording import action_progress_status, ACTION_STOP_BUTTON, ACTION_STOP_OWNER, ACTION_POST_LABEL, LONG_REPLY_FILENAME
-from .contracts import ActionClass, PreparedAction, check_bundle
+from .contracts import ActionClass, ActionRefused, PreparedAction, check_bundle, final_check_error
 from .discord_failure import discord_failure
 from .store import AgentActionRepository
 from .report import format_card_report, format_run_report
@@ -32,7 +32,7 @@ STOP_BUTTON_DELAY_SECONDS = 5
 
 
 class ActionPreconditionChanged(ValueError):
-    """A target changed after its preview was built."""
+    """The final check refused to run a confirmed change."""
 
 
 class StopActionRunView(discord.ui.View):
@@ -276,6 +276,8 @@ class AgentActionRunner:
         output: ActionRunOutput, *, total: int,
     ) -> str:
         current_action = action
+        started = False
+        failure_activity = "carrying out the change"
         try:
             require_access(context.guild, context.member.id, context.source_message.channel)
             await require_evidence_access(context)
@@ -292,16 +294,21 @@ class AgentActionRunner:
                 )
                 if not recorded_values:
                     raise RuntimeError("Action targets could not be recorded")
-            if not await current_action.preview.recheck():
-                raise ActionPreconditionChanged("Action precondition changed")
+            reason = await current_action.preview.recheck()
+            if reason is not None:
+                raise ActionPreconditionChanged(reason)
             async with asyncio.timeout(ACTION_TIMEOUT_SECONDS):
+                started = True
                 result = await current_action.run()
             if not isinstance(result, ActionOutcome):
                 raise TypeError("Action returned an invalid result")
             if result.status != "complete":
                 raise ValueError("Action did not complete")
-            if current_action.verify is not None and await current_action.verify() is False:
-                raise OSError("Action could not be verified")
+            if current_action.verify is not None:
+                failure_activity = "verifying the result"
+                if await current_action.verify() is False:
+                    raise OSError("Action could not be verified")
+            failure_activity = "recording the result"
             if details_hidden:
                 result = replace(result, visibility="private")
             if result.visibility == "private":
@@ -321,7 +328,7 @@ class AgentActionRunner:
             raise
         except Exception as error:
             return await self._failed_step(
-                run_id, index, owner, current_action, error, output,
+                run_id, index, owner, current_action, error, output, started, failure_activity,
             )
 
     async def _record_completed(self, run_id, index, owner, result, output) -> bool:
@@ -338,7 +345,10 @@ class AgentActionRunner:
                              run_id, index)
             recorded = False
         if not recorded:
-            output.step_outcomes[index] = ("uncertain", {})
+            output.step_outcomes[index] = ("uncertain", {
+                "started": True,
+                "reason": "The bot could not record the result. The change may be partly done.",
+            })
             LOGGER.error("Agent action completion is unconfirmed: run=%s step=%s", run_id, index)
         return recorded
 
@@ -351,7 +361,10 @@ class AgentActionRunner:
             if await accessible_message_channel(replace(
                 context, private_pass=True, state=replace(context.state, scope=None, source_access={}),
             ), identifier) is None:
-                raise AgentAccessLost("Action detail source is no longer readable")
+                raise AgentAccessLost(
+                    "Action detail source is no longer readable",
+                    reason="A source shown on the confirmation card is no longer readable.",
+                )
         details_hidden = action.details_hidden
         if action.preview.disclosure_sources or action.preview.detail_access:
             details_hidden |= not await can_disclose_provenance(
@@ -359,7 +372,9 @@ class AgentActionRunner:
             )
         return details_hidden
 
-    async def _failed_step(self, run_id, index, owner, current_action, error, output) -> str:
+    async def _failed_step(
+        self, run_id, index, owner, current_action, error, output, started, failure_activity,
+    ) -> str:
         status = ("permission" if isinstance(error, discord.Forbidden)
                   else "uncertain" if _uncertain(error) else "failed")
         if status == "uncertain" and current_action.verify is not None:
@@ -368,7 +383,25 @@ class AgentActionRunner:
                     status = "completed"
             except Exception:
                 LOGGER.exception("Agent action verification failed: run=%s step=%s", run_id, index)
-        outcome = {"error_class": type(error).__name__, "permission": current_action.permission}
+        outcome = {"error_class": type(error).__name__, "permission": current_action.permission,
+                   "started": started}
+        if status != "completed":
+            if isinstance(error, ActionPreconditionChanged):
+                outcome["reason"] = str(error)
+            elif started:
+                if isinstance(error, ActionRefused) and error.refusal_reason:
+                    problem = error.refusal_reason
+                elif isinstance(error, AgentAccessLost):
+                    problem = error.reason
+                elif isinstance(error, discord.Forbidden):
+                    problem = f"Discord refused the bot access while {failure_activity}."
+                elif isinstance(error, discord.NotFound):
+                    problem = f"Discord could not find something the bot needed while {failure_activity}."
+                else:
+                    problem = f"The bot hit an error while {failure_activity}."
+                outcome["reason"] = f"{problem} The change may be partly done."
+            else:
+                outcome["reason"] = final_check_error(error)
         output.step_outcomes[index] = (status, outcome)
         try:
             recorded = await asyncio.to_thread(

@@ -50,11 +50,13 @@ async def prepare_event_update(context: Any, values: Mapping[str, Any]) -> Chang
     snapshot = workflow.queries.snapshot(context.guild)
     targets = tuple((row.event_key, row.name) for row in snapshot.rows)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not has_access_requirements(context.guild, context.member.id, {ACCESS_LEAD}):
-            return False
+            return "The requester no longer has leadership access to refresh event counts."
         current = workflow.queries.snapshot(context.guild)
-        return tuple((row.event_key, row.name) for row in current.rows) == targets
+        if {(row.event_key, row.name) for row in current.rows} != set(targets):
+            return "The event trackers shown on the refresh card changed."
+        return None
 
     names = ", ".join(name for _, name in targets)
     line = f"🔄 Update counts for {names}" if names else "🔄 " + ACTION_EVENT_UPDATE_LINE.rstrip(".")

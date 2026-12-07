@@ -82,15 +82,24 @@ async def prepare_cwl_bonus_review(context: AgentRequestContext,
         message_body = slice(len(details), None)
         details.extend(candidate.source_text.split("\n"))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         live = workflow.bonus_review_state(clan_code, mode=mode, month_key=month_key)
-        if live is None or live["closed"] or live["clan"] != state["clan"]:
-            return False
+        if live is None:
+            return "That CWL bonus review no longer exists."
+        if live["closed"]:
+            return "That CWL bonus review is closed."
+        if live["clan"].get("status") != state["clan"].get("status"):
+            return "The clan's CWL bonus review status changed after the card was shown."
         if candidate is not None:
+            source_kind = "link" if source == "scan" else source
+            text = candidate.source_url if source == "scan" else source_text
             fresh, _ = await workflow.prepare_bonus_review_candidate(
-                clan_code, month_key=month_key, source=source, text=source_text)
-            return fresh == candidate
-        return True
+                clan_code, month_key=month_key, source=source_kind, text=text)
+            if fresh is None:
+                return "The bonus post on the card is no longer available for that review."
+            if (fresh.source_text, fresh.recipient_ids) != (candidate.source_text, candidate.recipient_ids):
+                return "The bonus post or the rewards on the card changed."
+        return None
 
     async def run() -> ActionOutcome:
         if decision == "grant":

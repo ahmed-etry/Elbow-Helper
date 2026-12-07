@@ -63,14 +63,15 @@ async def prepare_recstatement(context: Any,
                                values: Mapping[str, Any]) -> ChangePreview:
     workflow, prepared = await _recstatement(context, values)
 
-    async def recheck() -> bool:
-        try:
-            current, live = await _recstatement(context, values)
-        except ValueError:
-            return False
-        return (current is workflow
-                and live["channel"].id == prepared["channel"].id
-                and live["message"] == prepared["message"])
+    async def recheck() -> str | None:
+        current, live = await _recstatement(context, values)
+        if current is not workflow:
+            return "The recruitment feature is no longer available."
+        if live["channel"].id != prepared["channel"].id:
+            return "The recruitment statement would go to a different channel."
+        if live["message"] != prepared["message"]:
+            return "The recruitment statement text changed after the card was shown."
+        return None
 
     return ChangePreview((
         ACTION_RECSTATEMENT_LINE.format(channel=prepared["channel"].mention),
@@ -104,20 +105,19 @@ async def prepare_checkup(context: Any,
     if prepared["issue"]:
         raise ActionRefused(prepared["issue"])
 
-    async def recheck() -> bool:
-        try:
-            current_member = await resolve_member(context.guild, member.id, fresh=True)
-            check_member(current_member, context.guild.me,
-                requester=context.member, guild=context.guild)
-            check_bot_post_access(channel, context.guild.me)
-        except (ValueError, discord.DiscordException):
-            return False
+    async def recheck() -> str | None:
+        current_member = await resolve_member(context.guild, member.id, fresh=True)
+        check_member(current_member, context.guild.me, requester=context.member, guild=context.guild)
+        check_bot_post_access(channel, context.guild.me)
         current = workflow.prepare_checkup(
             current_member, values["account_linked"], channel,
             values.get("additional_notes"),
         )
-        return (current["issue"] is None
-                and current["message"] == prepared["message"])
+        if current["issue"] is not None:
+            return "The applicant no longer qualifies for that recruitment checkup."
+        if current["message"] != prepared["message"]:
+            return "The recruitment checkup message changed after the card was shown."
+        return None
 
     async def run() -> ActionOutcome:
         confirmation = await workflow.post_checkup(prepared, actor_id=context.member.id, via="agent")
@@ -165,20 +165,20 @@ async def prepare_decline(context: Any,
         ))
     details = tuple(prepared["message"].split("\n"))
 
-    async def recheck() -> bool:
-        try:
-            live_member = await resolve_member(context.guild, member.id, fresh=True)
-            check_member(live_member, context.guild.me,
-                requester=context.member, guild=context.guild)
-            check_bot_post_access(channel, context.guild.me)
-        except (ValueError, discord.DiscordException):
-            return False
+    async def recheck() -> str | None:
+        live_member = await resolve_member(context.guild, member.id, fresh=True)
+        check_member(live_member, context.guild.me, requester=context.member, guild=context.guild)
+        check_bot_post_access(channel, context.guild.me)
         live = await workflow.prepare_decline(
             live_member, channel, values.get("additional_notes"),
         )
-        return (live["issue"] is None
-                and live["message"] == prepared["message"]
-                and live["rename_candidate"] == candidate)
+        if live["issue"] is not None:
+            return "The applicant can no longer be declined in that ticket."
+        if live["message"] != prepared["message"]:
+            return "The recruitment decline message changed after the card was shown."
+        if live["rename_candidate"] != candidate:
+            return "The ticket would be renamed differently after the decline."
+        return None
 
     async def run() -> ActionOutcome:
         message = await workflow.post_decline(prepared, actor_id=context.member.id, via="agent")
@@ -242,22 +242,19 @@ async def prepare_finalize(context: Any,
         tuple(role.id for role in prepared["add_roles"]),
     )
 
-    async def recheck() -> bool:
-        try:
-            live_member = await resolve_member(context.guild, member.id, fresh=True)
-            check_member(live_member, context.guild.me,
-                requester=context.member, guild=context.guild)
-            check_roles()
-        except (ValueError, discord.DiscordException):
-            return False
+    async def recheck() -> str | None:
+        live_member = await resolve_member(context.guild, member.id, fresh=True)
+        check_member(live_member, context.guild.me, requester=context.member, guild=context.guild)
+        check_roles()
         live = await workflow.prepare_finalize(live_member, channel, context.guild)
         if live["issue"]:
-            return False
-        return signature == (
-            live["old_name"], live["new_name"], live["closes_ticket"],
-            tuple(role.id for role in live["remove_roles"]),
-            tuple(role.id for role in live["add_roles"]),
-        )
+            return "The applicant's recruitment can no longer be finalized."
+        if (live["old_name"], live["new_name"], live["closes_ticket"]) != signature[:3]:
+            return "The ticket rename or closure for this finalization changed."
+        if (tuple(role.id for role in live["remove_roles"]),
+            tuple(role.id for role in live["add_roles"])) != signature[3:]:
+            return "The roles that would be added or removed changed."
+        return None
 
     async def run() -> ActionOutcome:
         confirmation = await workflow.post_finalize(prepared, actor_id=context.member.id, via="agent")
@@ -341,41 +338,55 @@ async def prepare_accept(context: Any,
 
     def signature(item, effect):
         return (
-            item["valid_clans"], item["player_tags"], item["player_rows"],
-            item["welcome"], effect["nickname_before"],
+            item["valid_clans"], item["player_tags"], item["welcome"],
             tuple(role.id for role in effect["remove_roles"]),
             tuple(role.id for role in effect["add_roles"]),
-            effect["links_before"],
+            {tag: link["discord_user_id"] for tag, link in effect["links_before"].items() if link},
+            effect["nickname_before"] or item["user"].display_name,
         )
 
     initial = signature(prepared, effects)
+    prepared_member = member
+    player_rows = prepared["player_rows"]
 
-    async def recheck() -> bool:
-        try:
-            live_member = await resolve_member(context.guild, member.id, fresh=True)
-            check_member(live_member, context.guild.me,
-                requester=context.member, guild=context.guild)
-            check_bot_post_access(channel, context.guild.me)
-            live = await workflow.prepare_accept(user=live_member, **options)
-            if live["issue"]:
-                return False
-            live_effects = (await asyncio.to_thread(workflow.accept_effects, live))
-            if live_effects["missing_roles"]:
-                return False
-            for role in (*live_effects["remove_roles"], *live_effects["add_roles"]):
-                check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-        except (ValueError, discord.DiscordException):
-            return False
-        return signature(live, live_effects) == initial
+    async def recheck() -> str | None:
+        nonlocal prepared_member, player_rows
+        live_member = await resolve_member(context.guild, member.id, fresh=True)
+        check_member(live_member, context.guild.me, requester=context.member, guild=context.guild)
+        check_bot_post_access(channel, context.guild.me)
+        live = await workflow.prepare_accept(user=live_member, **options)
+        if live["issue"]:
+            return "The recruitment acceptance can no longer be prepared for those clans and accounts."
+        live_effects = await asyncio.to_thread(workflow.accept_effects, live)
+        if live_effects["missing_roles"]:
+            return "A role needed to start the trial is no longer available."
+        for role in (*live_effects["remove_roles"], *live_effects["add_roles"]):
+            check_role(role, context.guild, context.guild.me, {}, requester=context.member)
+        clans, tags, welcome, remove_roles, add_roles, owners, old_nickname = signature(live, live_effects)
+        if clans != initial[0]:
+            return "The clans included in the trial changed."
+        if tags != initial[1]:
+            return "The Clash accounts that would be linked changed."
+        if welcome != initial[2]:
+            return "The recruitment welcome message changed after the card was shown."
+        if (remove_roles, add_roles) != initial[3:5]:
+            return "The roles that would be added or removed changed."
+        if owners != initial[5]:
+            return "The owners of the Clash accounts that would be linked changed."
+        if old_nickname != initial[6]:
+            return "The nickname that would be replaced changed."
+        prepared_member = live_member
+        player_rows = live["player_rows"]
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.perform_accept(
-            user=member, valid_clans=list(prepared["valid_clans"]),
+            user=prepared_member, valid_clans=list(prepared["valid_clans"]),
             nickname=prepared["nickname"], days=prepared["days"],
             target_channel=channel,
             additional_notes=prepared["additional_notes"],
             player_tags=list(prepared["player_tags"]),
-            player_rows=list(prepared["player_rows"]),
+            player_rows=list(player_rows),
             actor_id=context.member.id, via="agent",
         )
         if result["issue"]:

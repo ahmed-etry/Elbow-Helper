@@ -18,6 +18,12 @@ SETTINGS = {
     "name": text(100), "category_id": NULL_ID, "topic": text(1024, minimum=0),
     "slowmode_seconds": {"type": "integer", "minimum": 0, "maximum": 21600},
 }
+SETTING_REASONS = {
+    "name": "The channel's name has changed.",
+    "category_id": "The channel has moved to a different category.",
+    "topic": "The channel's topic has changed.",
+    "slowmode_seconds": "The channel's slowmode has changed.",
+}
 
 
 def channel_tools():
@@ -156,18 +162,23 @@ async def edit_action(context, arguments, *, undo=False):
 
     async def apply(reason):
         current = await editable(context, channel.id)
-        parent = await category(context, desired["category_id"]) if moving else current.category
-        other_changes = any(desired[key] != before[key] for key in SETTINGS if key != "name")
-        if other_changes and channel.type == discord.ChannelType.text:
-            await current.edit(reason=reason, category=parent, sync_permissions=False,
-                               topic=desired["topic"], slowmode_delay=desired["slowmode_seconds"])
+        options = {}
+        if moving:
+            options["category"] = await category(context, desired["category_id"])
+            options["sync_permissions"] = False
+        if desired["topic"] != before["topic"]:
+            options["topic"] = desired["topic"]
+        if desired["slowmode_seconds"] != before["slowmode_seconds"]:
+            options["slowmode_delay"] = desired["slowmode_seconds"]
+        if options and channel.type == discord.ChannelType.text:
+            await current.edit(reason=reason, **options)
         due_at = None
         if desired["name"] != before["name"]:
             due_at = await context.bot.channel_renames.rename(current, desired["name"], reason=reason)
         done = f"{'Restored settings for' if undo else 'Updated'} {channel.mention}."
         if due_at:
             notice = rename_notice(current, due_at)
-            done = f"{done}\n{notice}" if other_changes else notice
+            done = f"{done}\n{notice}" if options else notice
         return complete(desired, text=done)
 
     labels = {"name": "Name", "category_id": "Category", "topic": "Topic",
@@ -187,7 +198,10 @@ async def edit_action(context, arguments, *, undo=False):
                          f"{await visible(key, desired[key])}.")
     return state_action(context, "edit_discord_channel", dict(arguments),
                         "Undo channel change" if undo else "Change channel",
-                        lines, before, load, apply)
+                        lines, before, load, apply, differences={
+                            key: reason for key, reason in SETTING_REASONS.items()
+                            if before[key] != desired[key]
+                        })
 
 
 async def prepare_create(context, arguments):
@@ -219,15 +233,19 @@ async def prepare_delete(context, arguments):
     return await queue(context, state_action(
         context, "delete_discord_channel", dict(arguments), "Delete channel",
         (f"🗑️ Delete {channel.mention}", f"Category: {parent}", estimate),
-        before, load, apply, irreversible=True,
+        before, load, apply, differences=SETTING_REASONS, irreversible=True,
     ))
 
 
 async def undo_edit(context, log):
-    arguments = {"channel_id": log["targets"]["channel_id"], **log["before"]}
+    arguments = {"channel_id": log["targets"]["channel_id"], **{
+        key: log["before"][key] for key in SETTINGS
+        if log["before"][key] != log["after"][key]
+    }}
     channel = await editable(context, arguments["channel_id"])
     if channel.type == discord.ChannelType.category:
-        arguments = {"channel_id": channel.id, "name": arguments["name"]}
+        arguments = {key: value for key, value in arguments.items()
+                     if key in ("channel_id", "name")}
     return await edit_action(context, arguments, undo=True)
 
 

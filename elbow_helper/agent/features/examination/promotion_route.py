@@ -116,21 +116,29 @@ async def prepare_promotion_route(context: AgentRequestContext,
         lines.append(ACTION_PROMOTION_ROUTE_PROMPT.format(
             channel=ticket.mention))
 
-    async def recheck() -> bool:
+    routing_message_id = int(case.get("routing_message_id") or 0)
+
+    async def recheck() -> str | None:
+        nonlocal routing_message_id
         if not workflow.can_change_promotion_route(context.member):
-            return False
-        try:
-            for channel in (ticket, review):
-                check_bot_post_access(channel, context.guild.me)
-            return workflow.promotion_route_snapshot(ticket.id) == case
-        except ValueError:
-            return False
+            return "The requester can no longer change promotion routes."
+        for channel in (ticket, review):
+            check_bot_post_access(channel, context.guild.me)
+        live = workflow.promotion_route_snapshot(ticket.id)
+        if live is None:
+            return "That promotion request no longer exists."
+        if any(live.get(key) != case.get(key) for key in ("from_clan", "to_clan")):
+            return "The promotion route on the card changed."
+        if bool(live.get("availability_prompt_id")) != bool(case.get("availability_prompt_id")):
+            return "Whether there is an availability prompt to retire changed."
+        routing_message_id = int(live.get("routing_message_id") or 0)
+        return None
 
     async def run() -> ActionOutcome:
         try:
             await workflow.change_promotion_route(
                 ticket_channel_id=ticket.id,
-                routing_message_id=int(case.get("routing_message_id") or 0),
+                routing_message_id=routing_message_id,
                 from_clan=from_clan, to_clan=to_clan,
                 actor=context.member, via="agent",
             )

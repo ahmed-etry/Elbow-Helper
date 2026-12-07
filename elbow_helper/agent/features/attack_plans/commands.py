@@ -7,7 +7,7 @@ from typing import Any
 
 import discord
 
-from elbow_helper.agent.discord_actions.safety import check_bot_post_access
+from elbow_helper.agent.discord_actions.safety import check_bot_post_access, resolve_channel
 
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
 from elbow_helper.agent.conversation.wording import ACTION_PLAN_BASE, ACTION_PLAN_LABEL, ACTION_PLAN_LINE, ACTION_PLAN_PAGE, ACTION_PLAN_PINGS, ACTION_PLAN_STRATEGY, ACTION_PREVIEW_BLANK
@@ -54,16 +54,14 @@ async def prepare_attack_plan(context: Any,
             details.extend(line or ACTION_PREVIEW_BLANK
                          for line in embed_text(embed).splitlines())
 
-    async def recheck() -> bool:
-        try:
-            check_bot_post_access(channel, context.guild.me)
-        except ValueError:
-            return False
-        return (_image(context, values["strategy_image"]) is strategy_image
-                and _image(context, values["base_image"]) is base_image
-                and workflow.validate_plan_inputs(
-                    player_tag, strategy_image, base_image,
-                )[1] is None)
+    async def recheck() -> str | None:
+        target = await resolve_channel(context, channel.id)
+        check_bot_post_access(target, context.guild.me)
+        if _image(context, strategy_image.id) is None:
+            return "The strategy screenshot is no longer available."
+        if _image(context, base_image.id) is None:
+            return "The base screenshot is no longer available."
+        return None
 
     async def run() -> ActionOutcome:
         async def send(**kwargs):

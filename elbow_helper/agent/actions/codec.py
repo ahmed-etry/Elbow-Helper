@@ -11,3 +11,14 @@ def encode_record(value: Any) -> str:
     if len(encoded) > 100_000:
         raise ValueError("Action record is too large")
     return encoded
+
+
+def outcome_reason(encoded: str | None) -> str | None:
+    if not encoded:
+        return None
+    try:
+        outcome = json.loads(encoded)
+    except ValueError:
+        return None
+    reason = outcome.get("reason") if isinstance(outcome, dict) else None
+    return reason if isinstance(reason, str) and reason else None

@@ -150,15 +150,16 @@ async def prepare_examiner_profile(context: AgentRequestContext,
         field=ACTION_EXAMINER_PROFILE_FIELDS[key], old=_profile_value(key, before.get(key)),
         new=_profile_value(key, after.get(key))) for key in changed)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not workflow.can_edit_examiner_profile(context.member):
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            return (workflow.has_examiner_profile(context.member) == existed
-                    and workflow.examiner_profile_snapshot(context.member) == before)
-        except ValueError:
-            return False
+            return "The requester can no longer edit an examiner profile."
+        check_bot_post_access(channel, context.guild.me)
+        if workflow.has_examiner_profile(context.member) != existed:
+            return "The requester's examiner roster membership changed."
+        live = workflow.examiner_profile_snapshot(context.member)
+        if any(live[key] != before[key] for key in PROFILE_FIELDS if key in values):
+            return "An examiner profile field on the card changed."
+        return None
 
     async def run() -> ActionOutcome:
         profile = await workflow.change_examiner_profile(context.member, dict(values))
@@ -181,18 +182,16 @@ async def prepare_examiner_leave(context: AgentRequestContext,
     workflow, channel = await _workflow(context)
     if not workflow.has_examiner_profile(context.member):
         return {"status": "no_change"}
-    before = workflow.examiner_profile_snapshot(context.member)
     lines = (ACTION_EXAMINER_PROFILE_LEAVE.format(member=context.member.mention,
                                                  channel=channel.mention),)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not workflow.can_edit_examiner_profile(context.member):
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            return workflow.examiner_profile_snapshot(context.member) == before
-        except ValueError:
-            return False
+            return "The requester can no longer leave the examiner roster."
+        check_bot_post_access(channel, context.guild.me)
+        if not workflow.has_examiner_profile(context.member):
+            return "The requester is no longer on the examiner roster."
+        return None
 
     async def run() -> ActionOutcome:
         if not await workflow.leave_examiner_roster(context.member):
@@ -223,12 +222,16 @@ async def prepare_examiner_profile_undo(context: AgentRequestContext,
         new=_profile_value(key, prior["profile"][key]))
         for key in PROFILE_FIELDS if current[key] != prior["profile"][key])
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not workflow.can_edit_examiner_profile(context.member):
-            return False
+            return "The requester can no longer restore an examiner profile."
         check_bot_post_access(channel, context.guild.me)
+        if not workflow.has_examiner_profile(context.member):
+            return "The examiner profile no longer exists."
         live = workflow.examiner_profile_snapshot(context.member)
-        return all(live[key] == expected["profile"][key] for key in PROFILE_FIELDS)
+        if any(live[key] != expected["profile"][key] for key in PROFILE_FIELDS):
+            return "The examiner profile fields that would be restored changed."
+        return None
 
     async def run() -> ActionOutcome:
         if prior["existed"]:

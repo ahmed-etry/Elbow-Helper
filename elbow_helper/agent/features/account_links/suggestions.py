@@ -10,6 +10,7 @@ from typing import Any
 from elbow_helper.configuration.channels import CLAN_LEADERSHIP_CHANNELS
 from elbow_helper.domain.player_tags import normalize_player_tag
 from elbow_helper.features.account_links.config import REVIEW_CHANNEL_ID
+from elbow_helper.features.account_links.review import AccountSuggestionRefused
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
@@ -19,6 +20,7 @@ from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.conversation.wording import ACTION_ACCOUNT_ADD_LINE, ACTION_SUGGESTION_IGNORE, ACTION_SUGGESTION_LINK_LABEL, ACTION_SUGGESTION_IGNORE_LABEL
 from elbow_helper.agent.discord_actions.safety import check_bot_post_access, check_member, resolve_channel, resolve_member
+from .commands import link_owner_change_reason
 
 
 def account_suggestion_tools() -> tuple[RegisteredAgentTool, ...]:
@@ -115,29 +117,39 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         elif int(old["discord_user_id"]) != member.id:
             lines.append(f"Moves from {owner}.")
 
-    async def recheck() -> bool:
-        if not workflow.can_review_links(context.member):
-            return False
-        try:
-            check_bot_post_access(review, context.guild.me)
-            if board is not None:
-                check_bot_post_access(board, context.guild.me)
-            if member is not None:
-                check_member(member, context.guild.me,
-                    requester=context.member, guild=context.guild)
-            return ((await asyncio.to_thread(workflow.account_suggestion_snapshot, tag)) == suggestion
-                    and (await asyncio.to_thread(workflow.get_links_by_tags, [tag])).get(tag) == old)
-        except ValueError:
-            return False
+    async def recheck() -> str | None:
+        requester = context.guild.get_member(context.member.id)
+        if requester is None or not workflow.can_review_links(requester):
+            return "The requester no longer has permission to review account suggestions."
+        live = await asyncio.to_thread(workflow.account_suggestion_snapshot, tag)
+        if live is None:
+            return "The account suggestion is no longer pending."
+        live_review = await resolve_channel(context, review.id)
+        check_bot_post_access(live_review, context.guild.me)
+        if member is not None:
+            if not values.get("member_id") and int(live.get("proposed_discord_user_id") or 0) != member.id:
+                return "The suggestion no longer names the same member."
+            live_member = await resolve_member(context.guild, member.id, fresh=True)
+            check_member(live_member, context.guild.me, requester=requester, guild=context.guild)
+            live_board_id = CLAN_LEADERSHIP_CHANNELS.get(str(live.get("current_clan_code") or ""))
+            if live_board_id:
+                live_board = await resolve_channel(context, live_board_id)
+                check_bot_post_access(live_board, context.guild.me)
+        if ignore and old is None:
+            return None
+        live_link = (await asyncio.to_thread(workflow.get_links_by_tags, [tag])).get(tag)
+        return link_owner_change_reason(old, live_link)
 
     async def run() -> ActionOutcome:
-        proposed = int(suggestion.get("proposed_discord_user_id") or 0)
+        requester = context.guild.get_member(context.member.id)
+        if requester is None:
+            raise ActionRefused("You don't have permission to review player links.")
         try:
             await workflow.resolve_account_suggestion(
-                tag, context.member,
-                discord_user_id=(member.id if member and member.id != proposed else None),
+                tag, requester,
+                discord_user_id=member.id if member is not None else None,
                 ignore=ignore)
-        except ValueError as error:
+        except AccountSuggestionRefused as error:
             raise ActionRefused(str(error)) from error
         account = f"**{suggestion.get('player_name') or tag}** `{tag}`"
         text = (f"Ignored the suggestion for {account}." if ignore

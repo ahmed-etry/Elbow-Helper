@@ -190,12 +190,12 @@ def _role_action(
         check_member_role_ownership(context, role, member)
         return role, member
 
-    async def recheck() -> bool:
-        try:
-            role, member = await targets()
-        except DiscordActionRefused:
-            return False
-        return (role in member.roles) == before
+    async def recheck() -> str | None:
+        role, member = await targets()
+        if (role in member.roles) != before:
+            return ("The member already has that role." if add
+                    else "The member no longer has that role.")
+        return None
 
     async def run() -> ActionOutcome:
         role, member = await targets()

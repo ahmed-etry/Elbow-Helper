@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import discord
@@ -72,16 +72,16 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
                                           new="allowed"),
     )
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not workflow.can_manage_reactivation_ticket(context.member):
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-            return ((await workflow.reactivation_reopen_state(context.guild, channel)) == owner
-                    and channel.overwrites_for(owner).send_messages == before)
-        except ValueError:
-            return False
+            return "The requester can no longer reopen reactivation tickets."
+        check_bot_post_access(channel, context.guild.me)
+        check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+        if await workflow.reactivation_reopen_state(context.guild, channel) != owner:
+            return "The reactivation ticket owner changed after the card was shown."
+        if channel.overwrites_for(owner).send_messages != before:
+            return "The ticket owner's permission to send messages has already changed."
+        return None
 
     async def run() -> ActionOutcome:
         _, restored = await workflow.reopen_reactivation_ticket(context.guild, channel,
@@ -98,57 +98,82 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
     return {"status": "confirmation_required"}
 
 
-async def prepare_reactivation_close(context: AgentRequestContext,
-                                     values: Mapping[str, Any]) -> Mapping[str, Any]:
-    await require_evidence_access(context)
+def _is_registered_reactivation_ticket(context, channel) -> bool:
+    support = context.bot.get_cog("SupportActions")
+    if support is None or not isinstance(channel, discord.TextChannel):
+        return False
+    registration = support.support_ticket_registration(channel.id)
+    return registration is not None and str(registration.get("source", "reactivation")) == "reactivation"
+
+
+async def build_reactivation_close(
+    context: AgentRequestContext, channel: discord.TextChannel, *, check_permission: bool,
+) -> tuple[ChangePreview, Callable[[], Awaitable[ActionOutcome]]]:
     workflow = context.bot.get_cog("Hibernate")
-    if workflow is None or not workflow.can_manage_reactivation_ticket(context.member):
+    if workflow is None or (
+        check_permission and not workflow.can_manage_reactivation_ticket(context.member)
+    ):
         raise ActionRefused("That reactivation ticket couldn't be closed.")
-    channel = await resolve_channel(context, values.get("channel_id") or context.source_message.channel.id)
+    if not _is_registered_reactivation_ticket(context, channel):
+        raise ActionRefused("That reactivation ticket couldn't be closed.")
     log_channel = await resolve_channel(context, TICKETS_LOG)
-    if not isinstance(channel, discord.TextChannel):
-        raise ActionRefused("That reactivation ticket couldn't be closed.")
     for target in (channel, log_channel):
         check_bot_post_access(target, context.guild.me)
     owner = await workflow.reactivation_reopen_state(context.guild, channel)
     if owner is not None:
         check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
     before = channel.overwrites_for(owner).send_messages if owner is not None else None
-    message_id = channel.last_message_id
     lines = [ACTION_TICKET_CLOSE_LINE.format(
         channel=channel.mention,
         access=f" and stop {owner.mention} from sending messages there" if owner else "")]
     lines.append(ACTION_TICKET_CLOSE_LOG.format(channel=log_channel.mention))
     lines.append(ACTION_TICKET_CLOSE_CONTROLS.format(channel=channel.mention))
 
-    async def recheck() -> bool:
-        if not workflow.can_manage_reactivation_ticket(context.member):
-            return False
-        try:
-            for target in (channel, log_channel):
-                check_bot_post_access(target, context.guild.me)
-            current_owner = await workflow.reactivation_reopen_state(context.guild, channel)
-            if owner != current_owner or channel.last_message_id != message_id:
-                return False
-            if owner is not None:
-                check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-                return channel.overwrites_for(owner).send_messages == before
-        except ValueError:
-            return False
-        return True
+    live_channel = channel
+
+    async def recheck() -> str | None:
+        nonlocal live_channel
+        requester = context.guild.get_member(context.member.id)
+        if check_permission and (requester is None or not workflow.can_manage_reactivation_ticket(requester)):
+            return "You no longer have permission to close this reactivation ticket."
+        live_channel = await resolve_channel(context, channel.id)
+        if not _is_registered_reactivation_ticket(context, live_channel):
+            return "This channel is no longer registered as a reactivation ticket."
+        live_log_channel = await resolve_channel(context, log_channel.id)
+        for target in (live_channel, live_log_channel):
+            check_bot_post_access(target, context.guild.me)
+        current_owner = await workflow.reactivation_reopen_state(context.guild, live_channel)
+        if owner != current_owner:
+            if current_owner is None:
+                return "The bot can no longer resolve the ticket owner."
+            if owner is None:
+                return "The bot can now resolve a ticket owner whose messaging access would change."
+            return "The ticket owner changed after confirmation was requested."
+        if owner is not None:
+            check_member(current_owner, context.guild.me, requester=context.member, guild=context.guild)
+            if live_channel.overwrites_for(current_owner).send_messages != before:
+                return "The ticket owner's messaging access changed after confirmation was requested."
+        return None
 
     async def run() -> ActionOutcome:
         ok, issue = await workflow.close_reactivation_ticket(
-            context.guild, channel, context.member, via="agent")
+            context.guild, live_channel, context.member, via="agent")
         if not ok:
             # The close posts its notice and locks the owner before the transcript is saved,
             # so a failure here is a half-finished close, not a refusal that changed nothing.
             raise OSError(issue or "That reactivation ticket couldn't be closed.")
         return ActionOutcome("complete", "private", text=f"Closed {channel.mention}.")
 
+    return ChangePreview(tuple(lines), recheck, summary=ACTION_TICKET_CLOSE_LABEL), run
+
+
+async def prepare_reactivation_close(context: AgentRequestContext,
+                                     values: Mapping[str, Any]) -> Mapping[str, Any]:
+    await require_evidence_access(context)
+    channel = await resolve_channel(context, values.get("channel_id") or context.source_message.channel.id)
+    preview, run = await build_reactivation_close(context, channel, check_permission=True)
     context.state.proposed_changes.append(PreparedAction(
         "close_reactivation_ticket", {"channel_id": channel.id},
-        ChangePreview(tuple(lines), recheck, summary=ACTION_TICKET_CLOSE_LABEL),
-        run, action_class=ActionClass.CHANGE,
+        preview, run, action_class=ActionClass.CHANGE,
     ))
     return {"status": "confirmation_required"}

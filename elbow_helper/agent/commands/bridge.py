@@ -8,7 +8,7 @@ from typing import Any
 
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, RegisteredAgentTool
 from ..actions.outcomes import ActionOutcome, command_reply
-from ..actions.contracts import ChangePreview, PreparedAction
+from ..actions.contracts import ActionRefused, ChangePreview, PreparedAction
 from elbow_helper.agent.conversation.wording import ACTION_UNAVAILABLE
 from .registry import (
     CommandAdapter, CommandCapability, PreparedCommandChange,
@@ -61,6 +61,28 @@ def _record_outcome(context: Any, outcome: ActionOutcome,
     return outcome
 
 
+def _can_use_command(context, selected):
+    if selected.visible_to is None:
+        return True
+    member = context.guild.get_member(context.member.id)
+    return member is not None and any(role.id in selected.visible_to for role in member.roles)
+
+
+_COMMAND_ACCESS_LOST = "You no longer have a role required to use this command."
+
+
+def _authorized_preview(context, selected, preview):
+    if selected.visible_to is None:
+        return preview
+
+    async def recheck() -> str | None:
+        if not _can_use_command(context, selected):
+            return _COMMAND_ACCESS_LOST
+        return await preview.recheck()
+
+    return replace(preview, recheck=recheck)
+
+
 def build_command_tools(
     bot: Any, adapters: Sequence[CommandAdapter], *, reserved_names: set[str] | None = None,
 ) -> tuple[dict[str, RegisteredAgentTool], dict[str, CommandCapability]]:
@@ -68,10 +90,8 @@ def build_command_tools(
     tools: dict[str, RegisteredAgentTool] = {}
     for name, capability in capabilities.items():
         async def handle(context, values, selected=capability):
-            if selected.visible_to is not None:
-                member = context.guild.get_member(context.member.id)
-                if member is None or not any(role.id in selected.visible_to for role in member.roles):
-                    return {"error": ACTION_UNAVAILABLE, "cause": "access_denied"}
+            if not _can_use_command(context, selected):
+                return {"error": ACTION_UNAVAILABLE, "cause": "access_denied"}
             missing_options = tuple(
                 option for option in selected.option_info
                 if option.name in selected.required
@@ -96,7 +116,7 @@ def build_command_tools(
                 if not isinstance(preview, ChangePreview):
                     raise TypeError("Command preview is invalid")
                 prepared = PreparedAction(
-                    selected.adapter.path, dict(values), preview,
+                    selected.adapter.path, dict(values), _authorized_preview(context, selected, preview),
                     _authorized_run(context, selected, prepared_run),
                     action_class=selected.adapter.classification,
                 )
@@ -130,9 +150,7 @@ def build_command_tools(
 
 def _authorized_run(context, selected, run):
     async def checked():
-        if selected.visible_to is not None:
-            member = context.guild.get_member(context.member.id)
-            if member is None or not any(role.id in selected.visible_to for role in member.roles):
-                return ActionOutcome.unavailable()
+        if not _can_use_command(context, selected):
+            raise ActionRefused(ACTION_UNAVAILABLE, reason=_COMMAND_ACCESS_LOST)
         return await run()
     return checked

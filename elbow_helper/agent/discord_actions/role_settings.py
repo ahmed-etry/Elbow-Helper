@@ -15,6 +15,14 @@ FIELDS = {
     "hoist": {"type": "boolean"}, "mentionable": {"type": "boolean"},
     "position": {"type": "integer", "minimum": 1}, "permissions": PERMISSIONS,
 }
+SETTING_REASONS = {
+    "name": "The role's name has changed.",
+    "colour": "The role's colour has changed.",
+    "hoist": "Whether the role is shown separately has changed.",
+    "mentionable": "Whether everyone can mention the role has changed.",
+    "position": "The role's position has changed.",
+    "permissions": "The role's permissions have changed.",
+}
 
 
 def role_settings_tools():
@@ -84,13 +92,14 @@ async def role_action(context, arguments, *, create=False, undo=False):
 
     async def load():
         guard(context, "manage_roles")
-        desired_settings(context, arguments, before)
-        return before if create else snapshot(resolved(context, role.id))
+        live = before if create else snapshot(resolved(context, role.id))
+        desired_settings(context, arguments, live)
+        return live
 
     async def apply(reason):
         guard(context, "manage_roles")
-        desired_settings(context, arguments, before)
         if create:
+            desired_settings(context, arguments, before)
             created = await context.guild.create_role(
                 name=desired["name"], colour=discord.Colour(desired["colour"]),
                 hoist=desired["hoist"], mentionable=desired["mentionable"],
@@ -100,6 +109,7 @@ async def role_action(context, arguments, *, create=False, undo=False):
             return complete({**desired, "role_id": created.id}, text=f"Created <@&{created.id}>.",
                             result={"role_id": created.id})
         current = resolved(context, role.id)
+        desired_settings(context, arguments, snapshot(current))
         options = {key: desired[key] for key in FIELDS if before[key] != desired[key]}
         if "permissions" in options:
             options["permissions"] = discord.Permissions(options["permissions"])
@@ -119,7 +129,10 @@ async def role_action(context, arguments, *, create=False, undo=False):
     return state_action(
         context, "create_discord_role" if create else "edit_discord_role", dict(arguments),
         "Create role" if create else "Undo role settings" if undo else "Change role",
-        lines, before, load, apply,
+        lines, before, load, apply, differences={
+            key: reason for key, reason in SETTING_REASONS.items()
+            if not create and before[key] != desired[key]
+        },
     )
 
 
@@ -161,7 +174,11 @@ async def undo_create(context, log):
     return state_action(context, "undo_role_creation", {"role_id": identifier},
                         "Undo role creation",
                         (f"🗑️ Delete the new {role.mention}",),
-                        before, load, apply)
+                        before, load, apply, differences={
+                            **{key: reason for key, reason in SETTING_REASONS.items()
+                               if key != "position"},
+                            "members": "The group of members who would lose this role has changed.",
+                        })
 
 
 UNDO_HANDLERS = {"create_discord_role": undo_create, "edit_discord_role": undo_edit}

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from collections.abc import Mapping
 from typing import Any
 
 from elbow_helper.infrastructure.ai import AgentToolDefinition
+from elbow_helper.features.cwl.bonus.config import BonusConfigValidationError
 from elbow_helper.features.cwl.bonus.settings import ADJUSTMENT_FIELDS
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
@@ -82,7 +84,7 @@ async def prepare_cwl_bonus_scoring(context: AgentRequestContext,
     if workflow is None:
         raise ActionRefused('That CWL bonus scoring setup is unavailable.')
     clan = str(values["clan_code"]).upper()
-    before, _, revision = workflow.bonus_scoring_snapshot(clan)
+    before, _, revision = await asyncio.to_thread(workflow.bonus_scoring_snapshot, clan)
     after = copy.deepcopy(before)
     operation = values["operation"]
     source = None
@@ -103,7 +105,7 @@ async def prepare_cwl_bonus_scoring(context: AgentRequestContext,
         source = str(values.get("source_clan") or "").upper()
         if not source or source == clan:
             return {"status": "needs_input", "missing": ["source_clan"]}
-        after, _, source_revision = workflow.bonus_scoring_snapshot(source)
+        after, _, source_revision = await asyncio.to_thread(workflow.bonus_scoring_snapshot, source)
         if source_revision != revision:
             raise ActionRefused('That CWL bonus scoring setup is unavailable.')
     else:
@@ -118,22 +120,34 @@ async def prepare_cwl_bonus_scoring(context: AgentRequestContext,
               if source is not None else ACTION_BONUS_SCORING_LINE.format(action="Set", clan=clan)),
              *differences]
 
-    async def recheck() -> bool:
-        current, _, live_revision = workflow.bonus_scoring_snapshot(clan)
-        if live_revision != revision or current != before:
-            return False
+    async def recheck() -> str | None:
+        nonlocal revision
+        try:
+            current, _, live_revision = await asyncio.to_thread(workflow.bonus_scoring_snapshot, clan)
+        except BonusConfigValidationError:
+            return "The clan's CWL bonus scoring settings are no longer available."
+        if current != before:
+            return "The clan's CWL bonus scoring settings changed after the card was shown."
         if source is not None:
-            source_current, _, _ = workflow.bonus_scoring_snapshot(source)
-            return source_current == after
-        return True
+            try:
+                source_current, _, source_revision = await asyncio.to_thread(
+                    workflow.bonus_scoring_snapshot, source)
+            except BonusConfigValidationError:
+                return "The source clan's CWL bonus scoring settings are no longer available."
+            if source_current != after:
+                return "The source clan's CWL bonus scoring settings changed after the card was shown."
+            if source_revision != live_revision:
+                return "CWL bonus scoring was saved while the two clans' settings were being checked."
+        revision = live_revision
+        return None
 
     async def run() -> ActionOutcome:
         if source is not None:
-            updated = workflow.copy_bonus_scoring(
-                source, clan, context.member, expected_revision=revision)
+            updated = await asyncio.to_thread(
+                workflow.copy_bonus_scoring, source, clan, context.member, expected_revision=revision)
         else:
-            updated = workflow.save_bonus_scoring(
-                clan, after, context.member, expected_revision=revision,
+            updated = await asyncio.to_thread(
+                workflow.save_bonus_scoring, clan, after, context.member, expected_revision=revision,
                 summary="; ".join(differences),
             )
         return ActionOutcome(
@@ -156,7 +170,7 @@ async def prepare_cwl_bonus_scoring_undo(context: AgentRequestContext,
     if workflow is None:
         raise ActionRefused('That CWL bonus scoring setup is unavailable.')
     clan = log["targets"]["clan_code"]
-    current, _, revision = workflow.bonus_scoring_snapshot(clan)
+    current, _, revision = await asyncio.to_thread(workflow.bonus_scoring_snapshot, clan)
     expected = log["after"]["payload"]
     prior = log["before"]["payload"]
     if current != expected:
@@ -164,13 +178,20 @@ async def prepare_cwl_bonus_scoring_undo(context: AgentRequestContext,
     lines = [ACTION_BONUS_SCORING_LINE.format(action="Restore", clan=clan),
              *_changed_lines(current, prior)]
 
-    async def recheck() -> bool:
-        live, _, live_revision = workflow.bonus_scoring_snapshot(clan)
-        return live_revision == revision and live == expected
+    async def recheck() -> str | None:
+        nonlocal revision
+        try:
+            live, _, live_revision = await asyncio.to_thread(workflow.bonus_scoring_snapshot, clan)
+        except BonusConfigValidationError:
+            return "The clan's CWL bonus scoring settings are no longer available."
+        if live != expected:
+            return "The clan's CWL bonus scoring settings changed after the undo card was shown."
+        revision = live_revision
+        return None
 
     async def run() -> ActionOutcome:
-        updated = workflow.save_bonus_scoring(
-            clan, prior, context.member, expected_revision=revision,
+        updated = await asyncio.to_thread(
+            workflow.save_bonus_scoring, clan, prior, context.member, expected_revision=revision,
             summary=ACTION_BONUS_SCORING_RESTORE,
         )
         return ActionOutcome(

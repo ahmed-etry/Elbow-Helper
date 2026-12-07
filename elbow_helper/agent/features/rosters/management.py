@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
-import discord
 
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 from elbow_helper.features.rosters.config import ROSTER_PLAYER_COLUMN_MIN_WIDTH, ROSTER_PLAYER_COLUMN_MAX_WIDTH, ROSTER_DISCORD_COLUMN_MIN_WIDTH, ROSTER_DISCORD_COLUMN_MAX_WIDTH
@@ -178,21 +177,31 @@ async def prepare_roster_refresh(context: AgentRequestContext,
     lines.extend(ACTION_ROSTER_POST_REFRESH.format(channel=f"<#{channel_id}>")
                  for channel_id, message_id in state["posts"])
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        if not can_manage_roster(context):
+            return "The requester can no longer manage rosters."
         current = await workflow.roster_management_state(roster_id)
-        if (current is None or current["roster"] != roster or current["posts"] != state["posts"]
-                or current["member_ids"] != state["member_ids"]):
-            return False
-        try:
-            await check_roster_posts(context, state["posts"])
-            if role is not None:
-                check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-            for member in members:
-                check_member(member, context.guild.me,
-                    requester=context.member, guild=context.guild)
-        except (discord.DiscordException, ValueError):
-            return False
-        return can_manage_roster(context)
+        if current is None:
+            return "That roster no longer exists."
+        item = current["roster"]
+        if item is None or item.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if item.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if item.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        if tuple(channel_id for channel_id, _ in current["posts"]) != tuple(channel_id for channel_id, _ in state["posts"]):
+            return "The roster posts shown on the refresh card changed."
+        present = await present_members(context.guild, current["member_ids"])
+        if set(present) != {member.id for member in members}:
+            return "The members listed on the roster refresh card changed."
+        await check_roster_posts(context, current["posts"])
+        if role is not None:
+            check_role(context.guild.get_role(item.role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        for member in present.values():
+            check_member(member, context.guild.me, requester=context.member, guild=context.guild)
+        return None
 
     async def run() -> ActionOutcome:
         status = await workflow.refresh_roster(roster_id)
@@ -233,15 +242,21 @@ async def prepare_roster_layout(context: AgentRequestContext,
         new=display_value(value, visibility=True))
         for field, value in changes.items())
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        if not can_manage_roster(context):
+            return "The requester can no longer manage rosters."
         live = await workflow.roster_layout_state(roster_id)
-        if live is None or live[0] != roster or live[1] != layout:
-            return False
-        try:
-            await check_roster_posts(context, posts)
-        except (discord.DiscordException, ValueError):
-            return False
-        return can_manage_roster(context)
+        if live is None:
+            return "That roster no longer exists."
+        current, current_layout = live
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if any(getattr(current_layout, field) != before[field] for field in changes):
+            return "The roster layout fields on the card changed."
+        await check_roster_posts(context, (await workflow.roster_edit_state(current))["posts"])
+        return None
 
     async def run() -> ActionOutcome:
         updated, result = await workflow.set_roster_layout(roster_id, **changes)
@@ -280,15 +295,21 @@ async def prepare_roster_layout_undo(context: AgentRequestContext,
         new=display_value(value, visibility=True))
         for field, value in prior.items() if getattr(layout, field) != value)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        if not can_manage_roster(context):
+            return "The requester can no longer manage rosters."
         live = await workflow.roster_layout_state(roster_id)
-        if live is None or asdict(live[1]) != expected:
-            return False
-        try:
-            await check_roster_posts(context, posts)
-        except (discord.DiscordException, ValueError):
-            return False
-        return can_manage_roster(context)
+        if live is None:
+            return "That roster no longer exists."
+        current, current_layout = live
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if asdict(current_layout) != expected:
+            return "The roster layout fields on the card changed."
+        await check_roster_posts(context, (await workflow.roster_edit_state(current))["posts"])
+        return None
 
     async def run() -> ActionOutcome:
         updated, result = await workflow.set_roster_layout(roster_id, **prior)
@@ -343,41 +364,53 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         lines.append(f"This starts a new signup cycle and clears {count} active {noun}.")
     role = context.guild.get_role(roster.role_id) if check_members and roster.role_id else None
 
-    async def role_losses() -> tuple[int, ...]:
+    async def role_losses(present_members_by_id) -> tuple[int, ...]:
         if role is None or operation != "clear":
             return ()
         losing = []
-        for member_id in present:
+        for member_id in present_members_by_id:
             if await workflow.roster_signup_role_changes(roster, member_id, should_have=False):
                 losing.append(member_id)
         return tuple(losing)
 
-    losing_role = await role_losses()
+    losing_role = await role_losses(present)
     if losing_role:
         members = ", ".join(f"<@{member_id}>" for member_id in losing_role)
         lines.append(f"Remove {role.mention} from {members}.")
 
-    def signature(snapshot: Mapping[str, Any]) -> tuple[Any, ...]:
-        item = snapshot["roster"]
-        signups = (snapshot["account_count"], snapshot["member_ids"]) if operation == "clear" or resets else ()
-        return (item.guild_id, item.status, item.buttons_hidden, item.active_cycle_id,
-                item.role_id, snapshot["posts"], signups)
-
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        if not can_manage_roster(context):
+            return "The requester can no longer manage rosters."
         current = await workflow.roster_management_state(roster_id)
-        if current is None or signature(current) != signature(state):
-            return False
-        if operation == "open" and workflow.manual_open_resets_signups(current["roster"]) != resets:
-            return False
-        if await role_losses() != losing_role:
-            return False
-        try:
-            await check_roster_posts(context, current["posts"])
-            if check_members:
-                await _check_members(context, current["roster"], current["member_ids"])
-        except (discord.DiscordException, ValueError):
-            return False
-        return can_manage_roster(context)
+        if current is None:
+            return "That roster no longer exists."
+        item = current["roster"]
+        if item is None or item.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if item.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if operation == "toggle_buttons" and item.buttons_hidden != roster.buttons_hidden:
+            return "The signup controls already have the requested visibility."
+        if operation in ("open", "close"):
+            if item.status != roster.status:
+                return "The roster's open or closed status changed."
+            if item.active_cycle_id != roster.active_cycle_id:
+                return "The roster is now using a different signup cycle."
+            if operation == "open":
+                if not workflow.roster_can_open_now(item):
+                    return "The roster is outside its configured signup window."
+                if workflow.manual_open_resets_signups(item) != resets:
+                    return "Opening the roster would now clear or keep signups differently."
+        if operation == "clear" or resets:
+            if item.role_id != roster.role_id:
+                return "The roster's signup role changed after the card was shown."
+            if current["accounts"] != state["accounts"]:
+                return "The signups that would be cleared changed after the card was shown."
+            present_now = await _check_members(context, item, current["member_ids"])
+            if await role_losses(present_now) != losing_role:
+                return "The members who would lose the signup role changed."
+        await check_roster_posts(context, current["posts"])
+        return None
 
     async def run() -> ActionOutcome:
         if operation == "clear":

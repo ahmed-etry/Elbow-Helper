@@ -16,22 +16,45 @@ from elbow_helper.agent.conversation.wording import (
 LOGGER = logging.getLogger(__name__)
 
 
-def _guard_recheck(check: Callable[[], Awaitable[bool]]) -> Callable[[], Awaitable[bool]]:
-    if getattr(check, "checks_precondition", False) is True:
-        return check
+FINAL_CHECK_ERROR = "The final check hit an error, so nothing was changed."
 
-    async def guarded() -> bool:
+
+def _guard_recheck(
+    check: Callable[[], Awaitable[str | None]],
+) -> Callable[[], Awaitable[str | None]]:
+    async def guarded() -> str | None:
         try:
-            return await check()
-        except (discord.DiscordException, ValueError):
-            return False
-        except Exception:
-            LOGGER.exception("Agent action recheck failed: handler=%s",
-                             getattr(check, "__qualname__", type(check).__name__))
-            return False
+            reason = await check()
+        except Exception as error:
+            return final_check_error(error, handler=check)
+        if reason is None or isinstance(reason, str) and reason.strip():
+            return reason
+        LOGGER.warning("Agent action recheck returned %s: handler=%s",
+                       type(reason).__name__, getattr(check, "__qualname__", type(check).__name__))
+        return FINAL_CHECK_ERROR
 
-    guarded.checks_precondition = True
     return guarded
+
+
+def final_check_error(error: Exception, *, handler: Callable | None = None) -> str:
+    from elbow_helper.agent.safety.access import AgentAccessLost
+
+    if isinstance(error, ActionRefused):
+        if error.refusal_reason and error.refusal_reason != ACTION_UNAVAILABLE:
+            return error.refusal_reason
+        return FINAL_CHECK_ERROR
+    if isinstance(error, AgentAccessLost):
+        return error.reason
+    if isinstance(error, discord.Forbidden):
+        return "Discord refused the bot access during the final check."
+    if isinstance(error, discord.NotFound):
+        return "Something needed for the change no longer exists on Discord."
+    if isinstance(error, discord.DiscordException):
+        return "Discord returned an error during the final check."
+    if handler is not None:
+        LOGGER.exception("Agent action recheck failed: handler=%s",
+                         getattr(handler, "__qualname__", type(handler).__name__))
+    return FINAL_CHECK_ERROR
 
 
 class ActionClass(StrEnum):
@@ -44,9 +67,13 @@ class ActionClass(StrEnum):
 class ActionRefused(ValueError):
     """An expected action refusal whose message may be shown to a member."""
 
-    def __init__(self, message: str, *, cause: str | None = None):
+    def __init__(self, message: str, *, cause: str | None = None, reason: str | None = None):
         super().__init__(message)
         self.cause = cause
+        # Supply a separate reason when the display message includes a target or other private data.
+        self.refusal_reason = reason if reason is not None else (
+            message if isinstance(message, str) and message.strip() else None
+        )
 
     def result(self) -> dict[str, Any]:
         return {"error": str(self), **({"cause": self.cause} if self.cause else {})}
@@ -55,7 +82,7 @@ class ActionRefused(ValueError):
 @dataclass(frozen=True, slots=True)
 class ChangePreview:
     lines: tuple[str, ...]
-    recheck: Callable[[], Awaitable[bool]]
+    recheck: Callable[[], Awaitable[str | None]]
     summary: str = ""
     count: int = 1
     before: Any = None

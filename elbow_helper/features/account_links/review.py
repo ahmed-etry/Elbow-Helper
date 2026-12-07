@@ -22,6 +22,10 @@ from .views import SuggestionReviewView
 LOGGER = logging.getLogger(__name__)
 
 
+class AccountSuggestionRefused(ValueError):
+    """A suggestion decision was refused by the feature."""
+
+
 class AccountLinksReviewMixin:
     def can_review_links(self, member: discord.abc.User | discord.Member) -> bool:
         return self._can_review_links(member)
@@ -36,10 +40,10 @@ class AccountLinksReviewMixin:
     ) -> str:
         """Apply a suggestion decision for the panel and the agent."""
         if not self.can_review_links(actor):
-            raise ValueError("You don't have permission to review player links.")
+            raise AccountSuggestionRefused("You don't have permission to review player links.")
         suggestion = (await asyncio.to_thread(self.get_pending_suggestion, player_tag))
         if not suggestion:
-            raise ValueError("That suggestion is no longer pending.")
+            raise AccountSuggestionRefused("That suggestion is no longer pending.")
         if ignore:
             (await asyncio.to_thread(self.add_ignored_tag, player_tag))
             (await asyncio.to_thread(self.delete_suggestion, player_tag))
@@ -48,7 +52,7 @@ class AccountLinksReviewMixin:
         proposed = int(suggestion.get("proposed_discord_user_id") or 0)
         selected = discord_user_id or proposed
         if not selected:
-            raise ValueError("No Discord member was suggested. Use **Choose Member** instead.")
+            raise AccountSuggestionRefused("No Discord member was suggested. Use **Choose Member** instead.")
         await self.upsert_link(
             player_tag=player_tag,
             discord_user_id=selected,

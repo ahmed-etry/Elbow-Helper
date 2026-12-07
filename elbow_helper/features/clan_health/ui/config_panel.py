@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from typing import Any, Dict, List
 
@@ -194,8 +195,8 @@ class EditBlockModal(BaseErrorModal):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         try:
-            new_payload = save_player_config_block(
-                self.parent_view.clan_code,
+            new_payload = await asyncio.to_thread(
+                save_player_config_block, self.parent_view.clan_code,
                 self.parent_view.block,
                 {key: self.inputs_by_key[key].value for key in _field_keys(self.labels)},
                 interaction.user,

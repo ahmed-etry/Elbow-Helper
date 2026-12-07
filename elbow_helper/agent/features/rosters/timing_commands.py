@@ -81,35 +81,46 @@ async def prepare_roster_timing(context: Any,
     affected_roles = await role_lines(state["member_ids"])
     lines.extend(affected_roles)
 
-    async def recheck() -> bool:
+    run_roster = roster
+
+    async def recheck() -> str | None:
+        nonlocal run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster:
-            return False
-        live_plan = workflow.plan_roster_timing(roster, **options)
-        if live_plan["issue"] or live_plan["clear"] != plan["clear"]:
-            return False
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if (current.one_off_open_ts, current.one_off_close_ts) != (roster.one_off_open_ts, roster.one_off_close_ts):
+            return "The roster's stored one-off timing changed."
+        if not plan["clear"] and current.reset_on_open != roster.reset_on_open:
+            return "The roster's setting for clearing signups on open changed."
+        live_plan = workflow.plan_roster_timing(current, **options)
+        if live_plan["issue"]:
+            return "The roster no longer allows that one-off signup window."
+        if live_plan["clear"] != plan["clear"]:
+            return "The one-off timing would now be changed in a different way."
         if not plan["clear"] and live_plan["window"] != plan["window"]:
-            return False
+            return "The one-off signup window would differ from the card."
         if not plan["clear"] and (
             live_plan["window"].opens_at <= live_plan["now"] < live_plan["window"].closes_at
         ) != opens_now:
-            return False
-        live = await workflow.roster_edit_state(roster)
-        if live["posts"] != state["posts"] or (opens_now and options["reset_on_open"] and live != state):
-            return False
-        try:
-            check_targets(live["member_ids"])
-        except ValueError:
-            return False
-        return await role_lines(live["member_ids"]) == affected_roles
+            return "The one-off signup window opened or closed after the card was shown."
+        if not plan["clear"] and current.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        live = await workflow.roster_edit_state(current)
+        check_targets(live["member_ids"])
+        if await role_lines(live["member_ids"]) != affected_roles:
+            return "The members whose roles would change when the window opens changed."
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
-        live_plan = workflow.plan_roster_timing(roster, **options)
+        live_plan = workflow.plan_roster_timing(run_roster, **options)
         if live_plan["issue"] or (not plan["clear"] and (
             live_plan["window"].opens_at <= live_plan["now"] < live_plan["window"].closes_at
         ) != opens_now):
             raise ValueError("Roster timing changed before execution")
-        updated = await workflow.apply_roster_timing(roster, live_plan)
+        updated = await workflow.apply_roster_timing(run_roster, live_plan)
         actual = await workflow.get_roster(roster_id)
         if actual is None:
             raise OSError("Roster timing could not be verified")
@@ -221,28 +232,42 @@ async def prepare_roster_schedule(context: Any,
     affected_roles = await role_lines(state["member_ids"])
     lines.extend(affected_roles)
 
-    async def recheck() -> bool:
+    run_roster = roster
+
+    async def recheck() -> str | None:
+        nonlocal run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster:
-            return False
-        live_plan = workflow.plan_roster_schedule(roster, **options)
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if any(getattr(current, field) != getattr(roster, field) for field in plan["changes"]):
+            return "The automatic schedule settings on the card changed."
+        live_plan = workflow.plan_roster_schedule(current, **options)
+        if live_plan["issue"]:
+            return "The automatic roster schedule no longer passes validation."
         if live_plan != plan:
-            return False
-        if workflow.roster_schedule_preview(roster, plan) != effect:
-            return False
-        live = await workflow.roster_edit_state(roster)
-        if live["posts"] != state["posts"] or (effect["starts_cycle"] and plan["reset_on_open"] and live != state):
-            return False
-        try:
-            check_targets(live["member_ids"])
-        except ValueError:
-            return False
-        return await role_lines(live["member_ids"]) == affected_roles
+            return "The automatic schedule would use different settings."
+        live_effect = workflow.roster_schedule_preview(current, live_plan)
+        if any(live_effect[key] != effect[key] for key in ("opens_now", "window")):
+            return "The automatic schedule would use a different signup window."
+        if live_effect["starts_cycle"] and not effect["starts_cycle"] and plan["reset_on_open"]:
+            return "Saving this schedule would now start a cycle and clear signups."
+        if plan["enabled"] and current.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        live = await workflow.roster_edit_state(current)
+        check_targets(live["member_ids"])
+        live_roles = await role_lines(live["member_ids"]) if live_effect["starts_cycle"] else ()
+        if live_roles != affected_roles:
+            return "The members whose roles would change when the schedule opens changed."
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
-        if workflow.roster_schedule_preview(roster, plan) != effect:
+        latest_effect = workflow.roster_schedule_preview(run_roster, plan)
+        if any(latest_effect[key] != effect[key] for key in ("opens_now", "window")):
             raise ValueError("Roster schedule changed before execution")
-        updated, _ = await workflow.apply_roster_schedule(roster, plan)
+        updated, _ = await workflow.apply_roster_schedule(run_roster, plan)
         actual = await workflow.get_roster(roster_id)
         if actual is None or actual.schedule_enabled != plan["enabled"]:
             raise OSError("Roster schedule could not be verified")

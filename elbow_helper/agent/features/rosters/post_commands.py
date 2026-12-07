@@ -34,6 +34,13 @@ async def prepare_roster_post(context: Any,
     state = await workflow.roster_edit_state(roster)
     render = await workflow.preview_roster_post(roster)
     effect = render["effect"]
+    board_fields = ("clan_code", "role_id", "max_members", "min_townhall", "buttons_hidden",
+                    "schedule_enabled", "schedule_utc_offset", "open_day", "open_time",
+                    "close_day", "close_time", "one_off_open_ts", "one_off_close_ts")
+    layout_state = await workflow.roster_layout_state(roster_id)
+    layout = layout_state[1:] if layout_state is not None else None
+    run_render = render
+    run_roster = roster
 
     shown_count = 0 if effect["clears_signups"] else state["account_count"]
     lines = [
@@ -54,24 +61,37 @@ async def prepare_roster_post(context: Any,
                 if visual.url:
                     details.append(ACTION_ROSTER_POST_IMAGE.format(url=visual.url))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        nonlocal run_render, run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster or workflow.roster_post_effect(roster) != effect:
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-        except ValueError:
-            return False
-        if await workflow.roster_edit_state(roster) != state:
-            return False
-        live_render = await workflow.preview_roster_post(roster)
-        return live_render["signature"] == render["signature"]
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        check_bot_post_access(channel, context.guild.me)
+        if any(getattr(current, field) != getattr(roster, field) for field in board_fields):
+            return "The roster settings displayed on the board changed."
+        live_layout = await workflow.roster_layout_state(roster_id)
+        if live_layout is None:
+            return "That roster no longer exists."
+        if live_layout[1:] != layout:
+            return "The roster board's column layout changed."
+        live_render = await workflow.preview_roster_post(current)
+        if live_render["effect"] != effect:
+            return "Posting the roster would open, close, or reset signups differently."
+        if not effect["clears_signups"]:
+            live_state = await workflow.roster_edit_state(current)
+            if live_state["accounts"] != state["accounts"]:
+                return "The signed-up accounts on the roster board changed."
+        run_render = live_render
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
-        if workflow.roster_post_effect(roster) != effect:
+        if workflow.roster_post_effect(run_roster) != effect:
             raise ValueError("Roster post changed before execution")
         result = await workflow.post_roster(
-            roster_id, channel.send, rendered=render["rendered"],
+            roster_id, channel.send, rendered=run_render["rendered"],
         )
         if result is None:
             raise ActionRefused('That roster is unavailable.')
@@ -125,16 +145,24 @@ async def prepare_roster_export(context: Any,
         tag=tag, member=f"<@{member_id}>",
     ) for tag, member_id in plan["accounts"])
 
-    async def recheck() -> bool:
+    run_roster = roster
+
+    async def recheck() -> str | None:
+        nonlocal run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster:
-            return False
-        fresh = await workflow.roster_export_plan(roster)
-        return fresh["accounts"] == plan["accounts"]
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        fresh = await workflow.roster_export_plan(current)
+        if fresh["accounts"] != plan["accounts"]:
+            return "The accounts listed on the roster export card changed."
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
         report, warning = await workflow.export_roster(
-            roster, timestamp=plan["timestamp"],
+            run_roster, timestamp=plan["timestamp"],
         )
         if report is None:
             return ActionOutcome("complete", "private", text=warning or "")

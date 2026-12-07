@@ -47,14 +47,15 @@ def _adapter(path: str, kind: str, tool_description: str | None = None) -> Comma
         post_channel = statement["post_channel"]
         message = statement["message"]
 
-        async def recheck() -> bool:
-            try:
-                current, live = await _statement(context, values, kind)
-            except ValueError:
-                return False
-            return (current is workflow
-                    and live["post_channel"].id == post_channel.id
-                    and live["message"] == message)
+        async def recheck() -> str | None:
+            current, live = await _statement(context, values, kind)
+            if current is not workflow:
+                return "The war statement feature is no longer available."
+            if live["post_channel"].id != post_channel.id:
+                return "The war statement would go to a different channel."
+            if live["message"] != message:
+                return "The text that would be posted in the war statement changed."
+            return None
 
         return ChangePreview((
             ACTION_WAR_STATEMENT_LINE.format(channel=post_channel.mention),

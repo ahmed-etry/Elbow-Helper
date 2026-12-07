@@ -143,16 +143,18 @@ async def prepare_role_connection_change(context: AgentRequestContext,
                 group=list_name, kind=kind,
                 role=condition_role.mention if condition_role else f"<@&{role_id}>"))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         current = workflow.role_connection_state(connection_id)
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            check_role(context.guild.get_role(candidate["target_role_id"]),
-                       context.guild, context.guild.me, {}, requester=context.member)
-        except ValueError:
-            return False
-        return (current == before and (after is None or workflow.connection_change_is_valid(
-            after, replacing_id=connection_id if before is not None else None)))
+        check_bot_post_access(channel, context.guild.me)
+        check_role(context.guild.get_role(candidate["target_role_id"]),
+                   context.guild, context.guild.me, {}, requester=context.member)
+        if current != before:
+            return "The role connection rule on the card changed."
+        if after is not None and not workflow.connection_change_is_valid(
+            after, replacing_id=connection_id if before is not None else None
+        ):
+            return "The proposed role connection is no longer valid with the current rules."
+        return None
 
     async def run() -> ActionOutcome:
         if operation == "create":
@@ -201,9 +203,11 @@ async def prepare_role_connection_undo(context: AgentRequestContext,
     role = context.guild.get_role(candidate["target_role_id"])
     check_role(role, context.guild, context.guild.me, {}, requester=context.member)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         check_bot_post_access(channel, context.guild.me)
-        return workflow.role_connection_state(connection_id) == expected
+        if workflow.role_connection_state(connection_id) != expected:
+            return "The role connection rule that would be restored changed."
+        return None
 
     async def run() -> ActionOutcome:
         if prior is None:

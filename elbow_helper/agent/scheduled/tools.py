@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from calendar import day_name
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -400,54 +401,67 @@ async def prepare_save(
     identifier = values.get("replace_id")
     version = None
     if identifier:
-        current = repository.standing(kind=kind, identifier=identifier,
-                                      requester_id=context.member.id)
+        current = await asyncio.to_thread(repository.standing, kind=kind, identifier=identifier,
+                                          requester_id=context.member.id)
         if current is None or current["status"] == "cancelled":
             raise ActionRefused("That saved rule is unavailable.")
         version = current["version"]
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        nonlocal version
+        refreshed = await resolve_channel(context, values["destination_channel_id"])
+        if values.get("deliver_to", "channel") == "channel":
+            check_post_access(refreshed, context.member, context.guild.me)
+            if kind == "reminder":
+                post_mentions(context, values, channel_reminder_content(context.guild, values), refreshed)
+        elif kind == "reminder":
+            dm_recipients(context, values["dm_member_ids"])
+        if kind == "watcher":
+            await _watcher_destination(context, values, refreshed, registry_factory)
         try:
-            refreshed = await resolve_channel(context, values["destination_channel_id"])
-            if values.get("deliver_to", "channel") == "channel":
-                check_post_access(refreshed, context.member, context.guild.me)
-                if kind == "reminder":
-                    post_mentions(context, values, channel_reminder_content(context.guild, values), refreshed)
-            elif kind == "reminder":
-                dm_recipients(context, values["dm_member_ids"])
-            if kind == "watcher":
-                await _watcher_destination(context, values, refreshed, registry_factory)
-            repository.validate_destination_spacing(
+            await asyncio.to_thread(
+                repository.validate_destination_spacing,
                 guild_id=context.guild.id, requester_id=context.member.id,
                 destination_channel_id=channel.id, rule=rule, next_at=times[0].timestamp(),
                 exclude_id=identifier,
             )
-            if not identifier:
-                return True
-            updated = repository.standing(
-                kind=kind, identifier=identifier, requester_id=context.member.id,
-            )
-            return updated is not None and updated["version"] == version
-        except (discord.DiscordException, ValueError):
-            return False
+        except ActionRefused:
+            return "This schedule is now too close to another rule for the same destination."
+        if not identifier:
+            return None
+        updated = await asyncio.to_thread(
+            repository.standing, kind=kind, identifier=identifier, requester_id=context.member.id,
+        )
+        if updated is None or updated["status"] == "cancelled":
+            return "The saved rule to replace is no longer available."
+        if updated["rule"] != current["rule"]:
+            return "The saved rule was edited after the card was shown."
+        if updated["destination_channel_id"] != current["destination_channel_id"]:
+            return "The saved rule's destination changed after the card was shown."
+        if updated["status"] != current["status"]:
+            return "The saved rule's status changed after the card was shown."
+        if updated["lease_owner"] is not None:
+            return "The saved rule is currently running."
+        version = updated["version"]
+        return None
 
     async def run() -> ActionOutcome:
         if identifier:
-            changed = repository.replace_standing(
-                kind=kind, identifier=identifier, requester_id=context.member.id,
+            changed = await asyncio.to_thread(
+                repository.replace_standing, kind=kind, identifier=identifier, requester_id=context.member.id,
                 rule=rule, destination_channel_id=channel.id,
                 next_at=times[0].timestamp(), expected_version=version,
             )
             if not changed:
                 raise ActionRefused("That saved rule changed.")
         else:
-            repository.create_standing(
-                kind=kind, guild_id=context.guild.id, requester_id=context.member.id,
+            await asyncio.to_thread(
+                repository.create_standing, kind=kind, guild_id=context.guild.id, requester_id=context.member.id,
                 destination_channel_id=channel.id, rule=rule,
                 next_at=times[0].timestamp(),
             )
         if zone:
-            repository.set_member_timezone(context.member.id, zone)
+            await asyncio.to_thread(repository.set_member_timezone, context.member.id, zone)
         if kind == "request":
             text = f"Scheduled “{request}”. Next run {discord.utils.format_dt(times[0])}."
         elif kind == "watcher":
@@ -504,8 +518,8 @@ async def prepare_manage(context: AgentRequestContext,
     if operation not in ("pause", "resume", "cancel"):
         raise ActionRefused("Choose pause, resume or cancel.")
     identifier = values["id"]
-    current = repository.standing(kind=kind, identifier=identifier,
-                                  requester_id=context.member.id)
+    current = await asyncio.to_thread(repository.standing, kind=kind, identifier=identifier,
+                                      requester_id=context.member.id)
     if current is None or current["status"] not in ("active", "paused"):
         raise ActionRefused("That saved rule is unavailable.")
     target = "active" if operation == "resume" else ("paused" if operation == "pause" else "cancelled")
@@ -518,17 +532,34 @@ async def prepare_manage(context: AgentRequestContext,
     description = f"{subject} “{current['rule']['request']}”"
     line = f"{icon} {ACTION_STANDING_OPERATIONS[operation]}{description}"
 
-    async def recheck() -> bool:
-        refreshed = repository.standing(kind=kind, identifier=identifier,
-                                        requester_id=context.member.id)
+    async def recheck() -> str | None:
+        refreshed = await asyncio.to_thread(repository.standing, kind=kind, identifier=identifier,
+                                           requester_id=context.member.id)
+        if refreshed is None:
+            return "That saved rule no longer exists."
         applicable = ("paused",) if operation == "resume" else (
             ("active",) if operation == "pause" else ("active", "paused")
         )
-        return refreshed is not None and refreshed["status"] in applicable
+        if refreshed["status"] not in applicable:
+            return "The saved rule's status no longer allows that action."
+        if refreshed["rule"]["request"] != current["rule"]["request"]:
+            return "The saved rule's text changed after the card was shown."
+        if operation == "resume":
+            try:
+                await asyncio.to_thread(
+                    repository.validate_destination_spacing,
+                    guild_id=context.guild.id, requester_id=context.member.id,
+                    destination_channel_id=refreshed["destination_channel_id"], rule=refreshed["rule"],
+                    next_at=refreshed.get("next_run_at", refreshed.get("next_check_at")),
+                    exclude_id=identifier,
+                )
+            except ActionRefused:
+                return "That rule's schedule is now too close to another rule for the same destination."
+        return None
 
     async def run() -> ActionOutcome:
-        if not repository.set_standing_status(kind=kind, identifier=identifier,
-                                              requester_id=context.member.id, status=target):
+        if not await asyncio.to_thread(repository.set_standing_status, kind=kind, identifier=identifier,
+                                       requester_id=context.member.id, status=target):
             raise ActionRefused("That saved rule changed.")
         verb = {"pause": "Paused", "resume": "Resumed", "cancel": "Cancelled"}[operation]
         return ActionOutcome("complete", text=f"{verb}{description}.")

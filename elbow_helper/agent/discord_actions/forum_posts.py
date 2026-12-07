@@ -25,10 +25,16 @@ async def forum(context, identifier, tag_ids):
     missing = [identifier for identifier in tag_ids if identifier not in available]
     if missing:
         ids = ", ".join(map(str, missing))
-        raise DiscordActionRefused(f"These tags are unavailable in {channel.mention}: {ids}.")
+        raise DiscordActionRefused(
+            f"These tags are unavailable in {channel.mention}: {ids}.",
+            reason="A selected tag is no longer available in the forum.",
+        )
     if (len(tag_ids) > 5 or len(set(tag_ids)) != len(tag_ids)
             or channel.flags.require_tag and not tag_ids):
-        raise DiscordActionRefused("The selected forum tag is invalid.")
+        raise DiscordActionRefused(
+            "The selected forum tag is invalid.",
+            reason="The forum now requires a tag for new posts." if not tag_ids else None,
+        )
     selected = [available[identifier] for identifier in tag_ids]
     if any(tag.moderated for tag in selected):
         guard(context, "manage_threads", channel=channel)

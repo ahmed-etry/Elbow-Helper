@@ -45,13 +45,10 @@ async def prepare_cwl_prep_refresh(context: AgentRequestContext,
     lines = (ACTION_CWL_PREP_REFRESH_LINE.format(
         clan=values["clan_code"], channel=channel.mention),)
 
-    async def recheck() -> bool:
-        try:
-            check_view_access(channel, context.member, context.guild.me)
-            check_bot_post_access(channel, context.guild.me)
-            return True
-        except ValueError:
-            return False
+    async def recheck() -> str | None:
+        check_view_access(channel, context.member, context.guild.me)
+        check_bot_post_access(channel, context.guild.me)
+        return None
 
     async def run() -> ActionOutcome:
         status, _ = await workflow.refresh_prep_dashboard(values["clan_code"])

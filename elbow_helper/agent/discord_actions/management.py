@@ -61,15 +61,19 @@ def guard(context, *permissions, channel=None, bot_permissions=None):
     requester = context.guild.get_member(context.member.id)
     bot = context.guild.me
     place = channel.mention if channel is not None else "this server"
-    for actor, subject, required in (
-        (requester, "You need", permissions),
-        (bot, "The bot needs", permissions if bot_permissions is None else bot_permissions),
+    for actor, subject, who, required in (
+        (requester, "You need", "The requester", permissions),
+        (bot, "The bot needs", "The bot", permissions if bot_permissions is None else bot_permissions),
     ):
         missing = missing_permissions(actor, required, channel=channel)
         if missing:
             labels = ", ".join(permission_name(name, channel=channel is not None)
                                for name in missing)
-            raise DiscordActionRefused(f"{subject} {labels} in {place}.", cause="access_denied")
+            setting = "that channel" if channel is not None else "this server"
+            raise DiscordActionRefused(
+                f"{subject} {labels} in {place}.", cause="access_denied",
+                reason=f"{who} needs {labels} in {setting}.",
+            )
     return requester, bot
 
 
@@ -89,7 +93,10 @@ def permission_values(values):
     invalid = sorted(name for name, value in values.items()
                      if name not in discord.Permissions.VALID_FLAGS or type(value) is not bool)
     if invalid:
-        raise DiscordActionRefused(f"These permissions are invalid: {', '.join(invalid)}.")
+        raise DiscordActionRefused(
+            f"These permissions are invalid: {', '.join(invalid)}.",
+            reason="A selected permission is invalid.",
+        )
     return discord.Permissions(**values)
 
 
@@ -106,7 +113,11 @@ def check_grants(context, granted, *, channel=None):
             if actor is requester:
                 raise DiscordActionRefused(f"{subject} these permissions: {labels}.", cause="access_denied")
             place = channel.mention if channel is not None else "this server"
-            raise DiscordActionRefused(f"{subject} {labels} in {place}.", cause="access_denied")
+            setting = "that channel" if channel is not None else "this server"
+            raise DiscordActionRefused(
+                f"{subject} {labels} in {place}.", cause="access_denied",
+                reason=f"The bot no longer has {labels} in {setting}.",
+            )
 
 
 async def queue(context, action):
@@ -116,15 +127,21 @@ async def queue(context, action):
 
 
 def state_action(context, path, values, summary, lines, before, load, apply, *,
-                 irreversible=False, sources=(), details=(), result_label=""):
-    async def recheck():
+                 differences=None, irreversible=False, sources=(), details=(), result_label=""):
+    async def recheck() -> str | None:
         await require_evidence_access(context)
-        return await load() == before
+        live = await load()
+        if callable(differences):
+            return differences(before, live)
+        if differences is not None:
+            for key, reason in differences.items():
+                if live[key] != before[key]:
+                    return reason
+        return None
 
     async def run():
-        await require_evidence_access(context)
-        if await load() != before:
-            raise DiscordActionRefused("This has changed since then.")
+        if (reason := await recheck()) is not None:
+            raise DiscordActionRefused("This has changed since then.", reason=reason)
         return await apply(audit_reason(context.member))
 
     return PreparedAction(

@@ -60,16 +60,16 @@ async def prepare_support_reopen(context: AgentRequestContext,
                                           new="allowed"),
     )
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not workflow.can_manage_ticket_controls(context.member):
-            return False
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-            return (workflow.support_reopen_state(context.guild, channel) == owner
-                    and channel.overwrites_for(owner).send_messages == before)
-        except ValueError:
-            return False
+            return "The requester can no longer reopen support tickets."
+        check_bot_post_access(channel, context.guild.me)
+        check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+        if workflow.support_reopen_state(context.guild, channel) != owner:
+            return "The support ticket owner changed after the card was shown."
+        if channel.overwrites_for(owner).send_messages != before:
+            return "The ticket owner's permission to send messages has already changed."
+        return None
 
     async def run() -> ActionOutcome:
         _, restored = await workflow.reopen_support_ticket(context.guild, channel,

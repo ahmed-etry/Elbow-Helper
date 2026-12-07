@@ -229,26 +229,31 @@ class RoleConnections(commands.Cog):
             members = list(guild.members)
         connections = self.state["connections"]
         invalid = self._invalid_connection_indexes(connections)
-        plan = []
-        for member in members:
-            member_roles = {role.id for role in member.roles}
-            changes = []
-            for index, connection in enumerate(connections):
-                if index in invalid:
-                    continue
-                role = guild.get_role(connection["target_role_id"])
-                if role is None:
-                    continue
-                add = self._connection_matches_ids(member_roles, connection)
-                if (role.id in member_roles) == add:
-                    continue
-                changes.append((role, add))
-                if add:
-                    member_roles.add(role.id)
-                else:
-                    member_roles.remove(role.id)
-            plan.append((member, tuple(changes)))
-        return tuple(plan)
+        return tuple((member, self._scan_member_changes(member, connections, invalid))
+                     for member in members)
+
+    def role_connection_member_changes(self, member: discord.Member):
+        connections = self.state["connections"]
+        return self._scan_member_changes(member, connections, self._invalid_connection_indexes(connections))
+
+    def _scan_member_changes(self, member, connections, invalid):
+        member_roles = {role.id for role in member.roles}
+        changes = []
+        for index, connection in enumerate(connections):
+            if index in invalid:
+                continue
+            role = member.guild.get_role(connection["target_role_id"])
+            if role is None:
+                continue
+            add = self._connection_matches_ids(member_roles, connection)
+            if (role.id in member_roles) == add:
+                continue
+            changes.append((role, add))
+            if add:
+                member_roles.add(role.id)
+            else:
+                member_roles.remove(role.id)
+        return tuple(changes)
 
     async def apply_role_connection_change(self, member: discord.Member,
                                            role: discord.Role, *, add: bool) -> bool:

@@ -41,12 +41,11 @@ def _nickname_action(context: AgentRequestContext, member_id: int,
         check_raw_nickname(member, context.guild.me, requester=context.member, guild=context.guild)
         return member
 
-    async def recheck() -> bool:
-        try:
-            member = await current()
-        except DiscordActionRefused:
-            return False
-        return member.nick == before
+    async def recheck() -> str | None:
+        member = await current()
+        if member.nick != before:
+            return "The member's nickname has changed."
+        return None
 
     async def run() -> ActionOutcome:
         member = await current()

@@ -7,7 +7,8 @@ import discord
 from ..actions.values import display_value
 from .management import ID, complete, guard, queue, state_action, tool
 from .message_cleanup import (
-    MESSAGE_IDS, delete_selection, message_lines, message_links, message_state, selected_messages,
+    MESSAGE_IDS, delete_selection, message_differences, message_lines, message_links,
+    message_state, selected_messages,
 )
 from .safety import DiscordActionRefused, resolve_channel
 
@@ -43,7 +44,8 @@ async def move_access(context, source, target_id, messages):
                  if item.size > context.guild.filesize_limit]
     if too_large:
         raise DiscordActionRefused(
-            "These attachments exceed this server's file size limit: " + ", ".join(too_large) + "."
+            "These attachments exceed this server's file size limit: " + ", ".join(too_large) + ".",
+            reason="A selected attachment is too large to repost in that server.",
         )
     return target
 
@@ -127,6 +129,6 @@ async def prepare_move(context, arguments):
         (f"➡️ Move {len(messages)} {'message' if len(messages) == 1 else 'messages'} "
          f"from {source.mention} to {target.mention} and delete "
          f"the {'original' if len(messages) == 1 else 'originals'}",), before, load, apply,
-        irreversible=True, sources=(source.id,),
+        differences=message_differences, irreversible=True, sources=(source.id,),
         details=[line for message in messages for line in message_lines(message)],
     ))

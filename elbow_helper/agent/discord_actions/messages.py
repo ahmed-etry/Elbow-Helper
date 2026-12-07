@@ -102,7 +102,9 @@ def post_mentions(context: Any, arguments: Mapping[str, Any], text: str,
                   channel: Any = None) -> discord.AllowedMentions:
     """With a channel, the ping must also be one the requester could make there."""
     if issue := member_target_issue(context, text):
-        raise DiscordActionRefused(issue)
+        raise DiscordActionRefused(
+            issue, reason="The request no longer has a verified target for one of the member pings.",
+        )
     roles = []
     for role_id in arguments.get("ping_role_ids", ()):
         if f"<@&{role_id}>" not in text:
@@ -158,20 +160,32 @@ async def _channel_for_post(context: AgentRequestContext, channel_id: int,
 
 async def _reply_target(context: AgentRequestContext, channel: Any, message_id: int) -> Any:
     if not await can_access_message_channel(context, channel):
-        raise DiscordActionRefused("That message is unavailable.")
+        raise DiscordActionRefused(
+            "That message is unavailable.",
+            reason="The request no longer has access to read the message being replied to.",
+        )
     try:
         message = await channel.fetch_message(message_id)
-    except (discord.NotFound, discord.Forbidden) as error:
-        raise DiscordActionRefused("That message is unavailable.") from error
+    except discord.NotFound as error:
+        raise DiscordActionRefused(
+            "That message is unavailable.", reason="The message being replied to no longer exists.",
+        ) from error
+    except discord.Forbidden as error:
+        raise DiscordActionRefused(
+            "That message is unavailable.", reason="Discord refused the bot access to the reply target.",
+        ) from error
     if message.channel.id != channel.id:
         raise DiscordActionRefused("That message is unavailable.")
     return message
 
 
+def _reply_excerpt(message: Any) -> str:
+    return " ".join(message.content.split())[:120] or ACTION_PREVIEW_BLANK
+
+
 def _reply_line(message: Any, *, ping_author: bool, guild: Any) -> str:
     author = member_label(message.author, guild=guild)
-    excerpt = " ".join(message.content.split())[:120] or ACTION_PREVIEW_BLANK
-    excerpt = discord.utils.escape_markdown(excerpt).replace("]", "\\]")
+    excerpt = discord.utils.escape_markdown(_reply_excerpt(message)).replace("]", "\\]")
     wording = ACTION_REPLY_WITH_PING if ping_author else ACTION_REPLY_NO_PING
     return wording.format(member=author, excerpt=excerpt, url=message.jump_url)
 
@@ -291,8 +305,8 @@ def _deferred_post_part(context: AgentRequestContext, reference: Mapping[str, An
                         attachment: Any = None,
                         ping_line: tuple[str, ...] = (),
                         target_label: str) -> PreparedAction:
-    async def recheck() -> bool:
-        return True
+    async def recheck() -> None:
+        return None
 
     async def unavailable() -> ActionOutcome:
         raise RuntimeError("The earlier action result was not bound")
@@ -329,16 +343,19 @@ def _post_part(context: AgentRequestContext, channel_id: int, text: str,
     async def check_reply(channel: Any) -> None:
         if reply is not None:
             current = await _reply_target(context, channel, reply.id)
-            if current.author.id != reply.author.id or current.content != reply.content:
-                raise DiscordActionRefused("That message is unavailable.")
+            if current.author.id != reply.author.id:
+                raise DiscordActionRefused(
+                    "That message is unavailable.", reason="The reply target has a different author.",
+                )
+            if _reply_excerpt(current) != _reply_excerpt(reply):
+                raise DiscordActionRefused(
+                    "That message is unavailable.", reason="The excerpt shown for the reply target has changed.",
+                )
 
-    async def recheck() -> bool:
-        try:
-            channel = await _channel_for_post(context, channel_id, mentions, attachment=attachment)
-            await check_reply(channel)
-        except DiscordActionRefused:
-            return False
-        return True
+    async def recheck() -> str | None:
+        channel = await _channel_for_post(context, channel_id, mentions, attachment=attachment)
+        await check_reply(channel)
+        return None
 
     async def record(message: Any) -> None:
         await asyncio.to_thread(
@@ -483,15 +500,18 @@ def _edit_action(context: AgentRequestContext, channel_id: int, message_id: int,
                 continue
             _, message = await _owned_message(context, channel_id, int(identifier))
             if message.content != expected:
-                raise DiscordActionRefused("That message is unavailable.")
+                raise DiscordActionRefused(
+                    "That message is unavailable.",
+                    reason="The text of a companion message this edit would delete has changed.",
+                )
 
-    async def recheck() -> bool:
-        try:
-            _, message = await _owned_message(context, channel_id, message_id)
-            await check_gifs()
-        except DiscordActionRefused:
-            return False
-        return message.content == old_text
+    async def recheck() -> str | None:
+        channel, message = await _owned_message(context, channel_id, message_id)
+        if message.content != old_text:
+            return "The text this edit would replace has changed."
+        await check_gifs()
+        post_mentions(context, mention_values, new_text, channel)
+        return None
 
     async def run() -> ActionOutcome:
         channel, message = await _owned_message(context, channel_id, message_id)
@@ -563,12 +583,11 @@ async def prepare_delete(context: AgentRequestContext,
         return error.result()
     before = message.content
 
-    async def recheck() -> bool:
-        try:
-            _, current = await _owned_message(context, channel.id, message.id, delete=True)
-        except DiscordActionRefused:
-            return False
-        return current.content == before
+    async def recheck() -> str | None:
+        _, current = await _owned_message(context, channel.id, message.id, delete=True)
+        if current.content != before:
+            return "The text of the message this would delete has changed."
+        return None
 
     async def run() -> ActionOutcome:
         _, current = await _owned_message(context, channel.id, message.id, delete=True)

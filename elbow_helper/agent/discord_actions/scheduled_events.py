@@ -14,6 +14,16 @@ KINDS = {"voice": discord.EntityType.voice, "stage": discord.EntityType.stage_in
 FIELDS = {"name": text(100), "description": text(1000, minimum=0),
           "kind": {"type": "string", "enum": list(KINDS)}, "channel_id": ID,
           "location": text(100), "start_time": text(40), "end_time": text(40)}
+EVENT_REASONS = {
+    "name": "The scheduled event's name has changed.",
+    "description": "The scheduled event's description has changed.",
+    "kind": "The scheduled event's type has changed.",
+    "channel_id": "The scheduled event has moved to a different channel.",
+    "location": "The scheduled event's location has changed.",
+    "start_time": "The scheduled event's start time has changed.",
+    "end_time": "The scheduled event's end time has changed.",
+    "status": "The scheduled event's status has changed.",
+}
 
 
 def scheduled_event_tools():
@@ -123,6 +133,7 @@ async def event_action(context, arguments, *, create=False, undo=False):
     await event_access(context, desired, event)
     if event is not None:
         await event_access(context, before, event)
+    timing_changed = any(before.get(key) != desired.get(key) for key in ("start_time", "end_time"))
 
     async def load():
         current = None if create else await resolved(context, event.id)
@@ -191,7 +202,15 @@ async def event_action(context, arguments, *, create=False, undo=False):
     return state_action(context, "create_discord_event" if create else "edit_discord_event",
                         dict(arguments), "Create scheduled event" if create else
                         "Undo scheduled event change" if undo else "Change scheduled event",
-                        lines, before, load, apply)
+                        lines, before, load, apply, differences={
+                            key: reason for key, reason in EVENT_REASONS.items()
+                            if not create and (
+                                key in ("name", "kind", "status", "channel_id")
+                                or before.get(key) != desired.get(key)
+                                or timing_changed and key in ("start_time", "end_time")
+                                or desired["kind"] != before["kind"] and key in ("location", "end_time")
+                            )
+                        })
 
 
 async def prepare_create(context, arguments):
@@ -222,7 +241,8 @@ async def prepare_cancel(context, arguments):
 
     return await queue(context, state_action(
         context, "cancel_discord_event", dict(arguments), "Cancel scheduled event",
-        (f"📅 Cancel **{event.name}**",), before, load, apply, irreversible=True,
+        (f"📅 Cancel **{event.name}**",), before, load, apply,
+        differences=EVENT_REASONS, irreversible=True,
     ))
 
 
@@ -241,7 +261,10 @@ async def undo_create(context, log):
         current = await resolved(context, identifier)
         await event_access(context, snapshot(current), current)
         if current.status != discord.EventStatus.scheduled:
-            raise DiscordActionRefused("The selected event status is invalid.")
+            raise DiscordActionRefused(
+                "The selected event status is invalid.",
+                reason="The event is no longer scheduled, so it cannot be deleted by undo.",
+            )
         return snapshot(current)
 
     before = await load()
@@ -254,7 +277,7 @@ async def undo_create(context, log):
     return state_action(context, "undo_scheduled_event_creation", {"event_id": identifier},
                         "Undo scheduled event creation",
                         (f"🗑️ Delete the new event **{event.name}**",),
-                        before, load, apply)
+                        before, load, apply, differences=EVENT_REASONS)
 
 
 UNDO_HANDLERS = {"create_discord_event": undo_create, "edit_discord_event": undo_edit}

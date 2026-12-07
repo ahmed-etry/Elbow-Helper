@@ -16,6 +16,10 @@ from elbow_helper.agent.engine.models import AgentRequestContext
 class AgentAccessLost(RuntimeError):
     """The requester can no longer use this agent conversation."""
 
+    def __init__(self, message: str, *, reason: str = "Access required for this change is no longer available."):
+        super().__init__(message)
+        self.reason = reason
+
 
 class LookupAccessDenied(RuntimeError):
     """The requester lacks a new lookup's role group."""
@@ -194,7 +198,10 @@ def require_access_requirements(
     requirements: frozenset[str] | set[str],
 ) -> None:
     if not has_access_requirements(guild, member_id, requirements):
-        raise AgentAccessLost("Required source role access is no longer available")
+        raise AgentAccessLost(
+            "Required source role access is no longer available",
+            reason="You no longer have a role required for this change.",
+        )
 
 
 def require_access(
@@ -204,14 +211,21 @@ def require_access(
 ) -> discord.Member:
     member = guild.get_member(member_id)
     if member is None or not has_agent_entry_access(member):
-        raise AgentAccessLost("Agent access is no longer available")
+        raise AgentAccessLost("Agent access is no longer available",
+                              reason="You no longer have access to the agent in this server.")
     bot_member = guild.me
     if bot_member is None:
-        raise AgentAccessLost("Bot membership is unavailable")
+        raise AgentAccessLost("Bot membership is unavailable",
+                              reason="The bot could no longer find its membership in this server.")
     for actor in (member, bot_member):
         permissions = channel.permissions_for(actor)
         if not (permissions.view_channel and permissions.read_message_history):
-            raise AgentAccessLost("Conversation access is no longer available")
+            raise AgentAccessLost(
+                "Conversation access is no longer available",
+                reason=("You can no longer read the channel where you requested the change."
+                        if actor is member else
+                        "The bot can no longer read the channel where you requested the change."),
+            )
     return member
 
 
@@ -333,18 +347,30 @@ async def require_evidence_access(context: AgentRequestContext) -> dict[int, Any
     require_access_requirements(context.guild, context.member.id, context.state.help_requester_access)
     if not has_reader_access_requirements(context.guild, context.member.id,
             context.state.required_access | context.state.knowledge_title_access):
-        raise AgentAccessLost("Required source role access is no longer available")
+        raise AgentAccessLost(
+            "Required source role access is no longer available",
+            reason="You or the bot no longer have access required to read the sources for this change.",
+        )
     if not (context.state.required_access | context.state.knowledge_title_access) <= scope.levels:
-        raise AgentAccessLost("Retained evidence is outside the destination scope")
+        raise AgentAccessLost(
+            "Retained evidence is outside the destination scope",
+            reason="This conversation can no longer use a source the change relied on.",
+        )
     sources = {}
     for channel_id in tuple(context.state.source_channels):
         channel = await accessible_message_channel(context, channel_id, relevant=False)
         if channel is None:
-            raise AgentAccessLost(f"Conversation evidence access is no longer available: channel={channel_id}")
+            raise AgentAccessLost(
+                f"Conversation evidence access is no longer available: channel={channel_id}",
+                reason="A channel used to prepare the change is no longer accessible.",
+            )
         sources[channel_id] = channel
         context.state.required_access.update(context.state.source_access.get(channel_id, ()))
     if not context.state.required_access <= scope.levels:
-        raise AgentAccessLost("Retained evidence is outside the destination scope")
+        raise AgentAccessLost(
+            "Retained evidence is outside the destination scope",
+            reason="This conversation can no longer use a source the change relied on.",
+        )
     return sources
 
 

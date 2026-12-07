@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -37,10 +38,16 @@ async def _prepare(context: Any, values: Mapping[str, Any],
             thread=f"<#{state['thread_id']}>",
         ))
 
-    async def recheck() -> bool:
-        return workflow.transfer_request_preview(
-            clan_code, context.member.id, cancel=cancel,
-        ) == state
+    async def recheck() -> str | None:
+        live = await asyncio.to_thread(workflow.transfer_request_preview,
+                                       clan_code, context.member.id, cancel=cancel)
+        if live["issue"]:
+            return live["issue"]
+        if live["notify_role_ids"] != state["notify_role_ids"]:
+            return "The transfer request would now notify different roles."
+        if state["notify_role_ids"] and live["thread_id"] != state["thread_id"]:
+            return "The notification would now go to a different transfer thread."
+        return None
 
     async def run() -> ActionOutcome:
         change = workflow.cancel_transfer if cancel else workflow.request_transfer

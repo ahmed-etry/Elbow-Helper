@@ -144,9 +144,12 @@ async def prepare_event_refresh(context: AgentRequestContext,
         channel=f"<#{event['channel_id']}>" if event["channel_id"] else "no channel")
         for event in snapshot)
 
-    async def recheck() -> bool:
-        return (workflow.can_manage_event_trackers(context.member)
-                and workflow.event_refresh_snapshot() == snapshot)
+    async def recheck() -> str | None:
+        if not workflow.can_manage_event_trackers(context.member):
+            return "The requester can no longer refresh event trackers."
+        if workflow.event_refresh_snapshot() != snapshot:
+            return "The event trackers or channels shown on the refresh card changed."
+        return None
 
     async def run() -> ActionOutcome:
         await workflow.force_refresh(context.guild)
@@ -190,10 +193,18 @@ async def _prepare_form(context: AgentRequestContext, values: Mapping[str, Any],
     if current is None or not before.get("channel_id"):
         lines.append(ACTION_EVENT_FORM_CHANNEL)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if current is None:
-            return True
-        return workflow.event_management_state(before["key"]) == current
+            return None
+        live = workflow.event_management_state(before["key"])
+        if live is None or live["event"]["source"] != "custom":
+            return "The one-time event tracker is no longer available."
+        fields = {"grace_period_hours" if field == "grace_hours" else field for field in prepared}
+        if any(live["event"].get(field) != before.get(field) for field in fields):
+            return "The one-time tracker settings on the card changed."
+        if bool(live["event"].get("channel_id")) != bool(before.get("channel_id")):
+            return "Whether the edit would create a voice channel changed."
+        return None
 
     async def run() -> ActionOutcome:
         if current is None:
@@ -251,8 +262,15 @@ async def _prepare_preset(context: AgentRequestContext,
             field=ACTION_EVENT_PRESET_FIELDS["grace_hours"],
             old=display_value(event.get("grace_period_hours")), new=display_value(grace)))
 
-    async def recheck() -> bool:
-        return workflow.event_management_state(event["key"]) == current
+    async def recheck() -> str | None:
+        live = workflow.event_management_state(event["key"])
+        if live is None or live["event"]["source"] != "preset":
+            return "The preset event tracker is no longer available."
+        if live["event"]["name"] != event["name"]:
+            return "The preset event tracker was renamed."
+        if grace is not None and live["event"].get("grace_period_hours") != event.get("grace_period_hours"):
+            return "The preset event tracker's grace period changed."
+        return None
 
     async def run() -> ActionOutcome:
         if not await asyncio.to_thread(workflow.update_preset_event, event["key"], name=name, grace_hours=grace):
@@ -334,9 +352,38 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
     else:
         raise ActionRefused('That event tracker is unavailable.')
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         live = workflow.event_management_state(key)
-        return live is not None and live == state
+        if live is None:
+            return "That event tracker no longer exists."
+        current = live["event"]
+        if current["name"] != event["name"]:
+            return "That event tracker was renamed."
+        if operation == "set_event_enabled" and current["enabled"] != event["enabled"]:
+            return "That event tracker already has the requested status."
+        if operation == "set_event_category":
+            if current.get("category_id") != event.get("category_id"):
+                return "The event tracker's category changed after the card was shown."
+            if category_id is not None and not isinstance(context.guild.get_channel(category_id),
+                                                          discord.CategoryChannel):
+                return "The destination category no longer exists."
+        if operation == "move_event":
+            if live["position"] != state["position"]:
+                return "The event tracker's position changed after the card was shown."
+            if target >= live["count"] or (edge == "bottom" and target != live["count"] - 1):
+                return "The destination position on the card changed."
+        if operation == "restore_event_defaults":
+            if current["source"] != "preset":
+                return "That tracker no longer has preset settings to restore."
+            if any(current.get(field) != event.get(field)
+                   for field in ("enabled", "grace_period_hours", "category_id")):
+                return "The preset tracker settings that would be reset changed."
+        if operation == "delete_event":
+            if current["source"] != "custom":
+                return "That event tracker can no longer be deleted."
+            if current.get("channel_id") != event.get("channel_id"):
+                return "The voice channel that would be deleted changed."
+        return None
 
     async def run() -> ActionOutcome:
         if operation == "set_event_enabled":

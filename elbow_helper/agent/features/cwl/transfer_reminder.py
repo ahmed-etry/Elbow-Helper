@@ -57,16 +57,26 @@ async def prepare_transfer_reminder(
 
     initial = signature(prepared)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         current = await workflow.prepare_transfer_reminder(context.guild.id, exclude)
-        if current["issue"] or current["status"] not in ("clear", "post"):
-            return False
+        if current["issue"]:
+            return "The CWL transfer reminder can no longer be prepared."
+        if current["status"] not in ("clear", "post"):
+            return "There is no longer a CWL transfer reminder to post or clear."
         if current["channel"] is not None:
-            try:
-                check_bot_post_access(current["channel"], context.guild.me)
-            except ValueError:
-                return False
-        return signature(current) == initial
+            check_bot_post_access(current["channel"], context.guild.me)
+        live = signature(current)
+        if live[0] != initial[0]:
+            return "The transfer reminder would now be posted or cleared differently."
+        if live[7] != initial[7]:
+            return "The transfer reminder would go to a different channel."
+        if live[5] != initial[5]:
+            return "The previous transfer reminder posts to be removed changed."
+        if live[1:5] != initial[1:5]:
+            return "The transfer list or reminder text on the card changed."
+        if live[6] != initial[6]:
+            return "The warnings shown on the transfer reminder card changed."
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.apply_transfer_reminder(

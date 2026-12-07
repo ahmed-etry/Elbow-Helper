@@ -12,7 +12,7 @@ from elbow_helper.infrastructure.persistence import (
     sqlite_transaction,
 )
 
-from .codec import encode_record
+from .codec import encode_record, outcome_reason
 from ..scheduled.store import ScheduledStore
 from ..discord_actions.meme_usage import MemeUsageStore
 from elbow_helper.agent.persistence.schema import initialize_agent
@@ -439,7 +439,7 @@ class AgentActionRepository(ScheduledStore, MemeUsageStore):
         with self.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT l.*, r.guild_id, r.channel_id, s.preview_json
+                SELECT l.*, r.guild_id, r.channel_id, s.preview_json, s.outcome_json
                 FROM action_log l
                 LEFT JOIN action_runs r ON r.run_id=l.run_id
                 LEFT JOIN action_steps s ON s.run_id=l.run_id AND s.step_index=l.step_index
@@ -448,7 +448,14 @@ class AgentActionRepository(ScheduledStore, MemeUsageStore):
             """,
                 (requester_id, limit, offset),
             ).fetchall()
-        return [dict(row) for row in rows]
+        entries = []
+        for row in rows:
+            entry = dict(row)
+            reason = outcome_reason(entry.pop("outcome_json"))
+            if reason is not None:
+                entry["reason"] = reason
+            entries.append(entry)
+        return entries
 
     def log_entry(self, log_id: str, *, requester_id: int) -> dict[str, Any] | None:
         with self.connect() as connection:

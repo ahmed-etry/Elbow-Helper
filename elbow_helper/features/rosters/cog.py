@@ -492,6 +492,7 @@ class Rosters(commands.Cog):
         return {
             "roster": roster,
             "account_count": len(members),
+            "accounts": tuple(sorted((row.player_tag, row.discord_user_id) for row in members)),
             "member_ids": tuple(sorted({row.discord_user_id for row in members})),
             "posts": tuple(sorted((post.channel_id, post.message_id) for post in posts)),
         }
@@ -499,6 +500,10 @@ class Rosters(commands.Cog):
     async def roster_management_state(self, roster_id: int) -> dict[str, object] | None:
         roster = await self.service.get(roster_id)
         return await self.roster_edit_state(roster) if roster is not None else None
+
+    def roster_can_open_now(self, roster: Roster) -> bool:
+        opens, _ = self.automation.manual_open_window(roster, datetime.now(dt_timezone.utc))
+        return opens
 
     def manual_open_resets_signups(self, roster: Roster) -> bool:
         opens, cycle_key = self.automation.manual_open_window(roster, datetime.now(dt_timezone.utc))
@@ -950,16 +955,21 @@ class Rosters(commands.Cog):
             rows.append((tag, account.player_name, member_id, tag in signed))
         # Bulk signup writes each member's accounts together, in first-seen member order.
         pending = {}
-        for _, _, member_id, already_signed in rows:
-            pending.setdefault(member_id, 0)
-            pending[member_id] += not already_signed
+        for tag, _, member_id, already_signed in rows:
+            member_tags = pending.setdefault(member_id, [])
+            if not already_signed:
+                member_tags.append(tag)
         available = roster.max_members - len(signed)
         adding_members = []
-        for member_id, count in pending.items():
-            if count and available > 0:
+        adding_tags = []
+        for member_id, member_tags in pending.items():
+            selected = member_tags[:max(0, available)]
+            if selected:
                 adding_members.append(member_id)
-                available -= count
+                adding_tags.extend(selected)
+                available -= len(selected)
         return {"roster": roster, "accounts": tuple(rows), "adding_members": tuple(adding_members),
+                "adding_tags": tuple(adding_tags),
                 "posts": (await self.roster_edit_state(roster))["posts"]}
 
     async def bulk_add_roster_tags(self, roster_id: int, raw_tags: str):

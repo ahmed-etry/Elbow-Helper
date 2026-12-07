@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import discord
 from elbow_helper.domain.player_tags import normalize_player_tag
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
@@ -141,24 +140,32 @@ async def prepare_roster_row_removal(context: AgentRequestContext,
         lines.extend(f"<@{member_id}> will lose {role.mention}."
                      for member_id in owners if member_id in losing_role)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        if not can_manage_roster(context):
+            return "The requester can no longer manage rosters."
         current = await workflow.roster_signed_rows(values["roster_id"])
-        if (current is None or current["roster"] != roster or current["posts"] != state["posts"]
-                or any(row not in current["members"] for row in selected)):
-            return False
-        try:
-            if role is not None:
-                check_role(context.guild.get_role(roster.role_id), context.guild, context.guild.me, {},
-                           requester=context.member)
-            present = await present_members(context.guild, owner_ids)
-            for owner in present.values():
-                check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-            if await role_losses(current["members"], present) != losing_role:
-                return False
-            await check_roster_posts(context, current["posts"])
-        except (discord.DiscordException, ValueError):
-            return False
-        return can_manage_roster(context)
+        if current is None:
+            return "That roster no longer exists."
+        item = current["roster"]
+        if item is None or item.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if item.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if item.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        signed = {(row.player_tag, row.discord_user_id) for row in current["members"]}
+        if any((row.player_tag, row.discord_user_id) not in signed for row in selected):
+            return "A selected signup is gone or belongs to a different member."
+        if role is not None:
+            check_role(context.guild.get_role(item.role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        present = await present_members(context.guild, owner_ids)
+        for owner in present.values():
+            check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+        if await role_losses(current["members"], present) != losing_role:
+            return "The members who would lose the signup role changed."
+        await check_roster_posts(context, current["posts"])
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.remove_roster_signup_rows(
@@ -218,28 +225,47 @@ async def prepare_bulk_roster_add(context: AgentRequestContext,
         lines.extend(f"<@{member_id}> will get {role.mention}."
                      for member_id in state["adding_members"] if member_id in gaining_role)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not can_manage_roster(context):
-            return False
+            return "The requester can no longer manage rosters."
+        item = await workflow.get_roster(roster.id)
+        if item is None or item.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if item.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if item.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        if item.status != "open" or item.active_cycle_id is None:
+            return "The roster is no longer open for signups."
         try:
-            current = await workflow.bulk_add_roster_preview(values["roster_id"], raw_tags)
-            if current != state:
-                return False
-            if role is not None:
-                check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-            for member in members.values():
-                check_member(member, context.guild.me,
-                    requester=context.member, guild=context.guild)
-            if role is not None:
-                for member_id in state["adding_members"]:
-                    gains_role = await workflow.roster_signup_role_changes(
-                        roster, member_id, should_have=True)
-                    if gains_role != (member_id in gaining_role):
-                        return False
-            await check_roster_posts(context, current["posts"])
+            current = await workflow.bulk_add_roster_preview(roster.id, raw_tags)
         except ValueError:
-            return False
-        return True
+            latest = await workflow.get_roster(roster.id)
+            if latest is None:
+                return "That roster no longer exists."
+            if latest.status != "open" or latest.active_cycle_id is None:
+                return "The roster is no longer open for signups."
+            return "A selected account is no longer linked to a server member."
+        if [(tag, owner) for tag, _, owner, _ in current["accounts"]] != [
+                (tag, owner) for tag, _, owner, _ in state["accounts"]]:
+            return "A selected account is now linked to a different member."
+        if [signed for _, _, _, signed in current["accounts"]] != [
+                signed for _, _, _, signed in state["accounts"]]:
+            return "Whether a selected account is already signed up changed."
+        if current["adding_tags"] != state["adding_tags"]:
+            return "The available roster space changed which accounts would be added."
+        if role is not None:
+            check_role(context.guild.get_role(item.role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        for member in members.values():
+            check_member(member, context.guild.me, requester=context.member, guild=context.guild)
+        if role is not None:
+            for member_id in current["adding_members"]:
+                gains_role = await workflow.roster_signup_role_changes(item, member_id, should_have=True)
+                if gains_role != (member_id in gaining_role):
+                    return "The members who would gain the signup role changed."
+        await check_roster_posts(context, current["posts"])
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.bulk_add_roster_tags(values["roster_id"], raw_tags)
@@ -302,9 +328,10 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         check_role(role, context.guild, context.guild.me, {}, requester=context.member)
     selected_accounts = [account for account in picker.accounts
                          if account.player_tag in selected]
-    posts = (await workflow.roster_edit_state(roster))["posts"]
-    await check_roster_posts(context, posts)
+    preview_state = await workflow.roster_edit_state(roster)
+    await check_roster_posts(context, preview_state["posts"])
     signing_up = mode == "signup"
+    signup_slots = min(len(selected), roster.max_members - preview_state["account_count"])
     accounts = {account.player_tag: f"**{account.player_name}** `{account.player_tag}`"
                 for account in selected_accounts}
     if signing_up:
@@ -328,23 +355,38 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         lines.append(f"{who} {verb} {role.mention}")
     snapshots = {account.player_tag: account for account in picker.accounts}
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
+        nonlocal snapshots
         if for_other_member and not can_manage_roster(context):
-            return False
-        try:
-            check_member(member, context.guild.me, requester=context.member, guild=context.guild)
-            if role is not None:
-                check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-            await check_roster_posts(context, posts)
-            current_roster, current = await workflow.prepare_roster_account_selection(
-                roster_id, member_id, mode=mode,
-                for_other_member=for_other_member)
-            if current_roster != roster or current is None:
-                return False
-            return (all(snapshots[tag] in current.accounts for tag in selected)
-                    and await role_changes(current) == changes_role)
-        except (discord.DiscordException, ValueError):
-            return False
+            return "The requester can no longer manage another member's roster signups."
+        live_member = await resolve_member(context.guild, member_id, fresh=True)
+        check_member(live_member, context.guild.me, requester=context.member, guild=context.guild)
+        item, current = await workflow.prepare_roster_account_selection(
+            roster_id, member_id, mode=mode, for_other_member=for_other_member)
+        if item is None or item.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if item.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if item.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        if item.buttons_hidden and not can_manage_roster(context):
+            return "The roster's signup controls are no longer available to the requester."
+        if item.status != "open" or item.active_cycle_id is None:
+            return "The roster is no longer open for signup changes."
+        fresh_accounts = {account.player_tag: account for account in current.accounts}
+        if any(tag not in fresh_accounts for tag in selected):
+            return "A selected account is no longer eligible for that signup change."
+        if role is not None:
+            check_role(context.guild.get_role(item.role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        if await role_changes(current) != changes_role:
+            return "Whether the member would gain or lose the signup role changed."
+        live = await workflow.roster_edit_state(item)
+        if signing_up and min(len(selected), item.max_members - live["account_count"]) != signup_slots:
+            return "The available roster space changed how many selected accounts would be added."
+        await check_roster_posts(context, live["posts"])
+        snapshots = fresh_accounts
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.change_roster_accounts(

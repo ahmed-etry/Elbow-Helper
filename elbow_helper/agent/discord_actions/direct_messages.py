@@ -24,6 +24,7 @@ from elbow_helper.agent.conversation.wording import ACTION_DM_LINE, ACTION_DM_LA
 from .messages import resolve_post_attachment
 from .message_parts import image_attachment, outgoing_parts
 from .member_labels import member_label, mentioned_member_labels
+from .safety import resolve_member
 
 LOGGER = logging.getLogger(__name__)
 
@@ -33,11 +34,14 @@ class DirectMessageAccessDenied(LookupAccessDenied, ActionRefused):
 
     def __init__(self, guild):
         label = access_labels(guild, {ACCESS_LEAD: ACCESS_ROLE_SETS[ACCESS_LEAD]})[ACCESS_LEAD]
-        ActionRefused.__init__(self, f"DMs to other members need {label}.")
+        ActionRefused.__init__(
+            self, f"DMs to other members need {label}.",
+            reason="The requester no longer has Lead access to DM other members.",
+        )
         self.requirements = frozenset({ACCESS_LEAD})
 
 
-def dm_recipients(context, identifiers):
+def _check_recipient_ids(identifiers):
     if (
         not isinstance(identifiers, list)
         or not 1 <= len(identifiers) <= 50
@@ -45,15 +49,30 @@ def dm_recipients(context, identifiers):
         or len(set(identifiers)) != len(identifiers)
     ):
         raise ActionRefused("Choose 1 to 50 distinct current server members.")
-    members = [context.guild.get_member(identifier) for identifier in identifiers]
-    if any(member is None for member in members):
-        raise ActionRefused("Choose 1 to 50 distinct current server members.")
+
+
+def _check_recipients(context, members):
     if any(member.bot for member in members):
         raise ActionRefused("Bots can't receive DMs.")
     if any(member.id != context.member.id for member in members) and not has_access_requirements(
         context.guild, context.member.id, {ACCESS_LEAD},
     ):
         raise DirectMessageAccessDenied(context.guild)
+
+
+def dm_recipients(context, identifiers):
+    _check_recipient_ids(identifiers)
+    members = [context.guild.get_member(identifier) for identifier in identifiers]
+    if any(member is None for member in members):
+        raise ActionRefused("Choose 1 to 50 distinct current server members.",
+                            reason="A direct message recipient is no longer available in the server.")
+    _check_recipients(context, members)
+    return members
+
+
+async def _current_recipients(context, identifiers):
+    members = [await resolve_member(context.guild, identifier) for identifier in identifiers]
+    _check_recipients(context, members)
     return members
 
 
@@ -72,15 +91,17 @@ async def _deliver_dms(context, identifiers, text, attachment, delivery,
                        if await recipient_allowed(identifier)]
         if not identifiers:
             return []
-    members = dm_recipients(context, identifiers)
+    _check_recipient_ids(identifiers)
+    members = await _current_recipients(context, identifiers)
     results = []
-    for index, member in enumerate(members):
+    for member in members:
         if delivery.sent:
             await asyncio.sleep(1)
         if recipient_allowed is not None and not await recipient_allowed(member.id):
             continue
         delivery.sent = True
-        dm_recipients(context, identifiers)
+        _check_recipients(context, members)
+        member = await resolve_member(context.guild, member.id)
         asker = context.guild.get_member(context.member.id) or context.member
         footer = (
             "\n\n" + DM_SENT_FOR.format(member=asker.display_name)
@@ -134,6 +155,7 @@ async def _deliver_dms(context, identifiers, text, attachment, delivery,
 async def prepare_direct_messages(context, arguments):
     await require_evidence_access(context)
     members = dm_recipients(context, arguments["member_ids"])
+    identifiers = tuple(arguments["member_ids"])
     pending = sum(
         len(action.values.get("member_ids", ()))
         for action in context.state.proposed_changes if action.path == "send_direct_messages"
@@ -147,14 +169,14 @@ async def prepare_direct_messages(context, arguments):
     text = '\n'.join(outgoing_parts(text, attachment=attachment))
     labels = await mentioned_member_labels(context.guild, text)
 
-    async def recheck():
+    async def recheck() -> str | None:
         await require_evidence_access(context)
-        dm_recipients(context, arguments["member_ids"])
-        return True
+        await _current_recipients(context, identifiers)
+        return None
 
     async def run():
-        await recheck()
-        results = await deliver_dms(context, arguments["member_ids"], text, attachment)
+        await require_evidence_access(context)
+        results = await deliver_dms(context, list(identifiers), text, attachment)
         return ActionOutcome("complete", result={"direct_messages": results})
 
     context.state.proposed_changes.append(PreparedAction(

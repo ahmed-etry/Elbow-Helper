@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
-import discord
 
 from elbow_helper.configuration.channels import CLAN_LEADERSHIP_CHANNELS
 from elbow_helper.infrastructure.ai import AgentToolDefinition
@@ -49,13 +49,15 @@ async def prepare_missing_elder_board(context: AgentRequestContext,
     lines = [ACTION_ELDER_REFRESH_LINE.format(clan=values["clan_code"],
                                              channel=channel.mention)]
 
-    async def recheck() -> bool:
-        try:
-            check_view_access(channel, context.member, context.guild.me)
-            check_bot_post_access(channel, context.guild.me)
-            return workflow.missing_elder_board_location(values["clan_code"]) == location
-        except (discord.DiscordException, ValueError):
-            return False
+    async def recheck() -> str | None:
+        live = await asyncio.to_thread(workflow.missing_elder_board_location, values["clan_code"])
+        if live is None:
+            return "The Missing Elder board is no longer set up."
+        if live["channel_id"] != location["channel_id"]:
+            return "The Missing Elder board moved to a different channel."
+        check_view_access(channel, context.member, context.guild.me)
+        check_bot_post_access(channel, context.guild.me)
+        return None
 
     async def run() -> ActionOutcome:
         if not await workflow.refresh_missing_elder_board_from_accounts(values["clan_code"]):

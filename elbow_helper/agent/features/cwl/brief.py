@@ -32,13 +32,15 @@ async def _brief(context: Any, values: Mapping[str, Any]):
 async def prepare_cwl_brief(context: Any, values: Mapping[str, Any]) -> ChangePreview:
     workflow, brief = await _brief(context, values)
 
-    async def recheck() -> bool:
-        try:
-            current, prepared = await _brief(context, values)
-        except ValueError:
-            return False
-        return (current is workflow and prepared.channel.id == brief.channel.id
-                and prepared.content == brief.content)
+    async def recheck() -> str | None:
+        current, prepared = await _brief(context, values)
+        if current is not workflow:
+            return "The CWL management feature is no longer available."
+        if prepared.channel.id != brief.channel.id:
+            return "The CWL brief would go to a different channel."
+        if prepared.content != brief.content:
+            return "The text that would be posted in the CWL brief changed."
+        return None
 
     return ChangePreview((
         ACTION_CWL_BRIEF_LINE.format(channel=brief.channel.mention),

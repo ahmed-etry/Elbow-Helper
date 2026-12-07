@@ -8,7 +8,7 @@ from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, Cha
 from elbow_helper.agent.conversation.wording import ACTION_ACHIEVEMENT_ANNOUNCE_LINE, ACTION_ACHIEVEMENT_AWARD_LABEL, ACTION_ACHIEVEMENT_AWARD_LINE, ACTION_ACHIEVEMENT_COIN_LINE, ACTION_ACHIEVEMENT_COIN_ADD, ACTION_ACHIEVEMENT_COIN_REMOVE, ACTION_ACHIEVEMENT_COIN_PLURAL, ACTION_ACHIEVEMENT_COIN_SINGULAR, ACTION_ACHIEVEMENT_REMOVE_LABEL, ACTION_ACHIEVEMENT_REMOVE_LINE, ACTION_COIN_GRANT_BALANCE, ACTION_COIN_GRANT_LABEL, ACTION_COIN_GRANT_LINE, ACTION_REASON_LINE, ACTION_TICKET_GRANT_LABEL, ACTION_TICKET_GRANT_LINE, ACTION_RAFFLE_REMOVE_LINE, ACTION_RAFFLE_REMOVE_LABEL
 from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.commands.registry import CommandAdapter
-from elbow_helper.agent.discord_actions.safety import find_member
+from elbow_helper.agent.discord_actions.safety import find_member, resolve_member
 
 
 def achievement_workflow(context: Any):
@@ -57,12 +57,18 @@ async def prepare_achievement_award(context: Any,
             channel=f"<#{GENERAL_CHAT}>",
         ))
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
-        return (await workflow.achievement_change_state(member.id, state["id"]) == state
-                and (not silent and workflow.bot.get_channel(GENERAL_CHAT) is not None)
-                == announce)
+    async def recheck() -> str | None:
+        await resolve_member(context.guild, member.id)
+        live = await _achievement_state(workflow, member.id, values["achievement"])
+        if live["id"] != state["id"]:
+            return "The selected achievement now refers to a different award."
+        if live["completed_date"] is not None:
+            return "The member already has that achievement."
+        if live["name"] != state["name"]:
+            return "The achievement's name changed."
+        if live["reward"] != state["reward"]:
+            return "The achievement's coin reward changed."
+        return None
 
     return ChangePreview(tuple(lines), recheck, summary=ACTION_ACHIEVEMENT_AWARD_LABEL,
                          before={"achievement": state})
@@ -103,10 +109,22 @@ async def prepare_achievement_remove(context: Any,
     if state["reward"] and state["reversal_due"]:
         lines.append(_coin_line(ACTION_ACHIEVEMENT_COIN_REMOVE, state["reward"]))
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
-        return await workflow.achievement_change_state(member.id, state["id"]) == state
+    async def recheck() -> str | None:
+        await resolve_member(context.guild, member.id)
+        live = await _achievement_state(workflow, member.id, values["achievement"])
+        if live["id"] != state["id"]:
+            return "The selected achievement now refers to a different award."
+        if live["completed_date"] is None:
+            return "The member no longer has that achievement."
+        if live["completed_date"] != state["completed_date"]:
+            return "The achievement was awarded again after the card was shown."
+        if live["name"] != state["name"]:
+            return "The achievement's name changed."
+        old_deduction = state["reward"] if state["reversal_due"] else 0
+        live_deduction = live["reward"] if live["reversal_due"] else 0
+        if live_deduction != old_deduction:
+            return "Removing the achievement would now deduct a different number of coins."
+        return None
 
     return ChangePreview(tuple(lines), recheck, summary=ACTION_ACHIEVEMENT_REMOVE_LABEL,
                          before={"achievement": state})
@@ -145,12 +163,11 @@ async def prepare_grant_coins(context: Any,
     if state["issue"]:
         raise ActionRefused(state["issue"])
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
-        return await workflow.manual_coin_grant_state(
-            member, category, amount, context.member,
-        ) == state
+    async def recheck() -> str | None:
+        current_member = await resolve_member(context.guild, member.id)
+        actor = await resolve_member(context.guild, context.member.id)
+        live = await workflow.manual_coin_grant_state(current_member, category, amount, actor)
+        return live["issue"]
 
     return ChangePreview((
         ACTION_COIN_GRANT_LINE.format(
@@ -170,20 +187,21 @@ async def run_grant_coins(context: Any,
                           values: Mapping[str, Any]) -> ActionOutcome:
     workflow = achievement_workflow(context)
     member = await find_member(context.guild, values["user"])
-    if member is None:
+    actor = await find_member(context.guild, context.member.id)
+    if member is None or actor is None:
         return ActionOutcome.unavailable()
     category = values["category"]
     amount = max(1, min(int(values["amount"]), 10))
     before = await workflow.manual_coin_grant_state(
-        member, category, amount, context.member,
+        member, category, amount, actor,
     )
     ok, _ = await workflow.grant_coins_to_member(
-        member, category, amount, values["reason"], context.member,
+        member, category, amount, values["reason"], actor,
     )
     if not ok:
         return ActionOutcome.unavailable()
     after = await workflow.manual_coin_grant_state(
-        member, category, amount, context.member,
+        member, category, amount, actor,
     )
     if after["balance"] != before["balance"] + amount:
         raise OSError("Coin grant could not be verified")
@@ -201,10 +219,12 @@ async def prepare_grant_ticket(context: Any,
     if state["issue"]:
         raise ActionRefused(state["issue"])
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
-        return await workflow.ticket_grant_state(member.id) == state
+    async def recheck() -> str | None:
+        await resolve_member(context.guild, member.id)
+        live = await workflow.ticket_grant_state(member.id)
+        if live["month_key"] != state["month_key"]:
+            return "The raffle month rolled over."
+        return live["issue"]
 
     return ChangePreview((
         ACTION_TICKET_GRANT_LINE.format(member=member.mention),
@@ -239,10 +259,18 @@ async def prepare_raffle_remove(context: Any,
     if not state["has_ticket"]:
         raise ActionRefused('That member has no raffle ticket this month.')
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
-        return await workflow.raffle_member_ticket_state(member.id) == state
+    async def recheck() -> str | None:
+        await resolve_member(context.guild, member.id)
+        live = await workflow.raffle_member_ticket_state(member.id)
+        if live["month_key"] != state["month_key"]:
+            return "The raffle month rolled over."
+        if not live["has_ticket"]:
+            return "The member no longer has a ticket for that raffle."
+        if (live["last_ticket_month"] == live["month_key"]) != (
+            state["last_ticket_month"] == state["month_key"]
+        ):
+            return "Whether the ticket is marked as claimed this month changed."
+        return None
 
     return ChangePreview((
         ACTION_RAFFLE_REMOVE_LINE.format(member=member.mention),

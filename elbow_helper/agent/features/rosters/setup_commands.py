@@ -54,14 +54,13 @@ async def prepare_roster_create(context: Any,
         + (f" with {role.mention} as the signup role." if role else "."),
     ]
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if role_id:
-            live_role = context.guild.get_role(role_id)
-            try:
-                check_role(live_role, context.guild, context.guild.me, {}, requester=context.member)
-            except ValueError:
-                return False
-        return await workflow.roster_name_available(context.guild.id, name)
+            check_role(context.guild.get_role(role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        if not await workflow.roster_name_available(context.guild.id, name):
+            return "A roster already uses that name."
+        return None
 
     async def run() -> ActionOutcome:
         roster = await workflow.create_roster(
@@ -140,17 +139,18 @@ async def prepare_roster_clone(context: Any,
         ACTION_ROSTER_CLONE_START,
     )
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         current = await workflow.get_roster(source_id)
-        if current != source or not await workflow.roster_name_available(context.guild.id, name):
-            return False
+        if current is None or current.guild_id != context.guild.id:
+            return "The source roster is no longer available in this server."
+        if workflow.roster_clone_settings(current, **options) != settings:
+            return "The source roster settings that would be copied changed."
+        if not await workflow.roster_name_available(context.guild.id, name):
+            return "A roster already uses that name."
         if effective_role_id:
-            try:
-                check_role(context.guild.get_role(effective_role_id),
-                           context.guild, context.guild.me, {}, requester=context.member)
-            except ValueError:
-                return False
-        return True
+            check_role(context.guild.get_role(effective_role_id), context.guild, context.guild.me, {},
+                       requester=context.member)
+        return None
 
     async def run() -> ActionOutcome:
         clone = await workflow.clone_roster(source, **options)
@@ -182,17 +182,17 @@ async def prepare_roster_delete(context: Any,
     roster_id = roster.id
     state = await workflow.roster_deletion_state(roster)
 
-    def check_targets() -> None:
+    def check_targets(member_ids) -> None:
         role = context.guild.get_role(roster.role_id) if roster.role_id else None
         if role is not None:
             check_role(role, context.guild, context.guild.me, {}, requester=context.member)
-        for member_id in state["member_ids"]:
+        for member_id in member_ids:
             member = context.guild.get_member(member_id)
             if member is not None:
                 check_member(member, context.guild.me,
                     requester=context.member, guild=context.guild)
 
-    check_targets()
+    check_targets(state["member_ids"])
     cycle_count = len(state["history"])
     signup_count = sum(len(members) for _, members in state["history"])
     lines = [ACTION_ROSTER_DELETE_LINE.format(
@@ -201,14 +201,14 @@ async def prepare_roster_delete(context: Any,
         signup_count=signup_count,
         signup_word=ACTION_ROSTER_SIGNUP_ONE if signup_count == 1 else ACTION_ROSTER_SIGNUP_MANY,
     )]
-    async def role_losses():
-        if roster.role_id is None:
+    async def role_losses(target, member_ids):
+        if target.role_id is None:
             return ()
-        return tuple([member_id for member_id in state["member_ids"]
+        return tuple([member_id for member_id in member_ids
                       if await workflow.roster_signup_role_changes(
-                          roster, member_id, should_have=False)])
+                          target, member_id, should_have=False)])
 
-    losing_role = await role_losses()
+    losing_role = await role_losses(roster, state["member_ids"])
     if losing_role:
         lines.append(ACTION_ROSTER_DELETE_ROLE.format(role=f"<@&{roster.role_id}>"))
         lines.extend(ACTION_MEMBER_LINE.format(member=f"<@{member_id}>")
@@ -216,19 +216,30 @@ async def prepare_roster_delete(context: Any,
     lines.extend(ACTION_ROSTER_DELETE_POST.format(
         channel=f"<#{channel_id}>", ) for channel_id, message_id in state["posts"])
 
-    async def recheck() -> bool:
+    run_roster = roster
+
+    async def recheck() -> str | None:
+        nonlocal run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster:
-            return False
-        try:
-            check_targets()
-        except ValueError:
-            return False
-        return (await workflow.roster_deletion_state(roster) == state
-                and await role_losses() == losing_role)
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if current.role_id != roster.role_id:
+            return "The roster's signup role changed after the card was shown."
+        live = await workflow.roster_deletion_state(current)
+        if live["history"] != state["history"]:
+            return "The signup history that would be deleted changed."
+        if tuple(channel_id for channel_id, _ in live["posts"]) != tuple(channel_id for channel_id, _ in state["posts"]):
+            return "The roster posts that would be removed changed."
+        check_targets(live["member_ids"])
+        if await role_losses(current, live["member_ids"]) != losing_role:
+            return "The members who would lose the signup role changed."
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
-        await workflow.delete_roster(roster)
+        await workflow.delete_roster(run_roster)
         if await workflow.get_roster(roster_id) is not None:
             raise OSError("Roster deletion could not be verified")
         return ActionOutcome(
@@ -318,28 +329,32 @@ async def prepare_roster_edit(context: Any,
     affected_roles = await role_changes(state["member_ids"])
     lines.extend(affected_roles)
 
-    async def recheck() -> bool:
+    run_roster = roster
+
+    async def recheck() -> str | None:
+        nonlocal run_roster
         current = await workflow.get_roster(roster_id)
-        if current != roster:
-            return False
+        if current is None or current.guild_id != context.guild.id:
+            return "That roster is no longer available in this server."
+        if current.name != roster.name:
+            return "The roster was renamed after the card was shown."
+        if any(getattr(current, key) != getattr(roster, key) for key in changes):
+            return "The roster settings on the card changed after it was shown."
         if ("name" in changes
-                and changes["name"].casefold() != roster.name.casefold()
-                and not await workflow.roster_name_available(
-                    context.guild.id, changes["name"],
-                )):
-            return False
-        live = await workflow.roster_edit_state(roster)
-        if (live["posts"] != state["posts"]
-                or ("max_members" in changes and live["account_count"] > changes["max_members"])):
-            return False
-        try:
-            check_targets(live["member_ids"])
-        except ValueError:
-            return False
-        return await role_changes(live["member_ids"]) == affected_roles
+                and changes["name"].casefold() != current.name.casefold()
+                and not await workflow.roster_name_available(context.guild.id, changes["name"])):
+            return "A roster already uses the new name."
+        live = await workflow.roster_edit_state(current)
+        if "max_members" in changes and live["account_count"] > changes["max_members"]:
+            return "More accounts are now signed up than the new roster limit allows."
+        check_targets(live["member_ids"])
+        if await role_changes(live["member_ids"]) != affected_roles:
+            return "The members who would gain or lose a signup role changed."
+        run_roster = current
+        return None
 
     async def run() -> ActionOutcome:
-        updated = await workflow.update_roster_settings(roster, changes)
+        updated = await workflow.update_roster_settings(run_roster, changes)
         actual = await workflow.get_roster(roster_id)
         if actual is None or any(getattr(actual, key) != value
                                  for key, value in changes.items()):

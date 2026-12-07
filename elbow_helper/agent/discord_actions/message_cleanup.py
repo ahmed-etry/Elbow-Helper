@@ -29,6 +29,18 @@ def message_state(message):
             "attachments": [(item.id, item.filename, item.size) for item in message.attachments]}
 
 
+def message_differences(expected, live):
+    for before, current in zip(expected, live):
+        if before["content"] != current["content"]:
+            return "The text of a selected message has changed."
+        if before["pinned"] != current["pinned"]:
+            return ("A selected message has been pinned." if current["pinned"]
+                    else "A selected message has been unpinned.")
+        if before["attachments"] != current["attachments"]:
+            return "The attachments on a selected message have changed."
+    return None
+
+
 def message_lines(message):
     excerpt = " ".join(message.content.split())[:120] or "No text"
     pinned = " (pinned)" if message.pinned else ""
@@ -77,7 +89,10 @@ async def selected_messages(context, channel_id, message_ids, *, allow_missing=F
         messages.append(message)
     if missing and not allow_missing:
         links = message_links(context, channel.id, missing)
-        raise DiscordActionRefused(f"These messages are unavailable in {channel.mention}: {links}.")
+        raise DiscordActionRefused(
+            f"These messages are unavailable in {channel.mention}: {links}.",
+            reason="A selected message no longer exists in that channel.",
+        )
     return channel, messages, missing
 
 
@@ -150,6 +165,6 @@ async def prepare_cleanup(context, arguments):
     return await queue(context, state_action(
         context, "delete_discord_messages", dict(arguments), "Delete messages",
         (f"🗑️ Delete {len(messages)} {'message' if len(messages) == 1 else 'messages'} from {channel.mention}",), before, load, apply,
-        irreversible=True, sources=(channel.id,),
+        differences=message_differences, irreversible=True, sources=(channel.id,),
         details=[line for message in messages for line in message_lines(message)],
     ))

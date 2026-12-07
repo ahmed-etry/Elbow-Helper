@@ -30,7 +30,11 @@ async def target(context, identifier, until):
             raise DiscordActionRefused("Members with Administrator cannot be timed out.")
         now = datetime.now(timezone.utc)
         if not now < until <= now + timedelta(seconds=MAX_TIMEOUT_SECONDS):
-            raise DiscordActionRefused("A timeout must be between 1 second and 28 days.")
+            raise DiscordActionRefused(
+                "A timeout must be between 1 second and 28 days.",
+                reason=("The proposed timeout end time has already passed." if until <= now
+                        else "The proposed timeout end time is more than 28 days away."),
+            )
     return member
 
 
@@ -70,6 +74,7 @@ async def timeout_action(context, arguments, until, *, undo=False):
         context, "change_discord_timeout", dict(arguments),
         "Undo timeout" if undo else "Set timeout" if until else "Remove timeout",
         lines, before, load, apply,
+        differences={"until": "The member's timeout has changed."},
     )
 
 

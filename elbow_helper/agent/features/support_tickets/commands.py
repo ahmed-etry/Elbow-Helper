@@ -64,15 +64,21 @@ async def prepare_support_open(context: Any,
         member.mention, prepared["welcome"], *embed_text(prepared["embed"]).splitlines())
     signature = _target_signature(prepared)
 
-    async def recheck() -> bool:
-        try:
-            live_member = await _member(context, member.id)
-        except ValueError:
-            return False
+    async def recheck() -> str | None:
+        live_member = await _member(context, member.id)
         live = workflow.support_ticket_target_state(
             context.guild, live_member, values["topic"], context.member,
         )
-        return _target_signature(live) == signature
+        target = _target_signature(live)
+        if target[1] != signature[1]:
+            return "The support ticket would have a different name."
+        if target[2] != signature[2]:
+            return "The support ticket would open in a different category."
+        if target[3:5] != signature[3:5]:
+            return "Who would have access to the support ticket changed."
+        if target[5] != signature[5]:
+            return "The topic that would be posted in the support ticket changed."
+        return None
 
     async def run() -> ActionOutcome:
         channel, _ = await workflow.open_support_ticket(prepared)
@@ -116,7 +122,7 @@ async def prepare_support_close(context: Any,
     owner = prepared["owner"]
     if owner is not None:
         check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
-    history = await workflow.support_close_history(channel)
+    message_count = sum([1 async for _ in channel.history(limit=None)])
     lines = [
         ACTION_SUPPORT_CLOSE_LINE.format(
             channel=channel.mention,
@@ -128,7 +134,7 @@ async def prepare_support_close(context: Any,
             limit=context.guild.filesize_limit // 1_048_576,
         ),
     ))
-    details = (ACTION_SUPPORT_CLOSE_HISTORY.format(count=len(history)),)
+    details = (ACTION_SUPPORT_CLOSE_HISTORY.format(count=message_count),)
     lines.append(ACTION_SUPPORT_CLOSE_CONTROLS)
     signature = (
         prepared["ticket_info"], prepared["source"],
@@ -136,28 +142,31 @@ async def prepare_support_close(context: Any,
         prepared["log_channel_id"], prepared["transcript_filename"],
     )
 
-    async def recheck() -> bool:
-        try:
-            check_bot_post_access(channel, context.guild.me)
-            check_bot_post_access(log_channel, context.guild.me)
-            live = workflow.prepare_support_close(
-                context.guild, channel, context.member,
-            )
-            if live["issue"]:
-                return False
-            live_owner = live["owner"]
-            if live_owner is not None:
-                check_member(live_owner, context.guild.me,
-                    requester=context.member, guild=context.guild)
-        except ValueError:
-            return False
+    async def recheck() -> str | None:
+        check_bot_post_access(channel, context.guild.me)
+        check_bot_post_access(log_channel, context.guild.me)
+        live = workflow.prepare_support_close(context.guild, channel, context.member)
+        if live["issue"]:
+            return "That channel is no longer a support ticket the bot can close."
+        live_owner = live["owner"]
+        if live_owner is not None:
+            check_member(live_owner, context.guild.me, requester=context.member, guild=context.guild)
         live_signature = (
             live["ticket_info"], live["source"],
             live_owner.id if live_owner else None,
             live["log_channel_id"], live["transcript_filename"],
         )
-        return (live_signature == signature
-                and await workflow.support_close_history(channel) == history)
+        if live_signature[1] != signature[1]:
+            return "The kind of ticket in that channel changed."
+        if live_signature[2] != signature[2]:
+            return "The support ticket owner changed after the card was shown."
+        if live_signature[0] != signature[0]:
+            return "The registered ticket details used for the close changed."
+        if live_signature[3] != signature[3]:
+            return "The transcript would go to a different log channel."
+        if live_signature[4] != signature[4]:
+            return "The name of the transcript file would differ from the card."
+        return None
 
     async def run() -> ActionOutcome:
         reports = []
@@ -187,8 +196,7 @@ async def prepare_support_close(context: Any,
         ChangePreview(tuple(lines), recheck, summary=ACTION_SUPPORT_CLOSE_LABEL,
                       details=details, preview_only_sources=frozenset({channel.id}),
                       before={"channel_id": channel.id,
-                              "owner_id": owner.id if owner else None,
-                              "history_message_ids": tuple(row[0] for row in history)}),
+                              "owner_id": owner.id if owner else None}),
         run,
     )
 

@@ -39,7 +39,10 @@ def member_role_owner(context: Any, role_id: int, member_id: int) -> str | None:
     }
     if role_id in membership_roles:
         if context.recruitment_queries is None:
-            raise DiscordActionRefused(ACTION_UNAVAILABLE, cause="missing_setup")
+            raise DiscordActionRefused(
+                ACTION_UNAVAILABLE, cause="missing_setup",
+                reason="The bot could not check whether a trial controls this role.",
+            )
         if context.recruitment_queries.has_open_trial(member_id):
             return "trial"
     saved_roles = {
@@ -48,7 +51,10 @@ def member_role_owner(context: Any, role_id: int, member_id: int) -> str | None:
     }
     if role_id in saved_roles:
         if context.hibernation_queries is None:
-            raise DiscordActionRefused(ACTION_UNAVAILABLE, cause="missing_setup")
+            raise DiscordActionRefused(
+                ACTION_UNAVAILABLE, cause="missing_setup",
+                reason="The bot could not check whether hibernation controls this role.",
+            )
         if context.hibernation_queries.is_hibernating(member_id):
             return "hibernation"
     return None
@@ -58,7 +64,11 @@ def check_member_role_ownership(context: Any, role: Any, member: Any) -> None:
     owner = member_role_owner(context, role.id, member.id)
     if owner is not None:
         template = ACTION_ROLE_OPEN_TRIAL if owner == "trial" else ACTION_ROLE_HIBERNATING
-        raise DiscordActionRefused(template.format(member=member.display_name), cause="ineligible")
+        raise DiscordActionRefused(
+            template.format(member=member.display_name), cause="ineligible",
+            reason=("An open trial controls this role for the member." if owner == "trial"
+                    else "Hibernation controls this role for the member."),
+        )
 
 
 async def managed_role_commands(context: Any) -> dict[int, str]:
@@ -110,7 +120,10 @@ async def resolve_member(guild: Any, member_id: int, *, fresh: bool = False) -> 
     try:
         return await guild.fetch_member(member_id)
     except discord.NotFound as error:
-        raise DiscordActionRefused("That member is unavailable.", cause="ineligible") from error
+        raise DiscordActionRefused(
+            "That member is unavailable.", cause="ineligible",
+            reason="The member is no longer in the server.",
+        ) from error
 
 
 async def present_members(guild: Any, member_ids: Any) -> dict[int, Any]:
@@ -141,7 +154,9 @@ async def resolve_channel(context: Any, channel_id: int) -> Any:
         try:
             channel = await context.bot.fetch_channel(channel_id)
         except discord.NotFound as error:
-            raise DiscordActionRefused("That channel is unavailable.") from error
+            raise DiscordActionRefused(
+                "That channel is unavailable.", reason="The channel no longer exists.",
+            ) from error
     if getattr(getattr(channel, "guild", None), "id", None) != context.guild.id:
         raise DiscordActionRefused("That channel is unavailable.")
     return channel
@@ -178,19 +193,24 @@ def post_access(channel: Any, member: Any, bot_member: Any) -> dict[str, bool]:
 
 def check_bot_post_access(channel: Any, bot_member: Any) -> None:
     """Check the bot's ability to post for a workflow with its own access rules."""
-    if bot_member is None:
-        raise DiscordActionRefused(ACTION_UNAVAILABLE, cause="access_denied")
-    allowed = channel.permissions_for(bot_member)
-    if not allowed.view_channel:
-        raise DiscordActionRefused(ACTION_UNAVAILABLE, cause="access_denied")
-    _check_send_access(channel, allowed, ACTION_UNAVAILABLE)
+    if bot_member is None or not (allowed := channel.permissions_for(bot_member)).view_channel:
+        raise DiscordActionRefused(
+            ACTION_UNAVAILABLE, cause="access_denied",
+            reason="The bot can no longer view that channel.",
+        )
+    _check_send_access(channel, allowed, ACTION_UNAVAILABLE,
+                       reason="The bot no longer has permission to post in that channel.",
+                       locked_reason="The bot cannot post in a locked thread without Manage Threads.")
 
 
-def _check_send_access(channel: Any, allowed: Any, error: str) -> None:
+def _check_send_access(channel: Any, allowed: Any, error: str, *,
+                       reason: str | None = None, locked_reason: str | None = None) -> None:
     permission = "send_messages_in_threads" if isinstance(channel, discord.Thread) else "send_messages"
     locked = getattr(channel, "locked", False) is True
-    if not getattr(allowed, permission, False) or (locked and not getattr(allowed, "manage_threads", False)):
-        raise DiscordActionRefused(error, cause="access_denied")
+    if not getattr(allowed, permission, False):
+        raise DiscordActionRefused(error, cause="access_denied", reason=reason)
+    if locked and not getattr(allowed, "manage_threads", False):
+        raise DiscordActionRefused(error, cause="access_denied", reason=locked_reason)
 
 
 def can_ping_role(channel: Any, member: Any, role: Any) -> bool:
@@ -209,14 +229,17 @@ def check_ping_access(channel: Any, member: Any, mentions: discord.AllowedMentio
                                    cause="access_denied")
 
 
-def _check_view(channel: Any, actor: Any) -> None:
+def _check_view(channel: Any, actor: Any, *, reason: str | None = None) -> None:
     if actor is None or not channel.permissions_for(actor).view_channel:
-        raise DiscordActionRefused("Both you and the bot need access to view that channel.", cause="access_denied")
+        raise DiscordActionRefused(
+            "Both you and the bot need access to view that channel.",
+            cause="access_denied", reason=reason,
+        )
 
 
 def check_view_access(channel: Any, member: Any, bot_member: Any) -> None:
-    for actor in (member, bot_member):
-        _check_view(channel, actor)
+    _check_view(channel, member, reason="The requester can no longer view that channel.")
+    _check_view(channel, bot_member, reason="The bot can no longer view that channel.")
 
 
 def check_raw_role(role: Any, guild: Any, bot_member: Any,
@@ -241,7 +264,10 @@ def check_raw_nickname(member: Any, bot_member: Any, *, guild: Any, requester: A
     check_member(member, bot_member, guild=guild, requester=requester)
     current = guild.get_member(requester.id)
     if missing_permissions(current, ("manage_nicknames",)):
-        raise DiscordActionRefused(ACTION_UNAVAILABLE, cause="access_denied")
+        raise DiscordActionRefused(
+            ACTION_UNAVAILABLE, cause="access_denied",
+            reason="The requester no longer has Manage Nicknames permission.",
+        )
     if (member.id != requester.id
             and (member.id == getattr(guild, "owner_id", None)
                  or not _below_requester(member.top_role.position, guild, requester))):

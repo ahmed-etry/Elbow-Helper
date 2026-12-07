@@ -19,10 +19,12 @@ from elbow_helper.agent.commands.registry import CommandAdapter
 
 async def _target(context: Any, values: Mapping[str, Any]) -> tuple[Any, Any]:
     if not has_access_requirements(context.guild, context.member.id, {ACCESS_LEAD}):
-        raise ActionRefused("Role connections are unavailable")
+        raise ActionRefused("Role connections are unavailable",
+                            reason="The requester no longer has leadership access to post the role connections board.")
     workflow = context.bot.get_cog("RoleConnections")
     if workflow is None:
-        raise ActionRefused("Role connections are unavailable")
+        raise ActionRefused("Role connections are unavailable",
+                            reason="The role connections feature is no longer available.")
     channel_id = values.get("channel") or context.source_message.channel.id
     channel = await resolve_channel(context, channel_id)
     if not isinstance(channel, discord.TextChannel):
@@ -36,13 +38,13 @@ async def prepare_connections(context: Any, values: Mapping[str, Any]) -> Change
     signature = workflow.connections_board_signature()
     board = embed_text(workflow.build_connections_embed())
 
-    async def recheck() -> bool:
-        try:
-            current, target = await _target(context, values)
-        except ValueError:
-            return False
-        return (target.id == channel.id and
-                current.connections_board_signature() == signature)
+    async def recheck() -> str | None:
+        current, target = await _target(context, values)
+        if target.id != channel.id:
+            return "The role connections board would go to a different channel."
+        if current.connections_board_signature() != signature:
+            return "The role connection rules shown on the card changed."
+        return None
 
     return ChangePreview((
         ACTION_CONNECTIONS_BOARD_LINE.format(channel=channel.mention),

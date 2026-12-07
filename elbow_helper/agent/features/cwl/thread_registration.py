@@ -39,9 +39,7 @@ async def _registration(context: Any, values: Mapping[str, Any]):
 
 def _signature(prepared: Mapping[str, Any]):
     status = prepared.get("status_preview") or {}
-    return (prepared["status"], prepared["thread"].id,
-            prepared.get("clan_thread_id"), prepared.get("prior_data"),
-            prepared.get("existing_thread_data"), status.get("kind"),
+    return (status.get("kind"),
             embed_text(status["embed"]) if status.get("kind") == "board" else None)
 
 
@@ -70,12 +68,18 @@ async def prepare_cwl_register(context: Any,
         details.extend(embed_text(status["embed"]).splitlines())
     signature = _signature(prepared)
 
-    async def recheck() -> bool:
-        try:
-            current, live = await _registration(context, values)
-        except ValueError:
-            return False
-        return current is workflow and _signature(live) == signature
+    async def recheck() -> str | None:
+        current, live = await _registration(context, values)
+        if current is not workflow:
+            return "The CWL management feature is no longer available."
+        if live["status"] == "already":
+            return "That thread is already registered for CWL updates."
+        if (set(live["prior_threads"]) | ({str(live["clan_thread_id"])}
+                if live["clan_thread_id"] and live["clan_thread_id"] != thread.id else set())) != old_ids:
+            return "The CWL threads that would be replaced changed."
+        if _signature(live) != signature:
+            return "The CWL status board that would be posted changed."
+        return None
 
     return ChangePreview(tuple(lines), recheck,
                          summary=ACTION_CWL_REGISTER_LABEL, details=tuple(details),

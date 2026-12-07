@@ -11,7 +11,7 @@ from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, Cha
 from elbow_helper.agent.conversation.wording import ACTION_ACCOUNT_ADD_LABEL, ACTION_ACCOUNT_ADD_LINE, ACTION_ACCOUNT_ADD_UNDO_LABEL, ACTION_ACCOUNT_LOCATION_CLEAR, ACTION_ACCOUNT_NAME_LINE, ACTION_ACCOUNT_NO_LINK, ACTION_ACCOUNT_REMOVE_LABEL, ACTION_ACCOUNT_REMOVE_LINE, ACTION_UNDO_CHANGED
 from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.commands.registry import CommandAdapter
-from elbow_helper.agent.discord_actions.safety import find_member
+from elbow_helper.agent.discord_actions.safety import find_member, resolve_member
 
 
 def _workflow(context: Any):
@@ -19,6 +19,19 @@ def _workflow(context: Any):
     if workflow is None:
         raise ActionRefused("Account links are unavailable")
     return workflow
+
+
+def link_owner_change_reason(previous: Mapping[str, Any] | None,
+                             current: Mapping[str, Any] | None) -> str | None:
+    old_owner = int(previous["discord_user_id"]) if previous is not None else None
+    new_owner = int(current["discord_user_id"]) if current is not None else None
+    if old_owner == new_owner:
+        return None
+    if new_owner is None:
+        return "The account was unlinked after the card was shown."
+    if old_owner is None:
+        return "The account was linked after the card was shown."
+    return "The account was reassigned after the card was shown."
 
 
 def _add_lines(prepared: Mapping[str, Any], member: Any) -> tuple[str, ...]:
@@ -56,14 +69,21 @@ async def prepare_account_add(context: Any,
     if prepared["error"]:
         raise ActionRefused(prepared["error"])
 
-    async def recheck() -> bool:
-        if await find_member(context.guild, member.id) is None:
-            return False
+    async def recheck() -> str | None:
+        await resolve_member(context.guild, member.id, fresh=True)
         current = await workflow.account_add_operation(member, values["tags"], commit=False)
-        return (current["before"] == prepared["before"]
-                and current["member_links"] == prepared["member_links"]
-                and current["rows"] == prepared["rows"]
-                and current["refresh_boards"] == prepared["refresh_boards"])
+        if current["error"]:
+            return "The account tags are no longer recognized."
+        before, live = prepared["before"], current["before"]
+        if before.keys() - live.keys():
+            return "A Clash account shown on the card was no longer found."
+        if live.keys() - before.keys():
+            return "A Clash account missing from the card can now be linked."
+        for tag, old in before.items():
+            reason = link_owner_change_reason(old, live[tag])
+            if reason is not None:
+                return reason
+        return None
 
     return ChangePreview(
         _add_lines(prepared, member), recheck,
@@ -108,11 +128,15 @@ async def prepare_account_add_undo(context: Any,
         raise ActionRefused("That account link change is unavailable")
     tags = tuple(before)
     current = (await asyncio.to_thread(workflow.get_links_by_tags, tags))
-    refresh_boards = workflow.account_board_refresh_available()
+    def undo_reason(links: Mapping[str, Any]) -> str | None:
+        for tag in tags:
+            reason = link_owner_change_reason(expected.get(tag), links.get(tag))
+            if reason is not None:
+                return reason
+        return None
 
-    async def recheck() -> bool:
-        return ((await asyncio.to_thread(workflow.get_links_by_tags, tags)) == expected
-                and workflow.account_board_refresh_available() == refresh_boards)
+    async def recheck() -> str | None:
+        return undo_reason(await asyncio.to_thread(workflow.get_links_by_tags, tags))
 
     async def run() -> ActionOutcome:
         await workflow.restore_account_add(before)
@@ -141,7 +165,7 @@ async def prepare_account_add_undo(context: Any,
                     name=name, tag=tag, member=f"<@{previous}>"))
             else:
                 lines.append(f"🔗 Move **{name}** `{tag}` from <@{current_owner}> back to <@{previous}>")
-    if current != expected:
+    if undo_reason(current) is not None:
         lines.append(ACTION_UNDO_CHANGED)
     return PreparedAction(
         "undo_account_add", {"tags": tags},
@@ -170,10 +194,15 @@ async def prepare_account_remove(context: Any,
             tags=", ".join(prepared["invalid_tags"]),
         ))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         current = await workflow.account_remove_operation(values["tags"], commit=False)
-        return (current["before"] == prepared["before"]
-                and current["refresh_boards"] == prepared["refresh_boards"])
+        if current["error"]:
+            return "The account tags are no longer recognized."
+        for tag, old in prepared["before"].items():
+            reason = link_owner_change_reason(old, current["before"].get(tag))
+            if reason is not None:
+                return reason
+        return None
 
     return ChangePreview(tuple(lines), recheck,
                          summary=ACTION_ACCOUNT_REMOVE_LABEL,

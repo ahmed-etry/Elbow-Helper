@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-import discord
 
 from elbow_helper.configuration.channels import LEAD_NEWS, PUBLIC_NEWS
 from elbow_helper.infrastructure.ai import AgentToolDefinition
@@ -62,15 +61,14 @@ async def prepare_news_dismiss(context: AgentRequestContext,
     lines = (ACTION_NEWS_DISMISS_LINE.format(
         channel=source.mention),)
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not has_access_requirements(context.guild, context.member.id, {ACCESS_LEAD}):
-            return False
-        try:
-            check_view_access(source, context.member, context.guild.me)
-            current = await source.fetch_message(prompt.id)
-            return workflow.public_news_prompt_source(current) == source_id
-        except (discord.DiscordException, ValueError):
-            return False
+            return "The requester no longer has leadership access to manage this news prompt."
+        check_view_access(source, context.member, context.guild.me)
+        current = await source.fetch_message(prompt.id)
+        if workflow.public_news_prompt_source(current) != source_id:
+            return "That prompt no longer belongs to the news post on the card."
+        return None
 
     async def run() -> ActionOutcome:
         current = await source.fetch_message(prompt.id)
@@ -114,21 +112,21 @@ async def prepare_lead_news(context: AgentRequestContext,
     fingerprint = (prepared["content"], tuple(
         (file.id, file.filename, file.size) for file in prepared["attachments"]))
 
-    async def recheck() -> bool:
+    async def recheck() -> str | None:
         if not has_access_requirements(context.guild, context.member.id, {ACCESS_LEAD}):
-            return False
-        try:
-            check_view_access(source, context.member, context.guild.me)
-            check_bot_post_access(target, context.guild.me)
-            current = await source.fetch_message(message.id)
-        except (discord.DiscordException, ValueError):
-            return False
+            return "The requester no longer has leadership access to publish this news post."
+        check_view_access(source, context.member, context.guild.me)
+        check_bot_post_access(target, context.guild.me)
+        current = await source.fetch_message(message.id)
         latest = workflow.public_news_preview(current)
+        if latest["content"] != fingerprint[0]:
+            return "The news post's text changed after the card was shown."
+        if tuple((file.id, file.filename, file.size) for file in latest["attachments"]) != fingerprint[1]:
+            return "The news post's attachments changed after the card was shown."
         latest_prompts = await workflow.find_public_news_prompts(current)
-        return ((latest["content"], tuple(
-            (file.id, file.filename, file.size) for file in latest["attachments"])) == fingerprint
-                and tuple(prompt.id for prompt in latest_prompts)
-                == tuple(prompt.id for prompt in prompts))
+        if tuple(prompt.id for prompt in latest_prompts) != tuple(prompt.id for prompt in prompts):
+            return "The news prompts that would be removed changed after the card was shown."
+        return None
 
     async def run() -> ActionOutcome:
         current = await source.fetch_message(message.id)

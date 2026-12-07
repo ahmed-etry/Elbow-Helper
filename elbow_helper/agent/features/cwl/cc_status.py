@@ -53,19 +53,29 @@ async def prepare_cc_status(context: AgentRequestContext,
                                           season=snapshot["season"], new=values["status"]),
              ACTION_CC_STATUS_FIELD.format(old=snapshot["status"] or "empty"))
 
-    async def recheck() -> bool:
+    sticky_message_id = snapshot["sticky_message_id"]
+
+    async def recheck() -> str | None:
+        nonlocal sticky_message_id
         if not workflow.can_change_cc_status(context.member):
-            return False
-        try:
-            check_bot_post_access(thread, context.guild.me)
-            return await workflow.cc_status_snapshot(values["clan_code"]) == snapshot
-        except ValueError:
-            return False
+            return "The requester can no longer change CWL Clan Castle status."
+        check_bot_post_access(thread, context.guild.me)
+        live = await workflow.cc_status_snapshot(values["clan_code"])
+        if live is None or not live["sticky_message_id"]:
+            return "The active CWL Clan Castle status board is no longer available."
+        if live["thread_id"] != snapshot["thread_id"]:
+            return "The active CWL status board moved to a different thread."
+        if any(live[key] != snapshot[key] for key in ("war_tag", "round", "season")):
+            return "The CWL preparation round on the card is no longer active."
+        if live["status"] != snapshot["status"]:
+            return "The Clan Castle status on the card changed."
+        sticky_message_id = live["sticky_message_id"]
+        return None
 
     async def run() -> ActionOutcome:
         ok, message = await workflow.set_cwl_cc_status(
             values["clan_code"], values["status"], context.member,
-            thread.id, snapshot["sticky_message_id"])
+            thread.id, sticky_message_id)
         if not ok:
             raise ActionRefused(message)
         return ActionOutcome("complete", "private", text=(f"{values['clan_code']}'s day {snapshot['round']} Clan Castle status "
@@ -100,12 +110,24 @@ async def prepare_cc_status_undo(context: AgentRequestContext,
                                           season=snapshot["season"], new=prior),
              ACTION_CC_STATUS_FIELD.format(old=snapshot["status"]))
 
-    async def recheck() -> bool:
+    sticky_message_id = snapshot["sticky_message_id"]
+
+    async def recheck() -> str | None:
+        nonlocal sticky_message_id
         if not workflow.can_change_cc_status(context.member):
-            return False
+            return "The requester can no longer change CWL Clan Castle status."
         check_bot_post_access(thread, context.guild.me)
         live = await workflow.cc_status_snapshot(clan)
-        return live == snapshot
+        if live is None or not live["sticky_message_id"]:
+            return "The active CWL Clan Castle status board is no longer available."
+        if live["thread_id"] != snapshot["thread_id"]:
+            return "The active CWL status board moved to a different thread."
+        if any(live[key] != snapshot[key] for key in ("war_tag", "round", "season")):
+            return "The CWL preparation round on the card is no longer active."
+        if live["status"] != snapshot["status"]:
+            return "The Clan Castle status on the card changed."
+        sticky_message_id = live["sticky_message_id"]
+        return None
 
     async def run() -> ActionOutcome:
         ok, message = await workflow.set_cwl_cc_status(

@@ -29,8 +29,15 @@ async def prepare_raffle_clear(context: Any,
     if len(lines) == 1:
         lines.append(ACTION_RAFFLE_CLEAR_NONE)
 
-    async def recheck() -> bool:
-        return await workflow.raffle_clear_state() == state
+    async def recheck() -> str | None:
+        live = await workflow.raffle_clear_state()
+        if live["month_key"] != state["month_key"]:
+            return "The raffle month rolled over."
+        if live["winners"] != state["winners"]:
+            return "The list of raffle winners to clear changed."
+        if clear_tickets and live["tickets"] != state["tickets"]:
+            return "The list of raffle tickets to clear changed."
+        return None
 
     return ChangePreview(tuple(lines), recheck, summary=ACTION_RAFFLE_CLEAR_LABEL,
                          count=max(1, len(state["winners"]) +
@@ -62,17 +69,21 @@ async def _draw_target(context: Any, values: Mapping[str, Any]):
 
 async def _draw_state(context: Any, values: Mapping[str, Any], *, reroll: bool):
     workflow, channel = await _draw_target(context, values)
-    if reroll:
-        month_key = workflow.raffle_draw_month(None)[0]
-    else:
-        month_key, issue, _invalid_format = workflow.raffle_draw_month(values.get("month"))
-        if issue:
-            raise ActionRefused(issue)
+    month_key = _draw_month(workflow, values, reroll=reroll)
     state = await workflow.raffle_draw_state(context.guild.id, month_key)
     issue = workflow.raffle_draw_issue(state, reroll=reroll)
     if issue:
         raise ActionRefused(issue)
     return workflow, channel, state
+
+
+def _draw_month(workflow: Any, values: Mapping[str, Any], *, reroll: bool) -> int:
+    month_key, issue, _invalid_format = workflow.raffle_draw_month(
+        None if reroll else values.get("month"),
+    )
+    if issue:
+        raise ActionRefused(issue)
+    return month_key
 
 
 async def _prepare_draw(context: Any, values: Mapping[str, Any], *,
@@ -98,12 +109,19 @@ async def _prepare_draw(context: Any, values: Mapping[str, Any], *,
     if not reroll:
         lines.append(ACTION_RAFFLE_DRAW_COLLECT.format(contact=RAFFLE_COLLECTION_CONTACT))
 
-    async def recheck() -> bool:
-        try:
-            current, target, live = await _draw_state(context, values, reroll=reroll)
-        except ValueError:
-            return False
-        return current is workflow and target.id == channel.id and live == state
+    async def recheck() -> str | None:
+        current, _ = await _draw_target(context, values)
+        month_key = _draw_month(current, values, reroll=reroll)
+        if month_key != state["month_key"]:
+            return "The raffle month rolled over."
+        live = await current.raffle_draw_state(context.guild.id, month_key)
+        if live["reward"] != state["reward"]:
+            return "The raffle prize changed."
+        if live["winners_count"] != state["winners_count"]:
+            return "The number of winners to draw changed."
+        if live["active_winners"] != state["active_winners"]:
+            return "The active raffle winners changed."
+        return current.raffle_draw_issue(live, reroll=reroll)
 
     return ChangePreview(
         tuple(lines), recheck,
@@ -174,6 +192,19 @@ def _lines(before: tuple[int, str | None, str | None],
     )
 
 
+def _prize_change_reason(current: tuple[int, str | None, str | None],
+                         expected: tuple[int, str | None, str | None]) -> str | None:
+    month, prize, winners = current
+    expected_month, expected_prize, expected_winners = expected
+    if month != expected_month:
+        return "The raffle month rolled over."
+    if prize != expected_prize:
+        return "The raffle prize changed."
+    if winners != expected_winners:
+        return "The number of raffle winners changed."
+    return None
+
+
 async def prepare_raffle_prize(context: Any,
                                values: Mapping[str, Any]) -> ChangePreview:
     prize = values["prize"].strip()
@@ -185,8 +216,8 @@ async def prepare_raffle_prize(context: Any,
     workflow = achievement_workflow(context)
     before = await workflow.raffle_prize_state()
 
-    async def recheck() -> bool:
-        return await workflow.raffle_prize_state() == before
+    async def recheck() -> str | None:
+        return _prize_change_reason(await workflow.raffle_prize_state(), before)
 
     return ChangePreview(
         _lines(before, prize, winners), recheck,
@@ -223,8 +254,8 @@ async def prepare_raffle_prize_undo(context: Any,
     current = await workflow.raffle_prize_state()
     expected = (after["month_key"], after["prize"], after["winners"])
 
-    async def recheck() -> bool:
-        return await workflow.raffle_prize_state() == expected
+    async def recheck() -> str | None:
+        return _prize_change_reason(await workflow.raffle_prize_state(), expected)
 
     async def run() -> ActionOutcome:
         try:
@@ -232,7 +263,9 @@ async def prepare_raffle_prize_undo(context: Any,
                 before["month_key"], before["prize"], before["winners"],
             )
         except ValueError as error:
-            raise ActionRefused(str(error)) from error
+            raise ActionRefused(
+                str(error), reason="The raffle prize could not be restored.",
+            ) from error
         restored = await workflow.raffle_prize_state()
         if restored != (before["month_key"], before["prize"], before["winners"]):
             raise OSError("Raffle prize undo could not be verified")

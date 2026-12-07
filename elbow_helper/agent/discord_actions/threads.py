@@ -97,8 +97,13 @@ def discord_thread_tools() -> tuple[RegisteredAgentTool, ...]:
 
 async def _thread(context: AgentRequestContext, thread_id: int,
                   *, fresh: bool = False) -> Any:
-    thread = (await context.bot.fetch_channel(thread_id) if fresh else
-              await resolve_channel(context, thread_id))
+    try:
+        thread = (await context.bot.fetch_channel(thread_id) if fresh else
+                  await resolve_channel(context, thread_id))
+    except discord.NotFound as error:
+        raise DiscordActionRefused(
+            "That thread is unavailable.", reason="The thread no longer exists.",
+        ) from error
     if not isinstance(thread, discord.Thread) or thread.guild.id != context.guild.id:
         raise DiscordActionRefused("That thread is unavailable.")
     check_view_access(thread, context.member, context.guild.me)
@@ -133,9 +138,16 @@ async def _parent(context: AgentRequestContext, channel_id: int,
     permission = "create_private_threads" if private else "create_public_threads"
     # A forum post is created by sending its opening message.
     needed = (permission, "send_messages") if isinstance(channel, discord.ForumChannel) else (permission,)
-    for actor in (context.member, context.guild.me):
-        if not all(getattr(channel.permissions_for(actor), name, False) for name in needed):
-            raise DiscordActionRefused("Both you and the bot need permission to create that thread.", cause="access_denied")
+    for who, actor in (("The requester", context.member), ("The bot", context.guild.me)):
+        allowed = channel.permissions_for(actor)
+        for name in needed:
+            if not getattr(allowed, name, False):
+                operation = "post in that forum" if name == "send_messages" else "create that kind of thread"
+                raise DiscordActionRefused(
+                    "Both you and the bot need permission to create that thread.",
+                    cause="access_denied",
+                    reason=f"{who} no longer has permission to {operation}.",
+                )
     return channel
 
 
@@ -156,12 +168,9 @@ async def prepare_create_thread(context: AgentRequestContext,
     initial = arguments.get("initial_message")
     created_id: int | None = None
 
-    async def recheck() -> bool:
-        try:
-            await _parent(context, parent.id, private=private)
-        except DiscordActionRefused:
-            return False
-        return True
+    async def recheck() -> str | None:
+        await _parent(context, parent.id, private=private)
+        return None
 
     async def run() -> ActionOutcome:
         nonlocal created_id
@@ -233,13 +242,17 @@ def _thread_update_action(context: AgentRequestContext, thread_id: int,
                           created_here: bool = False) -> PreparedAction:
     verb, finished = ACTION_THREAD_ACTIONS[operation]
     owner_may = operation in ("rename", "archive", "unarchive")
-    async def recheck() -> bool:
-        try:
-            thread = await _thread(context, thread_id, fresh=True)
-            await _check_thread_power(context, thread, owner_may=owner_may, created_here=created_here)
-        except (DiscordActionRefused, discord.NotFound):
-            return False
-        return await _thread_value(context, thread, field) == before
+    async def recheck() -> str | None:
+        thread = await _thread(context, thread_id, fresh=True)
+        await _check_thread_power(context, thread, owner_may=owner_may, created_here=created_here)
+        live = await _thread_value(context, thread, field)
+        if live == before:
+            return None
+        if field == "name":
+            return "The thread's name has changed."
+        if field == "archived":
+            return "The thread is already archived." if live else "The thread is already open."
+        return "The thread is already locked." if live else "The thread is already unlocked."
 
     async def run() -> ActionOutcome:
         thread = await _thread(context, thread_id, fresh=True)
@@ -305,8 +318,8 @@ async def prepare_update_thread(context: AgentRequestContext,
                 after=after, operation=arguments["operation"], detail=detail,
                 created_here=created_here,
             )
-        async def recheck() -> bool:
-            return True
+        async def recheck() -> None:
+            return None
         async def unavailable() -> ActionOutcome:
             raise RuntimeError("The earlier action result was not bound")
         context.state.proposed_changes.append(PreparedAction(
@@ -365,15 +378,16 @@ def _thread_member_action(context: AgentRequestContext, thread_id: int,
                           created_here: bool = False) -> PreparedAction:
     verb, finished, relation = (ACTION_THREAD_MEMBER_ADD if add
                                 else ACTION_THREAD_MEMBER_REMOVE)
-    async def recheck() -> bool:
-        try:
-            thread = await _thread(context, thread_id, fresh=True)
-            await _check_thread_power(context, thread, owner_may=True, created_here=created_here)
-            member = await resolve_member(context.guild, member_id, fresh=True)
-            check_member(member, context.guild.me, requester=context.member, guild=context.guild)
-        except (DiscordActionRefused, discord.NotFound):
-            return False
-        return (member_id in await _member_ids(thread)) == before
+    async def recheck() -> str | None:
+        thread = await _thread(context, thread_id, fresh=True)
+        await _check_thread_power(context, thread, owner_may=True, created_here=created_here)
+        member = await resolve_member(context.guild, member_id, fresh=True)
+        check_member(member, context.guild.me, requester=context.member, guild=context.guild)
+        live = member_id in await _member_ids(thread)
+        if live == before:
+            return None
+        return ("The member is already in the thread." if live
+                else "The member is no longer in the thread.")
 
     async def run() -> ActionOutcome:
         thread = await _thread(context, thread_id, fresh=True)
@@ -445,8 +459,8 @@ async def prepare_thread_members(context: AgentRequestContext,
                     context, thread_id, member_id, add=add, before=before,
                     created_here=created_here,
                 )
-            async def recheck() -> bool:
-                return True
+            async def recheck() -> None:
+                return None
             async def unavailable() -> ActionOutcome:
                 raise RuntimeError("The earlier action result was not bound")
             verb, _, relation = (ACTION_THREAD_MEMBER_ADD if add

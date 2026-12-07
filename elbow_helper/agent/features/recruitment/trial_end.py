@@ -56,7 +56,6 @@ async def prepare_trial_end(context: AgentRequestContext,
     member = context.guild.get_member(applicant_id)
     if member is not None:
         check_member(member, context.guild.me, requester=context.member, guild=context.guild)
-    channels = [ticket]
     for entry in (trial, reminder):
         if not entry:
             continue
@@ -64,7 +63,6 @@ async def prepare_trial_end(context: AgentRequestContext,
         if channel_id:
             channel = await resolve_channel(context, int(channel_id))
             check_bot_post_access(channel, context.guild.me)
-            channels.append(channel)
     lines = [ACTION_TRIAL_END_LINE.format(member=f"<@{applicant_id}>",
                                           channel=ticket.mention)]
     if snapshot["new_name"] and snapshot["new_name"] != snapshot["channel_name"]:
@@ -72,23 +70,43 @@ async def prepare_trial_end(context: AgentRequestContext,
             old=snapshot["channel_name"], new=snapshot["new_name"]))
     details = (workflow.trial_end_followup_text(applicant_id),)
 
-    async def recheck() -> bool:
+    resolve_reminder = reminder is not None
+
+    async def recheck() -> str | None:
+        nonlocal resolve_reminder
         if not workflow.can_end_trial(context.member):
-            return False
-        try:
-            for channel in channels:
+            return "The requester can no longer end recruitment trials."
+        check_bot_post_access(ticket, context.guild.me)
+        if member is not None:
+            check_member(member, context.guild.me, requester=context.member, guild=context.guild)
+        live = await workflow.trial_end_snapshot(ticket.id)
+        if not live["channel_name"]:
+            return "The trial ticket no longer exists."
+        if not live["trial"] and not live["reminder"]:
+            return "That trial is no longer being tracked."
+        if live["reminder"] and live["reminder"].get("resolved_at"):
+            return "That trial reminder was already resolved."
+        if any(live[key] != snapshot[key] for key in ("channel_name", "new_name")):
+            return "The trial ticket rename would differ from the card."
+        live_trial = live["trial"]
+        if bool(live_trial) != bool(trial):
+            return "The active trial record changed after the card was shown."
+        live_reminder = live["reminder"]
+        if any(int(entry["applicant_id"]) != applicant_id
+               for entry in (live_trial, live_reminder) if entry and entry.get("applicant_id")):
+            return "The applicant registered for this trial changed."
+        for entry in (live_trial, live_reminder):
+            channel_id = (entry.get("tracking_channel_id") or entry.get("channel_id")) if entry else None
+            if channel_id:
+                channel = await resolve_channel(context, int(channel_id))
                 check_bot_post_access(channel, context.guild.me)
-            if member is not None:
-                check_member(member, context.guild.me,
-                    requester=context.member, guild=context.guild)
-            return await workflow.trial_end_snapshot(ticket.id) == snapshot
-        except ValueError:
-            return False
+        resolve_reminder = live_reminder is not None
+        return None
 
     async def run() -> ActionOutcome:
         result = await workflow.complete_trial_end(
             ticket.id, applicant_id, context.member,
-            allow_missing=trial is None, resolve_reminder=reminder is not None, via="agent")
+            allow_missing=trial is None, resolve_reminder=resolve_reminder, via="agent")
         if not result.ended:
             raise ActionRefused(result.error or "That trial isn't available.")
         return ActionOutcome("complete", "private", text="\n".join(

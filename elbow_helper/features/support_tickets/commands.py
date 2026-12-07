@@ -73,20 +73,6 @@ class SupportCommandMixin:
                 "log_channel": guild.get_channel(log_channel_id),
                 "transcript_filename": f"transcript-{channel.name}.html"}
 
-    async def support_close_history(self, channel: discord.TextChannel) -> tuple[tuple[object, ...], ...]:
-        rows = []
-        async for message in channel.history(limit=None):
-            rows.append((
-                message.id, message.author.id,
-                message.content, message.edited_at.isoformat() if message.edited_at else None,
-                tuple((attachment.id, attachment.filename, attachment.url)
-                      for attachment in message.attachments),
-                tuple(embed.to_dict() for embed in message.embeds),
-                tuple((str(reaction.emoji), reaction.count)
-                      for reaction in message.reactions),
-            ))
-        return tuple(rows)
-
     def support_ticket_target_state(self, guild: discord.Guild,
                                     user: discord.Member, topic: str,
                                     actor: discord.Member) -> dict[str, object]:

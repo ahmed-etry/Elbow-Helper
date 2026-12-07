@@ -65,6 +65,8 @@ async def read_agent_action_log(
             context.state.required_access.update(access)
             entry.update(action_name=row["action_name"], action_label=row["action_label"],
                          target_links=target_links(context.guild.id, targets), details_available=True)
+            if "reason" in row:
+                entry["reason"] = row["reason"]
         actions.append(entry)
     await require_evidence_access(context)
     return {

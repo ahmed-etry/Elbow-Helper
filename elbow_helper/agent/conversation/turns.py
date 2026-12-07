@@ -11,6 +11,7 @@ from .state import ConversationRecord, ConversationTurn
 from .instructions import WorkingState
 from elbow_helper.agent.engine.models import AgentRequestContext, AgentTurnState
 from ..actions.targets import target_links
+from ..actions.codec import outcome_reason
 
 LOGGER = logging.getLogger(__name__)
 
@@ -27,16 +28,23 @@ class AgentTurnMixin:
                 "proposal_request_id": context.source_message.id,
                 "action_run_id": run["run_id"],
                 "status": run["status"],
-                "actions": [{
-                    "name": step["action_name"],
-                    "label": step["action_label"],
-                    "status": step["status"],
-                    "target_links": target_links(context.guild.id, json.loads(step["values_json"])),
-                } for step in run["steps"]],
+                "actions": [self._action_outcome_entry(context, step) for step in run["steps"]],
             }, ensure_ascii=False),
             source_channels=frozenset(context.state.source_channels),
             required_access=frozenset(context.state.required_access),
         ), message)
+
+    @staticmethod
+    def _action_outcome_entry(context, step):
+        entry = {
+            "name": step["action_name"],
+            "label": step["action_label"],
+            "status": step["status"],
+            "target_links": target_links(context.guild.id, json.loads(step["values_json"])),
+        }
+        if (reason := outcome_reason(step.get("outcome_json"))) is not None:
+            entry["reason"] = reason
+        return entry
 
     async def _record_unconfirmed(self, view, how) -> None:
         """A Confirm card that was cancelled or expired, so a later request can tell nothing ran."""
