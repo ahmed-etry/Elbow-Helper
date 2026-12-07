@@ -14,6 +14,8 @@ from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, Cha
 from elbow_helper.agent.conversation.wording import ACTION_TICKET_SUPPORT_ROLE, ACTION_SUPPORT_OPEN_DEFAULT_TOPIC, ACTION_TICKET_CONTROLS, ACTION_SUPPORT_OPEN_LABEL, ACTION_SUPPORT_OPEN_LINE, ACTION_SUPPORT_OPEN_POST, ACTION_SUPPORT_OPEN_TOPIC, ACTION_SUPPORT_CLOSE_CHANNEL_OPTION, ACTION_SUPPORT_CLOSE_LABEL, ACTION_SUPPORT_CLOSE_LINE, ACTION_SUPPORT_CLOSE_LOG, ACTION_SUPPORT_CLOSE_TRANSCRIPT, ACTION_SUPPORT_CLOSE_HISTORY, ACTION_SUPPORT_CLOSE_CONTROLS, ACTION_SUPPORT_CLOSE_DONE
 from elbow_helper.agent.actions.outcomes import ActionOutcome, embed_text
 from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
+from elbow_helper.agent.features.hibernation.tickets import build_reactivation_close
+from elbow_helper.agent.safety.access import require_evidence_access
 
 
 def _workflow(context: Any):
@@ -115,6 +117,10 @@ async def prepare_support_close(context: Any,
     prepared["via"] = "agent"
     if prepared["issue"]:
         raise ActionRefused(prepared["issue"])
+    if prepared["source"] == "reactivation":
+        await require_evidence_access(context)
+        preview, run = await build_reactivation_close(context, channel, check_permission=False)
+        return PreparedCommandChange(preview, run)
     log_channel = prepared["log_channel"]
     if log_channel is None:
         raise ActionRefused("The transcript log channel hasn't been set up.")

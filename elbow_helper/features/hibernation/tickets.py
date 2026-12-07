@@ -594,7 +594,9 @@ class HibernationTicketMixin:
             await self.hibernation_state.save_member(target.id, hibernation_info)
         return ticket_channel
 
-    async def _close_reactivation_ticket(self, interaction: discord.Interaction) -> None:
+    async def _close_reactivation_ticket(
+        self, interaction: discord.Interaction, *, via="button",
+    ) -> None:
         async def report(message: str) -> None:
             try:
                 await interaction.followup.send(message, ephemeral=True)
@@ -602,7 +604,7 @@ class HibernationTicketMixin:
                 LOGGER.warning("Could not send followup in close_ticket for channel %s",
                                interaction.channel_id)
         await self.close_reactivation_ticket(interaction.guild, interaction.channel,
-                                             interaction.user, report=report)
+                                             interaction.user, report=report, via=via)
 
     async def close_reactivation_ticket(self, guild: discord.Guild | None,
                                         channel: discord.abc.GuildChannel | None,
@@ -622,7 +624,6 @@ class HibernationTicketMixin:
         if guild is None or channel is None:
             await safe_followup("This ticket channel is no longer available.")
             return False, last_issue
-
         try:
             await channel.send(
                 embed=build_status_embed(

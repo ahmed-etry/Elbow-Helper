@@ -223,6 +223,16 @@ class SupportCommandMixin:
         if not interaction.response.is_done():
             await interaction.response.defer()
 
+        if prepared["source"] == "reactivation":
+            workflow = self.bot.get_cog("Hibernate")
+            if workflow is None:
+                await fail(interaction)
+                return
+            await workflow._close_reactivation_ticket(
+                interaction, via=prepared["via"],
+            )
+            return
+
         async def safe_followup(message: str) -> None:
             try:
                 await interaction.followup.send(message, ephemeral=True)

@@ -80,13 +80,25 @@ async def read_accessible_support_tickets(
         type(selected_channel_id) is not int or selected_channel_id <= 0
     ):
         return {"error": "A valid support ticket channel ID is required."}
+    support_workflow = context.bot.get_cog("SupportActions")
+    ticket_state = getattr(support_workflow, "ticket_state", None)
+    registered_channel_ids = tuple(
+        int(channel_id) for channel_id in getattr(ticket_state, "state", {}).keys()
+    )
     try:
         registrations = tuple(
-            row for row in context.support_queries.ticket_registrations(context.guild)
+            row for row in context.support_queries.ticket_registrations(
+                context.guild, registered_channel_ids=registered_channel_ids,
+            )
             if selected_channel_id is None or row.channel_id == selected_channel_id
         )
     except ValueError:
         return {"error": "Support ticket channels could not be listed."}
+    if selected_channel_id is not None and not registrations:
+        channel = await accessible_message_channel(context, selected_channel_id)
+        if channel is None:
+            return {"error": "That support ticket is not accessible.", "cause": "access_denied"}
+        return {"error": "This ticket wasn't opened by Elbow Helper."}
     accessible = []
     for registration in registrations:
         channel = await accessible_message_channel(context, registration.channel_id)
@@ -95,7 +107,9 @@ async def read_accessible_support_tickets(
     if selected_channel_id is not None and not accessible:
         return {"error": "That support ticket is not accessible.", "cause": "access_denied"}
     try:
-        snapshot = context.support_queries.metadata_snapshot(tuple(accessible))
+        snapshot = context.support_queries.metadata_snapshot(
+            tuple(accessible), registered_channel_ids=registered_channel_ids,
+        )
         if {row.channel_id for row in snapshot.tickets} != {
             channel.id for channel in accessible
         }:

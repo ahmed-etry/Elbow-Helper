@@ -45,10 +45,19 @@ class SupportTicketSnapshot:
 class SupportTicketQueries:
     """Interpret ticket metadata without loading message history or content."""
 
-    def ticket_registrations(self, guild: Any) -> tuple[SupportTicketRegistration, ...]:
+    def ticket_registrations(
+        self, guild: Any, *, registered_channel_ids: Iterable[int] = (),
+    ) -> tuple[SupportTicketRegistration, ...]:
+        registered_ids = {
+            channel_id for channel_id in registered_channel_ids
+            if type(channel_id) is int and channel_id > 0
+        }
         channels = tuple(
             channel for channel in getattr(guild, "channels", ())
-            if getattr(channel, "category_id", None) == SUPPORT_TICKET_CATEGORY
+            if (
+                getattr(channel, "category_id", None) == SUPPORT_TICKET_CATEGORY
+                or getattr(channel, "id", None) in registered_ids
+            )
             and getattr(channel, "type", None) == discord.ChannelType.text
             and type(getattr(channel, "id", None)) is int
             and getattr(channel, "id") > 0
@@ -60,7 +69,8 @@ class SupportTicketQueries:
         ))
 
     def metadata_snapshot(
-        self, channels: Iterable[Any], *, observed_at: datetime | None = None,
+        self, channels: Iterable[Any], *, registered_channel_ids: Iterable[int] = (),
+        observed_at: datetime | None = None,
     ) -> SupportTicketSnapshot:
         observed = observed_at or datetime.now(timezone.utc)
         if not isinstance(observed, datetime):
@@ -71,6 +81,10 @@ class SupportTicketQueries:
         selected = tuple(channels)
         if len(selected) > MAX_SUPPORT_TICKET_CHANNELS:
             raise ValueError("Support ticket inventory exceeds its read bound")
+        registered_ids = {
+            channel_id for channel_id in registered_channel_ids
+            if type(channel_id) is int and channel_id > 0
+        }
         ids = [getattr(channel, "id", None) for channel in selected]
         if (
             any(type(channel_id) is not int or channel_id <= 0 for channel_id in ids)
@@ -82,7 +96,9 @@ class SupportTicketQueries:
         for channel in selected:
             if (
                 getattr(channel, "category_id", None) != SUPPORT_TICKET_CATEGORY
-                or getattr(channel, "type", None) != discord.ChannelType.text
+                and getattr(channel, "id", None) not in registered_ids
+            ) or (
+                getattr(channel, "type", None) != discord.ChannelType.text
             ):
                 raise ValueError("Channel is not a support ticket")
             name = getattr(channel, "name", None)
