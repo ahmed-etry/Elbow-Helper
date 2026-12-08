@@ -12,7 +12,8 @@ from elbow_helper.agent.safety.access import require_evidence_access
 from ..actions.contracts import ActionClass
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.engine.models import RegisteredAgentTool
-from .reaction_meanings import REACTION_MEANINGS
+from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
+from .reaction_meanings import REACTION_COPY_NAMES, REACTION_MEANINGS
 
 
 _TEXT_EMOJI = re.compile(
@@ -42,20 +43,26 @@ def render_server_emojis(text, guild):
     return rendered
 
 
-def server_reaction_context(guild):
+async def own_emojis(bot):
+    return await get_application_emoji_provider(bot).get()
+
+
+def server_reaction_context(guild, own):
     """Pair usable markup with intent; never ask the model to guess an unknown meaning."""
-    emojis = [
-        f"{item}: {REACTION_MEANINGS[item.name.casefold()]}"
-        for item in getattr(guild, "emojis", ())
-        if item.is_usable() and item.name.casefold() in REACTION_MEANINGS
-    ]
+    emojis = []
+    for item in getattr(guild, "emojis", ()):
+        meaning = REACTION_MEANINGS.get(item.id) or REACTION_MEANINGS.get(item.name.casefold())
+        # A server emoji locked by lost boosts is replaced by the bot's own copy.
+        token = str(item) if item.is_usable() else own.get(REACTION_COPY_NAMES.get(item.id, item.name))
+        if meaning and token:
+            emojis.append(f"{token}: {meaning}")
     return (
         "React with a server emoji by the meaning given here, or a common default one like 😂 😭 💀 🔥 ❤️ 💯 🫡:\n" + "\n".join(emojis)
         + "\nReact only when the emoji's meaning fits the member's message."
     ) if emojis else ""
 
 
-def resolve_reaction(value, guild):
+def resolve_reaction(value, guild, own):
     """Resolve one selection against the current usable Discord cache."""
     if not isinstance(value, str):
         return None
@@ -63,7 +70,9 @@ def resolve_reaction(value, guild):
     custom = re.fullmatch(r"<a?:\w+:(\d+)>", value)
     if custom:
         item = guild.get_emoji(int(custom.group(1))) if guild is not None else None
-        return item if item is not None and item.is_usable() else None
+        if item is not None:
+            return item if item.is_usable() else None
+        return discord.PartialEmoji.from_str(value) if value in own.tokens.values() else None
     name = value.strip(":").casefold()
     matches = [item for item in getattr(guild, "emojis", ())
                if item.name.casefold() == name and item.is_usable()]
@@ -112,7 +121,7 @@ def recent_reaction_context(context):
 async def _add_reaction(context, selection, previous):
     """Add one reaction while the caller holds the request's reaction lock."""
     await require_evidence_access(context)
-    value = resolve_reaction(selection, getattr(context, "guild", None))
+    value = resolve_reaction(selection, getattr(context, "guild", None), await own_emojis(context.bot))
     if value is None:
         return _failure("invalid_selection", "That emoji is unavailable.")
     tracker = context.state.reactions

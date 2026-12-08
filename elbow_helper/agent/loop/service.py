@@ -23,7 +23,7 @@ from elbow_helper.agent.conversation.wording import ACTION_UNAVAILABLE, AGENT_AN
 from elbow_helper.agent.discord_actions.meme_usage import recent_meme_context
 from elbow_helper.agent.discord_actions.permission_checks import asker_permissions
 from elbow_helper.agent.discord_actions.reaction_pacing import combo_slot_status, reply_combo_due
-from elbow_helper.agent.discord_actions.reactions import recent_reaction_context, server_reaction_context
+from elbow_helper.agent.discord_actions.reactions import own_emojis, recent_reaction_context, server_reaction_context
 from elbow_helper.agent.discord_actions.roles import role_change_access
 from elbow_helper.agent.engine import budgets as limits
 from elbow_helper.agent.engine.adapters import enabled_adapters
@@ -510,7 +510,8 @@ class LoopRun:
         parts = [SYSTEM_OPENING, "Community map: roles and channels on the server", structure.fixed_text()]
         # Holder counts and reaction emojis change between requests, so they travel in the first message.
         self.holders = structure.holder_text()
-        self.reactions = "" if context.private_pass else server_reaction_context(context.guild)
+        self.reactions = "" if context.private_pass else server_reaction_context(
+            context.guild, await own_emojis(context.bot))
         if not context.private_pass:
             # Only a request that offers the banter reply tool carries the banter rules.
             parts.append(BANTER_SYSTEM)
