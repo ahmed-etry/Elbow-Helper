@@ -35,7 +35,6 @@ REACTION_MEANINGS = {
     "happy": "warm delight at a welcome, birthday, shared opportunity or good news",
     "hoggiga": "confident celebration of clan progress, strong play or a coming challenge",
     "chadhog": "warm respect for useful contributions, good play or stepping up to help",
-    "sinshog": "cheeky teasing, mischievous satisfaction or knowingly provocative banter",
     "stone": "deadpan weariness at awkward mistakes, tedious work or an inconvenient limitation",
     "what": "confusion about what someone means or why something unexpected happened",
     "be": "clan-family identity and pride; also wordplay using the clan initials",

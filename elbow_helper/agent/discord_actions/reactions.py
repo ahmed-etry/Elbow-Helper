@@ -50,8 +50,8 @@ def server_reaction_context(guild):
         if item.is_usable() and item.name.casefold() in REACTION_MEANINGS
     ]
     return (
-        "Available server reaction emojis and meanings:\n" + "\n".join(emojis)
-        + "\nChoose only a meaning that fits the member's message. No fitting meaning means no reaction."
+        "React with a server emoji by the meaning given here, or a common default one like 😂 😭 💀 🔥 ❤️ 💯 🫡:\n" + "\n".join(emojis)
+        + "\nReact only when the emoji's meaning fits the member's message."
     ) if emojis else ""
 
 
@@ -104,8 +104,9 @@ def recent_reaction_context(context):
     emojis = context.state.channel_reactions.emojis
     if emojis is None:
         return "Recent bot reactions are unavailable in this channel. Leave reactions empty."
-    return ("Previous bot reaction in this channel: " + " ".join(emojis)
-            + ". Choose different emojis or no reaction. Every reaction needs a line or a GIF.") if emojis else ""
+    recent = context.state.recent_channel_reactions
+    return ("Your recent reactions in this channel, newest first: " + " ".join(recent)
+            + ". Use others. Every reaction needs a line or a GIF.") if recent else ""
 
 
 async def _add_reaction(context, selection, previous):

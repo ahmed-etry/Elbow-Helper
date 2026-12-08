@@ -31,7 +31,7 @@ from .engine.tool_call import AgentOutOfCreditError, AgentUnavailableError
 from .loop import LoopService
 from .discord_actions.gifs import GIF_CONTEXT_MESSAGES, channel_gif_history
 from .discord_actions.gif_library import channel_gif_urls, own_message_text
-from .discord_actions.reactions import channel_reaction_history
+from .discord_actions.reactions import channel_reaction_history, reaction_key
 from .discord_actions.reaction_pacing import channel_combo_history
 from .conversation.transcripts import TranscriptArchive
 from .conversation.persistence import ConversationPersistence
@@ -512,6 +512,21 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
                     if channel.emojis is None or reaction_message_id > channel.message_id:
                         channel.emojis = emojis
                         channel.message_id = reaction_message_id
+                    recent_reactions = []
+                    seen_reactions = set()
+                    for emoji in (*channel.emojis, *(
+                        str(reaction.emoji)
+                        for item in reversed(channel_recent)
+                        for reaction in getattr(item, "reactions", ())
+                        if getattr(reaction, "me", False)
+                    )):
+                        key = reaction_key(emoji)
+                        if key not in seen_reactions:
+                            seen_reactions.add(key)
+                            recent_reactions.append(emoji)
+                            if len(recent_reactions) == 10:
+                                break
+                    context.state.recent_channel_reactions = tuple(recent_reactions)
                     context.state.channel_bot_combos = channel_combo_history(
                         channel_recent, bot_id, last_combo_message_id=channel.combo_message_id,
                     )

@@ -137,6 +137,7 @@ class AgentTurnState:
 
     reactions: RequestReactions = field(default_factory=RequestReactions)
     channel_reactions: ChannelReactions = field(default_factory=ChannelReactions)
+    recent_channel_reactions: tuple[str, ...] = ()
     direct_messages: DirectMessageDelivery = field(default_factory=DirectMessageDelivery)
     reply_delivery: RequestReplyDelivery = field(default_factory=RequestReplyDelivery)
     source_channels: set[int] = field(default_factory=set)
