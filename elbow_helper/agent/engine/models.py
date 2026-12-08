@@ -189,7 +189,8 @@ class AgentTurnState:
     gif_requested: bool = False
     gif_attachment: AgentAttachment | None = None
     gif_fallback_text: str = ""
-    gif_recipient_id: int | None = None
+    gif_with_line: bool = False
+    gif_choice: dict[str, Any] = field(default_factory=dict)
     reply_to: int | None = None
     ping_author: bool = False
     used_gif_urls: set[str] = field(default_factory=set)

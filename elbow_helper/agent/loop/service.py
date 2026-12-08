@@ -680,6 +680,9 @@ class LoopRun:
             tool = registry.get(call.name)
             size = len(raw.encode("utf-8"))
             entry.update(result=result, result_bytes=size, error=error, status="error" if error else "completed")
+            if call.name == SOCIAL_REPLY_NAME and error is None:
+                entry["result"] = {**result, "gif_with_line": context.state.gif_with_line,
+                                   "gif_choice": context.state.gif_choice}
             if call.name == "search_approved_knowledge":
                 self.knowledge.extend({key: section.get(key) for key in
                                        ("title", "section_id", "visibility", "available_privately",

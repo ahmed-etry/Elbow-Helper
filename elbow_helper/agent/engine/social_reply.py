@@ -11,22 +11,26 @@ SOCIAL_REPLY_NAME = "submit_social_reply"
 MEME_SEND_FIT = 4
 
 
+MEME_SAYS = {"type": "string", "minLength": 1, "maxLength": 120,
+             "description": "What the member will take this meme to mean, put as your own words to them, caption included."}
+
+
 def social_reply_definition(registry):
     forms = ["text"]
     if "react_to_request" in registry:
         forms.extend(("text_reactions", "text_reaction_combo"))
     return AgentToolDefinition(
         SOCIAL_REPLY_NAME, "Respond to the social exchange in the persona's crude register. "
-                           "A meme that lands is delivered alone, as your reply to the member you answer; "
-                           "text is its standalone fallback. Reactions go on the member's message. "
+                           "A meme that lands alone is your reply to the member you answer; one that adds to your line follows it. "
+                           "Reactions go on the member's message. "
                            "Your reply answers the asker's message unless you set a reply target; "
                            "to aim it at someone else, tag them (member_query) or reply to their message. "
-                           "submit_social_reply ends the turn with your banter text or a library GIF.",
+                           "submit_social_reply ends the turn with your banter text, a library GIF, or both.",
         {"type": "object", "properties": {
             "mechanic_check": {"type": "string", "enum": [
                 "no_gameplay_number", "possible", "unclear", "impossible"],
-                "description": "Check the stated mechanic before composing. Unclear: do not affirm the number. "
-                               "Impossible: briefly correct the premise instead of playing along."},
+                "description": "For a real claim about a gameplay number. Jokes and insults are no_gameplay_number. "
+                               "Unclear: do not affirm the number. Impossible: briefly correct it."},
             "reaction_fit": {"type": "boolean",
                              "description": "True when every selected emoji refers to the same point in the member's message and the complete expression fits."},
             "reaction_basis": {"type": "string", "minLength": 0, "maxLength": 240,
@@ -39,26 +43,40 @@ def social_reply_definition(registry):
                                "items": {"type": "object", "properties": {
                                    "id": {"type": "string", "enum": list(ITEM_BY_ID),
                                           "description": "A distinct library meme ID; do not repeat an ID in the shortlist."},
+                                   "says": MEME_SAYS,
                                    "fit": {"type": "integer", "minimum": 1, "maximum": 5},
-                               }, "required": ["id", "fit"], "additionalProperties": False},
-                               "description": "The three library memes closest to this moment. Rate how well posting each one "
-                                              "alone as your reply to the member answers this message: 5 = a member here would post it as the reply, "
-                                              "4 = it fits and works as the reply, 3 = related but off, 1-2 = wrong. "
+                               }, "required": ["id", "says", "fit"], "additionalProperties": False},
+                               "description": "The three library memes closest to this moment. "
+                                              "You post it, so you are the one saying or feeling what it shows; a meme that fits only with the "
+                                              "member as its speaker is wrong. "
+                                              "Rate fit: how well what it says works alone as your reply to this message: "
+                                              "5 = a member here would post it as the reply, "
+                                              "4 = it fits and works as the reply, 3 = same topic but says something else, 1-2 = wrong. "
                                               "Items by group, as id = when members post it [what it shows]:\n"
                                               + catalogue_text()},
             "text": {"type": "string", "minLength": 1, "maxLength": 1800,
-                     "description": "Your response to the exchange. Never open by repeating numbers, items or events "
-                                    "from any member message, including earlier turns. "
-                                    "The chat already supplies the setup; start with what you add. "
-                                    "A new label for their action is still a recap. "
-                                    "Direct greetings, agreement and celebration can be plain. "
-                                    "Deliver a requested roast at its requested intensity, with natural swearing. "
+                     "description": "Your line. Start with what you add, not a recap of the chat. "
+                                    "Deliver a requested roast at its requested intensity, swearing included. "
                                     "Do not invent a target's real history, habits or gameplay. "
                                     "Share the mood of reactions and any GIF; celebrate a win without a jab. "
-                                    "Sent only if no image is delivered."},
+                                    "Sent alone, before a GIF that adds to it, or not at all when a GIF goes alone."},
+            "line_answers": {"type": "boolean",
+                             "description": "True when the member needs your words: they hold the answer to a real question, a "
+                                            "correction, or the welcome, roast or writing they asked for. False for a comeback, "
+                                            "reaction, quip or refusal, and when what they asked for is a GIF."},
+            "meme_after_line": {"type": "object", "properties": {
+                "id": {"type": "string", "enum": list(ITEM_BY_ID)},
+                "says": MEME_SAYS,
+                "fit": {"type": "integer", "minimum": 1, "maximum": 5}},
+                "required": ["id", "says", "fit"], "additionalProperties": False,
+                "description": "Read the line you just wrote. The meme you would send right after it as your second message, "
+ "and how well what it says carries on from that line: 5 = the two together are the joke, 4 = it makes "
+ "the line land harder, 3 = same topic but says something else, 1-2 = wrong. One that reacts to the member's "
+ "message instead of carrying on from your line is 1."},
             "self_target": {"type": "boolean"},
             "address_member": {"type": "boolean",
-                               "description": "True when this reply is directed to the named member, including an invited tease. False for a question about them."},
+                               "description": "True when this reply is directed to the named member, including an invited tease. False for a question about them. "
+                                              "Your line is sent with their ping, so all of it is said to them: no name, and nothing meant for the asker."},
             "member_query": {"type": "string", "minLength": 1, "maxLength": 100,
                              "description": "Complete identity label from the request, including all supplied name parts and qualifiers."},
             "reply_form": {"type": "string", "enum": forms,
@@ -69,7 +87,8 @@ def social_reply_definition(registry):
                           "description": "Empty for text; one for text_reactions; 2–3 distinct emojis for an offered text_reaction_combo. "
                                          "A celebration reaction requires a celebratory line, never a jab.",
                           "items": {"type": "string", "minLength": 1, "maxLength": 100}},
-        }, "required": ["mechanic_check", "reaction_fit", "reaction_basis", "reply_form", "gif_requested", "meme_shortlist", "text", "reactions"],
+        }, "required": ["mechanic_check", "reaction_fit", "reaction_basis", "reply_form", "gif_requested",
+                        "meme_shortlist", "text", "line_answers", "meme_after_line", "reactions"],
          "additionalProperties": False},
     )
 
@@ -110,12 +129,20 @@ def salvage_choice(choice, registry, *, combo_due=False):
             "reactions": reactions}
 
 
-def social_plan(choice, call_id, *, gif_available=False, channel_bot_gifs=None, context=None):
+def social_plan(choice, call_id, *, carries, gif_available=False, channel_bot_gifs=None, context=None):
     """Convert salvaged fields into the existing checked GIF/reaction execution path."""
     text, reactions = choice["text"], choice["reactions"]
     send_fit = MEME_SEND_FIT + int(bool(channel_bot_gifs and channel_bot_gifs[-1]))
+    shortlist = choice["meme_shortlist"]
+    requested = choice["gif_requested"]
+    after_line = [choice["meme_after_line"]] if "meme_after_line" in choice else []
+    alone = max((item["fit"] for item in shortlist), default=0)
+    paired = max((item["fit"] for item in after_line), default=0)
+    with_line = carries or (not requested and (alone < send_fit or alone < paired))
+    if with_line and (after_line or not requested):
+        shortlist = after_line
     meme, skipped = select_meme(
-        choice["meme_shortlist"], requested=choice["gif_requested"], send_fit=send_fit,
+        shortlist, requested=requested, send_fit=send_fit,
         usage=recent_memes(context) if context is not None else (),
         excluded=channel_used_items(context) if context is not None else (),
     )
@@ -130,4 +157,4 @@ def social_plan(choice, call_id, *, gif_available=False, channel_bot_gifs=None, 
                       "arguments": {"emoji": reactions}, "depends_on": []})
     return {"goal": "Reply to the social exchange", "effort": "low", "output": "text",
             **({"reply": text} if text else {}),
-            "self_target": choice.get("self_target", False), "steps": steps}
+            "self_target": choice.get("self_target", False), "steps": steps}, with_line

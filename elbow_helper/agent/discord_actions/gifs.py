@@ -1,5 +1,7 @@
 """Deliver the library meme the agent chose for a reply."""
 
+import asyncio
+
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 from elbow_helper.agent.engine.models import AgentAttachment, RegisteredAgentTool, AgentCapabilityEffect
 from ..actions.contracts import ActionClass
@@ -14,7 +16,7 @@ GIF_CONTEXT_MESSAGES = 50
 
 def gif_tools():
     return (RegisteredAgentTool(AgentToolDefinition("find_gif",
-        "Send a GIF reply when a visual reaction beats text; images are sent without text.",
+        "Send a GIF reply when a visual reaction beats text.",
         {"type":"object", "properties":{"query":{"type":"string", "minLength":1, "maxLength":50,
             "enum": [*ITEM_BY_ID]}},
          "required":["query"], "additionalProperties":False},
@@ -53,7 +55,7 @@ async def find_gif(context, arguments):
     context.state.gif_item_id = None
     if query not in ITEM_BY_ID:
         return {"error": "No fitting GIF in the library."}
-    url = library_gif(context, query)
+    url = await asyncio.to_thread(library_gif, context, query)
     if isinstance(url, AgentAttachment):
         context.state.gif_attachment = url
         context.state.gif_url = "attachment://" + url.filename

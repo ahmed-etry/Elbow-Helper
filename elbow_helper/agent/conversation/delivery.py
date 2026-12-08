@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import discord
 
-from elbow_helper.agent.safety.access import require_access, require_evidence_access, assert_answer_scope
+from elbow_helper.agent.safety.access import AgentAccessLost, require_access, require_evidence_access, assert_answer_scope
 from elbow_helper.agent.safety.disclosure import log_scope
 from elbow_helper.agent.knowledge.answers import private_check_offered
 from elbow_helper.agent.conversation.wording import AGENT_PRIVATE_OFFER, ACTION_PREVIEW_HEADER, FAILURE_MESSAGE, LONG_REPLY_FILENAME
@@ -30,7 +30,7 @@ from elbow_helper.agent.files.delivery import (
     spreadsheet_response,
 )
 from elbow_helper.agent.files.gif_media import URLS
-from elbow_helper.agent.discord_actions.reply_targets import answer_reply_target, member_reply_target
+from elbow_helper.agent.discord_actions.reply_targets import answer_reply_target
 from elbow_helper.agent.discord_actions.reactions import render_server_emojis
 from elbow_helper.agent.discord_actions.gif_library import upload_limit
 from elbow_helper.agent.discord_actions.meme_usage import record_delivered_meme, usage_repository
@@ -111,13 +111,19 @@ class AgentDeliveryMixin:
             gif = context.state.gif_url = None
             context.state.gif_attachment = None
             response = context.state.gif_fallback_text
+        if gif and context.state.gif_with_line:
+            active.complete = False
+            await self._send_response(
+                message, context.state.gif_fallback_text, referenced, attachments, conversation,
+                delivery=active, context=context, _following_gif=gif, **options,
+            )
+            return
         if gif:
             active.complete = False
             await assert_answer_scope(context, context.state.gif_fallback_text)
             try:
                 await self._send_gif(message, gif, context, conversation, active,
-                                     nonce_seed=options.get("_nonce_seed"),
-                                     recipient_id=context.state.gif_recipient_id)
+                                     nonce_seed=options.get("_nonce_seed"))
             except discord.HTTPException:
                 # An uncertain send is raised as AgentDeliveryUnknown and must
                 # never trigger a second visible response.
@@ -135,21 +141,18 @@ class AgentDeliveryMixin:
                                   delivery=active, context=context, **options)
 
     async def _send_gif(self, message, url, context, conversation, delivery, *, nonce_seed=None,
-                        recipient_id=None):
+                        follows_line=False):
         await require_evidence_access(context)
         delivery.complete = False
         channel = message.channel
         target = None
-        if recipient_id is not None:
-            target = await member_reply_target(context, channel, recipient_id)
-        elif not delivery.message_ids:
+        if not follows_line and not delivery.message_ids:
             target = await answer_reply_target(context, channel)
         sender = (target.reply if target is not None else
-                  channel.send if delivery.message_ids else message.reply)
-        ping_author = bool(target is not None and (recipient_id is not None or context.state.ping_author))
-        mention = f"<@{recipient_id}>" if recipient_id is not None and target is None else None
-        parts = [url, mention] if mention else [url]
-        delivery.generated_parts.extend(parts)
+                  channel.send if follows_line or delivery.message_ids else message.reply)
+        ping_author = bool(target is not None and context.state.ping_author)
+        if not follows_line:
+            delivery.generated_parts.append(url)
         media = context.state.gif_attachment if url == context.state.gif_url else None
         file = discord.File(io.BytesIO(media.data), filename=media.filename) if media is not None else None
         nonce_seed = nonce_seed or message.id
@@ -162,27 +165,18 @@ class AgentDeliveryMixin:
                 **({"mention_author": True} if ping_author else {}),
                 **({"file": file} if file else {}),
             )
-        except discord.HTTPException:
-            if mention:
-                delivery.generated_parts.pop()
-            raise
         finally:
             if file is not None:
                 file.close()
                 file.fp.close()
         await self._record_gif_part(message, conversation, delivery, sent, url,
                                     attachment_names=(media.filename,) if file else ())
+        if context.state.social_reply_completed:
+            LOGGER.info("Agent GIF delivered: request=%s item=%s gif_with_line=%s choice=%s",
+                        message.id, context.state.gif_item_id, follows_line, context.state.gif_choice)
         await record_delivered_meme(usage_repository(context), guild_id=context.guild.id,
             channel_id=channel.id, url=url,
             item_id=context.state.gif_item_id if url == context.state.gif_url else None)
-        if mention:
-            await require_evidence_access(context)
-            sent = await self._send_delivery_part(
-                channel.send, channel, _delivery_nonce(nonce_seed, 2_000_002), delivery, mention,
-                allowed_mentions=discord.AllowedMentions(
-                    everyone=False, roles=False, users=[discord.Object(id=recipient_id)], replied_user=False),
-            )
-            await self._record_gif_part(message, conversation, delivery, sent, mention)
         delivery.complete = True
 
     async def _record_gif_part(self, message, conversation, delivery, sent, part, *, attachment_names=()):
@@ -207,6 +201,7 @@ class AgentDeliveryMixin:
         _nonce_seed: int | None = None,
         _post_mentions: bool = False,
         _feedback_hint: bool = True,
+        _following_gif: str | None = None,
     ) -> None:
         if context is not None and (stop_typing := getattr(context, "stop_typing", None)):
             await stop_typing()
@@ -283,6 +278,9 @@ class AgentDeliveryMixin:
         active_delivery.generated_parts.extend(
             [response] if chunks == [None] else chunks
         )
+        if _following_gif is not None:
+            # An unknown line send must reconcile as partial if the GIF was never attempted.
+            active_delivery.generated_parts.append(_following_gif)
         try:
             if context is not None:
                 await require_evidence_access(context)
@@ -295,7 +293,7 @@ class AgentDeliveryMixin:
                 message, response, chunks, options, private_view, confirm_view,
                 allowed_mentions, active_delivery, delivery, context, conversation,
                 nonce_seed=_nonce_seed,
-                attachments=attachments,
+                attachments=attachments, following_gif=_following_gif,
             )
         finally:
             for file in files:
@@ -419,8 +417,9 @@ class AgentDeliveryMixin:
     async def _send_response_parts(
         self, message, response, chunks, options, private_view, confirm_view,
         allowed_mentions, active_delivery, delivery, context, conversation,
-        *, nonce_seed=None, attachments=(),
+        *, nonce_seed=None, attachments=(), following_gif=None,
     ) -> None:
+        gif_part_index = len(active_delivery.generated_parts) - 1
         if confirm_view is not None:
             active_delivery.generated_parts.append(confirm_view.preview)
         self._bind_private_answer(private_view, active_delivery, conversation)
@@ -451,6 +450,18 @@ class AgentDeliveryMixin:
                     sent = await add_spreadsheet_downloads(sent, view, attachments)
                     if private_view is not None:
                         private_view.message = sent
+        if following_gif is not None:
+            try:
+                await self._send_gif(message, following_gif, context, conversation, active_delivery,
+                                     nonce_seed=nonce_seed, follows_line=True)
+            except AgentDeliveryUnknown:
+                # The line is confirmed. Leave the GIF nonce available for reconciliation.
+                LOGGER.warning("Agent follow-up GIF delivery unknown: request=%s", message.id)
+                return
+            except (AgentAccessLost, discord.HTTPException):
+                active_delivery.generated_parts.pop(gif_part_index)
+                LOGGER.warning("Agent follow-up GIF was not delivered: request=%s", message.id, exc_info=True)
+            active_delivery.complete = confirm_view is None
         if confirm_view is not None:
             try:
                 await require_evidence_access(context)
