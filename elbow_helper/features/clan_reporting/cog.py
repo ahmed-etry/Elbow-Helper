@@ -15,6 +15,7 @@ from elbow_helper.configuration.channels import CLAN_LEADERSHIP_CHANNELS
 from elbow_helper.configuration.roles import ELDER_ROLE_ID
 
 from .elders import ClanReportingElderMixin
+from .cards import ClanCardsMixin
 from .helpers import ClanReportingHelperMixin
 from .state import load_state
 from .queries import ClanReportingQueries
@@ -25,6 +26,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ClanReporting(
+    ClanCardsMixin,
     ClanReportingWarMixin,
     ClanReportingElderMixin,
     ClanReportingHelperMixin,
@@ -49,9 +51,11 @@ class ClanReporting(
         self._refresh_task: Optional[asyncio.Task] = None
         self._background_tasks: set[asyncio.Task[None]] = set()
         start_resilient_loop(self._monthly_summary_loop)
+        self._clan_cards_loop.start()
 
     def cog_unload(self):
         self._monthly_summary_loop.cancel()
+        self._clan_cards_loop.cancel()
         for task in tuple(self._background_tasks):
             if not task.done():
                 task.cancel()
