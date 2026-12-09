@@ -29,6 +29,6 @@ is 30 days, and you can also pick your own dates.
 
 ## War summaries and Elder reminders
 
-Each month, clan data threads receive a chart showing the previous month's war
-wins, ties, losses, and win rate. Clan leadership channels also keep a board
-showing which members still need to be promoted back to Elder in-game.
+Each month, clan leadership channels receive a chart showing the previous
+month's war wins, ties, losses, and win rate. They also keep a board showing
+which members still need to be promoted back to Elder in-game.

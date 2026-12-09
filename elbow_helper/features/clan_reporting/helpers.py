@@ -10,7 +10,6 @@ from typing import Optional
 import discord
 from elbow_helper.configuration.channels import CLAN_LEADERSHIP_CHANNELS
 
-from .config import CLAN_DATA_THREADS
 from .config import DISCORD_HTTP_MAX_RATE_LIMIT_RETRY_SECONDS
 from .config import DISCORD_HTTP_RATE_LIMIT_RETRY_DELAYS_SECONDS
 
@@ -26,20 +25,6 @@ class ClanReportingHelperMixin:
             if leadership_channel_id == channel_id:
                 return code
         return None
-
-    async def _get_thread(self, clan_code: str) -> Optional[discord.abc.Messageable]:
-        thread_id = CLAN_DATA_THREADS.get(clan_code)
-        if not thread_id:
-            return None
-
-        channel = self.bot.get_channel(thread_id)
-        if channel:
-            return channel
-
-        try:
-            return await self.bot.fetch_channel(thread_id)
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            return None
 
     async def _get_leadership_channel(self, clan_code: str) -> Optional[discord.TextChannel]:
         channel_id = CLAN_LEADERSHIP_CHANNELS.get(clan_code)

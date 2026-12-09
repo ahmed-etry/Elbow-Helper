@@ -1,4 +1,4 @@
-"""Monthly war-summary workflow for clan-reporting threads."""
+"""Monthly war-summary workflow for clan leadership rooms."""
 
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ class ClanReportingWarMixin:
     async def _post_war_summary_for_clan(
         self, clan_code: str, month_start: datetime, month_end: datetime
     ) -> bool:
-        thread = await self._get_thread(clan_code)
-        if not thread:
+        channel = await self._get_leadership_channel(clan_code)
+        if not channel:
             return False
 
         clan_tag = CLAN_TAGS.get(clan_code)
@@ -105,7 +105,7 @@ class ClanReportingWarMixin:
 
         old_message_id = summaries.get(clan_code)
         if old_message_id:
-            old_message = await self._fetch_message(thread, old_message_id)
+            old_message = await self._fetch_message(channel, old_message_id)
             if old_message:
                 try:
                     await old_message.delete()
@@ -113,9 +113,9 @@ class ClanReportingWarMixin:
                     LOGGER.debug("Failed to delete previous summary for %s: %s", clan_code, exc)
 
         if chart_file:
-            new_message = await thread.send(file=chart_file)
+            new_message = await channel.send(file=chart_file)
         elif embed is not None:
-            new_message = await thread.send(embed=embed)
+            new_message = await channel.send(embed=embed)
         else:
             LOGGER.warning("Nothing to post for %s monthly summary", clan_code)
             return False
