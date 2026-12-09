@@ -39,7 +39,7 @@ def saved_clan_and_rank_ids(
 
     clan_role_ids = {
         role_id for code, role_id in CLAN_MEMBER_ROLE_IDS.items()
-        if code in CLAN_NAMES and code != "BEW"
+        if code in CLAN_NAMES and code != "BEX"
     }
     clans = existing([role_id for role_id in stored_role_ids if role_id in clan_role_ids])
     ranks = existing(

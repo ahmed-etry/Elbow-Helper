@@ -108,7 +108,7 @@ def collect_clans(connection, run, clans, responses, at):
             projection[1] = False
             projection[0] = [row for row in projection[0] if row["tag"] not in duplicates]
 
-    # One bounded transaction across nine clans makes transfers and all item
+    # One bounded transaction across every family clan makes transfers and all item
     # outcomes atomic. There is no network work inside this transaction.
     with sqlite_transaction(connection, immediate=True):
         complete_scopes = []

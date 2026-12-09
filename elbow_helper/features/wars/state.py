@@ -14,6 +14,8 @@ from .config import CACHE_FILE, PROCESSED_WAR_RETENTION
 
 LOGGER = logging.getLogger(__name__)
 CACHE_WRITE_LOCK = threading.Lock()
+# War roles saved under BEW belong to BEX, which took over BEW's extra wars and war role.
+WAR_ROLE_CLAN_RENAMES = {"BEW": "BEX"}
 
 
 def load_cache() -> Dict[str, Any]:
@@ -51,6 +53,7 @@ class StateMixin:
         for clan_code, entry in raw_state.items():
             if not isinstance(clan_code, str) or not isinstance(entry, dict):
                 continue
+            clan_code = WAR_ROLE_CLAN_RENAMES.get(clan_code, clan_code)
             raw_lineup = entry.get("lineup")
             if isinstance(raw_lineup, dict):
                 lineup = {
@@ -62,7 +65,7 @@ class StateMixin:
                     and member_id > 0
                 }
                 if lineup:
-                    lineups[clan_code] = lineup
+                    lineups.setdefault(clan_code, {}).update(lineup)
             raw_managed = entry.get("managed")
             if isinstance(raw_managed, list):
                 managed = {
@@ -71,7 +74,7 @@ class StateMixin:
                     if isinstance(member_id, int) and member_id > 0
                 }
                 if managed:
-                    managed_members[clan_code] = managed
+                    managed_members.setdefault(clan_code, set()).update(managed)
         return lineups, managed_members
 
     def _store_war_role_state(self) -> None:

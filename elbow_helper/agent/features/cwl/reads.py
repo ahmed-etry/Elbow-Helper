@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from typing import Any, Mapping
 
-from elbow_helper.configuration.clans import CLAN_ORDER
+from elbow_helper.features.cwl.config import CWL_CLAN_CODES
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
@@ -44,7 +44,7 @@ def cwl_tools() -> tuple[RegisteredAgentTool, ...]:
     limit = {"type": "integer", "minimum": 1, "maximum": 100}
     filters = {
         "season": {"type": "string", "maxLength": 20},
-        "clan_code": {"type": "string", "enum": list(CLAN_ORDER)},
+        "clan_code": {"type": "string", "enum": list(CWL_CLAN_CODES)},
         "player_tag": {"type": "string", "maxLength": 20},
         "offset": offset, "limit": limit,
     }

@@ -26,6 +26,7 @@ CLAN_PROFILE_BY_CODE: dict[str, str] = {
     "BE4": "competitive",
     "BES": "competitive",
     "BEW": "utility",
+    "BEX": "utility",
     "BE1": "casual",
     "BEM": "casual",
     "BEE": "starter",

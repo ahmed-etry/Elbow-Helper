@@ -28,7 +28,7 @@ class ClanConfig:
     cwl_only: bool = False
 
 
-CLAN_ORDER = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEE", "BEP", "BEW")
+CLAN_ORDER = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEE", "BEP", "BEW", "BEX")
 
 # Primary clan index keyed by short clan code.
 CLANS: dict[str, ClanConfig] = {
@@ -143,11 +143,24 @@ CLANS: dict[str, ClanConfig] = {
         emoji="⚔️",
         tag="#2LQ9LC898",
         is_utility=True,
-        member_role_id=1202327291477373028,
-        war_role_id=1245647848792653885,
+        member_role_id=None,
+        war_role_id=None,
         cwl_role_id=1577431448619716628,
         leadership_role_id=None,
         cwl_helper_role_id=1577476384715186217,
+        cwl_bench_role_id=None,
+    ),
+    "BEX": ClanConfig(
+        code="BEX",
+        name="Brown Elbow X",
+        emoji="🔮",
+        tag="#2CCQ0PQCU",
+        is_utility=True,
+        member_role_id=1202327291477373028,
+        war_role_id=1245647848792653885,
+        cwl_role_id=None,
+        leadership_role_id=None,
+        cwl_helper_role_id=None,
         cwl_bench_role_id=None,
     ),
 }

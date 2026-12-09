@@ -194,7 +194,7 @@ class CwlResults:
                 rows = [row for row in data.pop('rows') if not clan or row['clan_code'] in clan]
                 season = arguments.get('season')
                 complete_groups = {(row['season'], row['clan_code']) for row in rows}
-                requested = {season: clan or list(CLANS)} if season else {}
+                requested = {season: clan or list(CWL_CLAN_CODES)} if season else {}
                 default_account_history = (metric == 'performance' and arguments.get('account_tags')
                     and not any(arguments.get(key) for key in PERIOD_SETTINGS))
                 if default_account_history:

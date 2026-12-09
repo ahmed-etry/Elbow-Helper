@@ -502,6 +502,12 @@ async def member_cohort(context, arguments):
         field = CLAN_ROLES[arguments.get('clan_role', 'leadership')]
         roles.update(identifier for code in arguments['clan_codes']
                      if (identifier := getattr(CLANS[code], field)) is not None)
+    if basis == 'role_holders' and (codes := arguments.get('clan_codes')):
+        # Without this, a clan that lacks the role drops the clan filter and every holder is listed.
+        kind = 'member' if arguments.get('role_name') or arguments.get('role_ids') else arguments.get('clan_role', 'leadership')
+        if all(getattr(CLANS[code], CLAN_ROLES[kind]) is None for code in codes):
+            return {'error': f"No {kind} role exists for {', '.join(codes)}. Use basis=clan_rosters for who is in the clan.",
+                    'cause': 'invalid_arguments'}
     if basis == 'role_holders' and not roles:
         return {'error': 'Which Discord role holders do you want?', 'cause': 'invalid_arguments',
                 'missing_fields': ['role_ids', 'role_name', 'clan_codes']}

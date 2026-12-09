@@ -14,7 +14,7 @@ from .war_measures import clan_participation, participation_status
 __all__ = ['TOOLS', 'participation_totals', 'current_war', 'period', 'selected_wars', 'single_selection',
            'participation_status', 'clan_participation', 'cwl_results']
 
-CLANS_INPUT = {'type': 'array', 'minItems': 1, 'maxItems': 9, 'uniqueItems': True,
+CLANS_INPUT = {'type': 'array', 'minItems': 1, 'maxItems': len(CLANS), 'uniqueItems': True,
                'items': {'type': 'string', 'enum': list(CLANS)}}
 SEASON = {'type': 'string', 'maxLength': 20, 'pattern': f'^{SEASON_KEY}$'}
 SELECTION = {'clan_codes': CLANS_INPUT, 'season': SEASON,
@@ -113,7 +113,7 @@ async def cwl_results(context, arguments):
 
 async def cwl_leagues(context, arguments):
     codes = arguments.get('clan_codes', [])
-    league_rows = await current_leagues(context, codes or list(CLANS))
+    league_rows = await current_leagues(context, codes or list(CWL_CLAN_CODES))
     if not any(arguments.get(key) for key in ('season', 'season_keys', 'history_limit', 'after', 'before', 'war_ids', 'latest_completed')):
         return {'rows': league_rows, 'current_clan_leagues': league_rows, 'metric': 'league',
                 'coverage': 'Current clan profile league labels; participation is not inferred.'}

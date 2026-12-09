@@ -76,7 +76,7 @@ ROSTER_DEADLINE_MODES = [
 ]
 
 CLAN_LINKS = {code: f"http://cprk.us/c/{CLAN_TAGS[code].lstrip('#')}" for code in CWL_CLAN_CODES}
-WAR_SPECIALIST_ROLE_MENTION = f"<@&{CLAN_MEMBER_ROLE_IDS['BEW']}>"
+WAR_SPECIALIST_ROLE_MENTION = f"<@&{CLAN_MEMBER_ROLE_IDS['BEX']}>"
 
 CWL_THREADS: dict[str, int] = {
     "BEH": 1412086029153734728,

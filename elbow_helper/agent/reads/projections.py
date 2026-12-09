@@ -25,7 +25,7 @@ PERFORMANCE = {'type':'object','properties':{
     'latest_completed':{'type':'integer','minimum':1,'maximum':100},
     'season':{'type':'string','maxLength':20},
     'after':{'type':'string','format':'date-time'},'before':{'type':'string','format':'date-time'},
-    'clan_codes':{'type':'array','minItems':1,'maxItems':9,'items':{'type':'string',
+    'clan_codes':{'type':'array','minItems':1,'maxItems':len(CLANS),'items':{'type':'string',
         'enum':list(CLANS)}}},
     'required':['war_type'],'additionalProperties':False}
 

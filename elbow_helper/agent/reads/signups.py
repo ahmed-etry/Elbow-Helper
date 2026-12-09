@@ -1,7 +1,7 @@
 """CWL signup and assigned-roster cohorts, chosen by league month."""
 from datetime import datetime, timezone
 
-from elbow_helper.configuration.clans import CLANS
+from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.features.rosters.config import CWL_SIGNUP_ROSTER_ID
 from elbow_helper.agent.safety.access import accessible_message_channel
 
@@ -55,8 +55,8 @@ async def cwl_rosters(context, arguments):
     pool = arguments['metric'] == 'signup_pool'
     candidates = await context.roster_queries.list_for_guild(context.guild.id)
     selected = [roster for roster in candidates if
-        (roster.id == CWL_SIGNUP_ROSTER_ID if pool else roster.clan_code in CLANS
-         and roster.role_id == CLANS[roster.clan_code].cwl_role_id)
+        (roster.id == CWL_SIGNUP_ROSTER_ID if pool else roster.clan_code in CLAN_CWL_ROLE_IDS
+         and roster.role_id == CLAN_CWL_ROLE_IDS[roster.clan_code])
         and (pool or not arguments.get('clan_codes') or roster.clan_code in arguments['clan_codes'])]
     rows, rosters, missing = [], [], []
     for roster in selected:
