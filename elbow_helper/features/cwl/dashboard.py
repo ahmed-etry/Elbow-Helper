@@ -390,20 +390,19 @@ class CwlDashboardMixin:
 
 
     @staticmethod
-    def _cwl_guaranteed_bonus_slots(league_name: Optional[str]) -> int:
-        # In-game CWL bonus slots start with a league-based guaranteed amount.
-        if not league_name:
-            return 0
-        normalized = league_name.lower()
-        if "champion" in normalized:
-            return 4
-        if "master" in normalized:
-            return 3
-        if "crystal" in normalized or "gold" in normalized:
-            return 2
-        if "silver" in normalized or "bronze" in normalized:
-            return 1
-        return 0
+    def _cwl_guaranteed_bonus_slots(league_name: Optional[str], war_size: Optional[int]) -> int:
+        slots_by_size = {
+            5: {"master": 1},
+            15: {
+                "bronze": 1, "silver": 1,
+                "gold": 2, "crystal": 2,
+                "master": 3, "champion": 4, "titan": 5, "legend": 6,
+            },
+            30: {"bronze": 2, "silver": 2, "gold": 4, "crystal": 4, "master": 6},
+        }
+        normalized = (league_name or "").lower()
+        slots_by_league = slots_by_size.get(war_size, slots_by_size[15])
+        return next((slots for league, slots in slots_by_league.items() if league in normalized), 0)
 
 
     def _did_clan_win_war(self, war: Dict[str, Any], clan_tag: str) -> bool:
@@ -590,7 +589,8 @@ class CwlDashboardMixin:
         period_source = min(period_candidates) if period_candidates else now
         period_ym = str(ended_wars[0].get("_season") or period_source.strftime("%Y-%m"))[:7]
         period_text = datetime.strptime(period_ym, "%Y-%m").strftime("%b %Y")
-        guaranteed_slots = self._cwl_guaranteed_bonus_slots(league_name)
+        war_size = next((war["teamSize"] for war in ended_wars if war.get("teamSize")), None)
+        guaranteed_slots = self._cwl_guaranteed_bonus_slots(league_name, war_size)
         bonuses_assignable = guaranteed_slots + wins_count
 
         image_file = self._render_cwl_stars_image(
