@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+from email.utils import parsedate_to_datetime
 from io import BytesIO
-import json
 import random
 
 import discord
@@ -59,6 +58,7 @@ class ClanRoster:
     count: int
     name: str | None
     badge_url: str | None
+    checked_at: int
 
 
 class TransferWorkflow:
@@ -103,6 +103,7 @@ class TransferWorkflow:
         response = await self.bot.clash_client.get(
             f"/clans/{encode_clash_tag(CLAN_TAGS[code])}", fresh=fresh, attempts=1,
         )
+        read_at = self._now()
         clan = response.payload_object if response.ok else None
         if clan is None or not isinstance(clan.get("memberList"), list) or type(clan.get("members")) is not int:
             self.logger.warning("Could not read Clash members for transfer destination %s", code)
@@ -114,7 +115,16 @@ class TransferWorkflow:
             return None
         badges = clan.get("badgeUrls")
         badge_url = badges.get("small") if isinstance(badges, dict) else None
-        return ClanRoster(tags, clan["members"], clan.get("name"), badge_url)
+        date = next((value for key, value in response.headers.items() if key.lower() == "date"), None)
+        checked_at = read_at
+        if date is not None:
+            try:
+                checked_at = parsedate_to_datetime(date)
+            except ValueError:
+                self.logger.warning("Invalid Clash response date for transfer destination %s", code)
+        if checked_at.tzinfo is None:
+            checked_at = checked_at.replace(tzinfo=timezone.utc)
+        return ClanRoster(tags, clan["members"], clan.get("name"), badge_url, int(checked_at.timestamp()))
 
     async def select_accounts(self, code, member_id, requested=()):
         issue = self.request_issue(code)
@@ -370,50 +380,38 @@ class TransferWorkflow:
                 await self._delete_post(post)
             return {
                 "channel_id": None, "message_id": None, "member_count": None,
-                "clan_name": None, "clan_badge_url": None, "post_accounts": None, "post_updated_at": None,
+                "clan_name": None, "clan_badge_url": None, "checked_at": None,
             }
-        if roster is None and not clan.get("clan_name"):
-            # An older saved post may need its first embed before the loop has read its roster.
-            roster = await self._fetch_roster(code, fresh=False)
         count = roster.count if roster is not None else clan["member_count"]
         clan_name = roster.name if roster is not None else clan.get("clan_name")
         badge_url = roster.badge_url if roster is not None else clan.get("clan_badge_url")
+        checked_at = roster.checked_at if roster is not None else clan.get("checked_at")
 
         channel_id, role_id = DESTINATIONS[code]
         content = waiting_content(code, pending, role_id=role_id)
         townhalls = await self.townhall_emojis.get()
         catalog = await get_application_emoji_provider(self.bot).get(required_names=("Clock",))
         clock = catalog.get("Clock") or "🕒"
-        now = int(self._now().timestamp())
-        # Compare account data so refreshing an emoji or clan badge preserves the time.
-        accounts = [(row["player_tag"], row["player_name"], row["townhall"]) for row in pending]
-        account_digest = sha256(json.dumps(accounts).encode()).hexdigest()
         updates = {
             "channel_id": channel_id, "member_count": count, "clan_name": clan_name,
-            "clan_badge_url": badge_url, "post_accounts": account_digest,
+            "clan_badge_url": badge_url, "checked_at": checked_at,
         }
-
-        def embed_at(updated_at):
-            return waiting_embed(code, pending, count=count, clan_name=clan_name, badge_url=badge_url,
-                                 townhall_emojis=townhalls.levels, clock_emoji=clock, updated_at=updated_at)
+        embed = waiting_embed(code, pending, count=count, clan_name=clan_name, badge_url=badge_url,
+                              townhall_emojis=townhalls.levels, clock_emoji=clock, checked_at=checked_at)
 
         if post is not None and not ping:
-            updated_at = clan.get("post_updated_at")
-            if updated_at is None or count != clan["member_count"] or account_digest != clan.get("post_accounts"):
-                updated_at = now
             try:
-                await self._edit_post(post, content, embed_at(updated_at))
-                return updates | {"message_id": post.id, "post_updated_at": updated_at}
+                await self._edit_post(post, content, embed)
+                return updates | {"message_id": post.id}
             except discord.NotFound:
                 pass
         mentions = discord.AllowedMentions.none()
         if ping:
             mentions.roles = [discord.Object(id=role_id)]
         channel = await self._channel(channel_id)
-        embed = embed_at(now)
         picture = await self._thumbnail_file(embed)
         post = await channel.send(content, embed=embed, file=picture, view=WaitingView(code), allowed_mentions=mentions)
-        return updates | {"message_id": post.id, "post_updated_at": now}
+        return updates | {"message_id": post.id}
 
     async def _refresh_post(self, code, *, roster=None):
         clan = self.state["clans"][code]

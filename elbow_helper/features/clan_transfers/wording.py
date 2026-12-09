@@ -99,12 +99,13 @@ def waiting_content(code, pending, *, role_id):
     return f"<@&{role_id}> {names} {verb} waiting to join {code}"
 
 
-def waiting_embed(code, pending, *, count, clan_name, badge_url, townhall_emojis, clock_emoji, updated_at):
+def waiting_embed(code, pending, *, count, clan_name, badge_url, townhall_emojis, clock_emoji, checked_at):
     embed = discord.Embed(title="Waiting to Join", color=DEFAULT_EMBED_COLOR_HEX)
     if clan_name:
         embed.set_author(name=clan_name, icon_url=badge_url, url=clash_url("Clan", CLAN_TAGS[code]))
     embed.add_field(name="Clan Size", value=f"👥 `{count}/50`{SPACER}", inline=False)
-    embed.add_field(name="Updated", value=f"{clock_emoji} <t:{updated_at}:R>", inline=False)
+    if checked_at is not None:
+        embed.add_field(name="Last Checked", value=f"{clock_emoji} <t:{checked_at}:R>", inline=False)
     _add_account_fields(embed, pending, townhall_emojis)
     return embed
 

@@ -37,7 +37,7 @@ def default_state():
         "pending": [], "channel_id": None, "message_id": None,
         "last_ping_at": None, "member_count": None,
         "clan_name": None, "clan_badge_url": None,
-        "post_accounts": None, "post_updated_at": None,
+        "checked_at": None,
     } for code in DESTINATIONS}}
 
 
