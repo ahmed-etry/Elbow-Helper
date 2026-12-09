@@ -130,13 +130,8 @@ REPORT_FIELDS = {
         "players": [result_fields(CwlPerformanceRow)],
     },
     "pending_transfer_requests": {
-        **names("report_id,kind,observed_at,request_ttl_hours,registered_queue_count,"
-                "accessible_queue_count,omitted_inaccessible_count,pending_request_count,"
-                "expired_stored_count,interpretation,"
-                "matched_count,next_offset"),
-        "queue_summaries": [names("clan_code,thread_id,url,pending_count,stored_request_count,"
-                                  "expired_stored_count,oldest_created_at,next_expiry_at")],
-        "requests": [{**names("clan_code,thread_id"), **result_fields(PendingTransferRequest)}],
+        **names("report_id,kind,observed_at,omitted_inaccessible_count,pending_request_count,matched_count,next_offset"),
+        "requests": [result_fields(PendingTransferRequest)],
     },
     "member_lifecycle": {
         **names("report_id,kind,observed_at,tracked_current_member_count,"

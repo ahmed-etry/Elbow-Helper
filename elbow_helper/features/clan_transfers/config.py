@@ -1,37 +1,24 @@
-"""Clan transfer routing and shared config."""
-
+"""Destination channels and notification roles for family-clan transfers."""
 
 from discord import app_commands
 
-from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
+from elbow_helper.configuration.channels import CLAN_CHAT_CHANNELS, CLAN_CWL_DISCUSSION_CHANNELS
+from elbow_helper.configuration.clans import CLAN_CWL_HELPER_ROLE_IDS
+from elbow_helper.configuration.roles import ELDER_ROLE_ID
 
 REQUEST_TTL_HOURS = 12
-CWL_SEASON_TRANSFER_CLANS = frozenset({"BEE", "BEP", "BEW"})
+CWL_SEASON_TRANSFER_CLANS = frozenset({"BEP", "BEW"})
 
-# Per-clan queue thread routing.
-CLAN_TRANSFER_THREADS = {
-    "BEH": 1450676506769625159,
-    "BE4": 1450676608695406654,
-    "BES": 1450676680136986624,
-    "BE1": 1450676720725266432,
-    "BEM": 1450676755475202211,
-    "BEC": 1450676793504694413,
-    "BEE": 1450676861813264444,
-    "BEP": 1450676899939483841,
-    "BEW": 1577477957054636134,
+DESTINATIONS = {
+    "BEH": (CLAN_CHAT_CHANNELS["BEH"], ELDER_ROLE_ID),
+    "BE4": (CLAN_CHAT_CHANNELS["BE4"], ELDER_ROLE_ID),
+    "BES": (CLAN_CHAT_CHANNELS["BES"], ELDER_ROLE_ID),
+    "BE1": (CLAN_CHAT_CHANNELS["BE1"], ELDER_ROLE_ID),
+    "BEM": (CLAN_CHAT_CHANNELS["BEM"], ELDER_ROLE_ID),
+    "BEC": (CLAN_CHAT_CHANNELS["BEC"], ELDER_ROLE_ID),
+    "BEE": (CLAN_CHAT_CHANNELS["BEE"], ELDER_ROLE_ID),
+    "BEP": (1324125671093440532, CLAN_CWL_HELPER_ROLE_IDS["BEP"]),
+    "BEW": (CLAN_CWL_DISCUSSION_CHANNELS["BEW"], CLAN_CWL_HELPER_ROLE_IDS["BEW"]),
 }
 
-CLAN_TRANSFER_QUEUES = {
-    code: {"thread_id": thread_id, "role_id": CLAN_MEMBER_ROLE_IDS[code]}
-    for code, thread_id in CLAN_TRANSFER_THREADS.items()
-}
-
-CLAN_CHOICES = [app_commands.Choice(name=code, value=code) for code in CLAN_TRANSFER_QUEUES]
-
-__all__ = [
-    "CLAN_CHOICES",
-    "CLAN_TRANSFER_QUEUES",
-    "CLAN_TRANSFER_THREADS",
-    "CWL_SEASON_TRANSFER_CLANS",
-    "REQUEST_TTL_HOURS",
-]
+CLAN_CHOICES = [app_commands.Choice(name=code, value=code) for code in DESTINATIONS]

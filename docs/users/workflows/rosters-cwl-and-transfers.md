@@ -43,7 +43,8 @@ daylight saving, the roster's local opening and closing times can shift.
 
 ## Transfers
 
-Members use `/transfer request` to join a family clan's queue and
-`/transfer cancel` to leave it. `/transfer reminder` notifies members who still
-need to move to their assigned CWL clan. Once the in-game moves are complete,
-select **Transfers Done — Clear Queue** on the relevant queue.
+Members use `/transfer request` to ask a family clan to let them in. The bot posts
+in that clan's chat, pings that clan's elders or CWL helpers, and takes each
+account off once it's in.
+`/transfer cancel` takes a request back. `/transfer reminder` notifies members who
+still need to move to their assigned CWL clan.

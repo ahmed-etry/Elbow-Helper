@@ -30,7 +30,7 @@
 | `attack_plans` | `/plan` attack-planning requests |
 | `clan_health` | Health reports and settings; activity, raids, wars and clan history read from the family database |
 | `clan_reporting` | Monthly war and missing-Elder reports |
-| `clan_transfers` | Family-clan transfer queues |
+| `clan_transfers` | Family-clan transfer requests |
 | `cwl` | CWL threads, rosters, transfers, boards, and bonuses, from saved league and war data |
 | `diagnostics` | `/ping` and Clash API status checks |
 | `event_stats` | Event trackers |

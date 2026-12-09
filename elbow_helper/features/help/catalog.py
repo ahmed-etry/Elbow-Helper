@@ -78,15 +78,15 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
     HelpEntry(
         path="/transfer request",
         summary="Ask to move to another family clan.",
-        details="Adds you to the selected family clan's transfer queue.",
+        details="Posts your account in that clan's chat and pings that clan's elders or CWL helpers.",
         category=CAT_GENERAL,
         examples=("/transfer request destination:BEH",),
-        notes=("Pings the elders for that clan so someone can accept you in-game.",),
+        notes=("You still need to send a join request in Clash.",),
     ),
     HelpEntry(
         path="/transfer cancel",
         summary="Cancel your transfer request.",
-        details="Removes your pending request for the selected family clan from its transfer queue.",
+        details="Takes your accounts off that clan's waiting list.",
         category=CAT_GENERAL,
         examples=("/transfer cancel destination:BEH",),
     ),

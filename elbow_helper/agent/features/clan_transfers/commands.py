@@ -1,102 +1,102 @@
-"""Clan transfer requests through the transfer queue feature."""
+"""Agent command adapters for clan transfers."""
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Mapping
-from typing import Any
-
-from elbow_helper.features.clan_transfers.config import CLAN_TRANSFER_QUEUES
-
-from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
-from elbow_helper.agent.conversation.wording import ACTION_TRANSFER_CANCEL_LABEL, ACTION_TRANSFER_CANCEL_LINE, ACTION_TRANSFER_PING, ACTION_TRANSFER_REQUEST_LABEL, ACTION_TRANSFER_REQUEST_LINE
+from elbow_helper.agent.actions.contracts import ActionClass, ActionRefused, ChangePreview
 from elbow_helper.agent.actions.outcomes import ActionOutcome
+from elbow_helper.agent.actions.runner import ActionPreconditionChanged
 from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
+from elbow_helper.agent.conversation.wording import (
+    ACTION_TRANSFER_CANCEL_LABEL, ACTION_TRANSFER_CANCEL_LINE, ACTION_TRANSFER_PING,
+    ACTION_TRANSFER_REQUEST_LABEL, ACTION_TRANSFER_REQUEST_LINE,
+)
+from elbow_helper.features.clan_transfers.config import DESTINATIONS
+from elbow_helper.features.clan_transfers.wording import bold_name, join_names
+from elbow_helper.features.help.discovery import ParameterInfo
+from elbow_helper.infrastructure.discord.interactions import DEFAULT_FAILURE_MESSAGE
 
 
-async def _prepare(context: Any, values: Mapping[str, Any],
-                   *, cancel: bool) -> PreparedCommandChange:
+async def prepare_transfer_request(context, values):
     workflow = context.bot.get_cog("ClanTransfers")
     if workflow is None:
-        raise ActionRefused('That transfer queue is unavailable.')
-    clan_code = values["destination"]
-    if clan_code not in CLAN_TRANSFER_QUEUES:
-        raise ActionRefused('That transfer queue is unavailable.')
-    state = workflow.transfer_request_preview(
-        clan_code, context.member.id, cancel=cancel,
-    )
-    if state["issue"]:
-        raise ActionRefused(state["issue"])
-    lines = [
-        (ACTION_TRANSFER_CANCEL_LINE if cancel else ACTION_TRANSFER_REQUEST_LINE).format(
-            clan=clan_code, member=context.member.mention,
-        ),
-    ]
-    if state["notify_role_ids"]:
-        lines.append(ACTION_TRANSFER_PING.format(
-            roles=" ".join(f"<@&{role_id}>" for role_id in state["notify_role_ids"]),
-            thread=f"<#{state['thread_id']}>",
-        ))
+        raise ActionRefused("That transfer destination is unavailable.")
+    code, member_id = values["destination"], context.member.id
+    requested = tuple(value.strip() for value in (values.get("accounts") or "").split(",") if value.strip())
+    selection = await workflow.select_accounts(code, member_id, requested)
+    if selection.reply:
+        raise ActionRefused(selection.reply)
+    if selection.choices:
+        return ActionOutcome.needs_input(("accounts",), options=({
+            "name": "accounts",
+            "choices": [{"label": account.player_name, "value": account.player_tag}
+                        for account in selection.choices],
+        },))
+    tags = tuple(account.player_tag for account in selection.accounts)
+    names = join_names([bold_name(account.player_name) for account in selection.accounts])
+    lines = [ACTION_TRANSFER_REQUEST_LINE.format(clan=code, accounts=names)]
+    ping = await workflow.will_ping(code)
+    if ping:
+        channel, role = DESTINATIONS[code]
+        lines.append(ACTION_TRANSFER_PING.format(roles=f"<@&{role}>", channel=f"<#{channel}>"))
 
-    async def recheck() -> str | None:
-        live = await asyncio.to_thread(workflow.transfer_request_preview,
-                                       clan_code, context.member.id, cancel=cancel)
-        if live["issue"]:
-            return live["issue"]
-        if live["notify_role_ids"] != state["notify_role_ids"]:
-            return "The transfer request would now notify different roles."
-        if state["notify_role_ids"] and live["thread_id"] != state["thread_id"]:
-            return "The notification would now go to a different transfer thread."
-        return None
+    async def recheck():
+        return workflow.request_issue(code)
 
-    async def run() -> ActionOutcome:
-        change = workflow.cancel_transfer if cancel else workflow.request_transfer
-        await change(clan_code, context.member.id, via="agent")
-        member = context.member.mention
-        message = (f"Removed {member} from the {clan_code} transfer queue." if cancel
-                   else f"{member} is in the {clan_code} transfer queue.")
-        if workflow.transfer_request_status(clan_code, context.member.id) == cancel:
-            raise OSError("Transfer request could not be verified")
-        return ActionOutcome("complete", "private", text=message,
-                              after={"clan_code": clan_code, "pending": not cancel})
+    async def run():
+        result = await workflow.request_transfer(code, member_id, requested=tags, via="agent", expected_ping=ping)
+        if not result.submitted:
+            raise ActionPreconditionChanged(result.reply or DEFAULT_FAILURE_MESSAGE)
+        return ActionOutcome("complete", "private", text=result.reply)
 
-    label = ACTION_TRANSFER_CANCEL_LABEL if cancel else ACTION_TRANSFER_REQUEST_LABEL
     return PreparedCommandChange(
-        ChangePreview(tuple(lines), recheck, summary=label,
-                      before={"clan_code": clan_code,
-                              "pending": cancel}),
-        run,
+        ChangePreview(tuple(lines), recheck, summary=ACTION_TRANSFER_REQUEST_LABEL), run,
     )
 
 
-async def prepare_transfer_request(context: Any,
-                                   values: Mapping[str, Any]) -> PreparedCommandChange:
-    return await _prepare(context, values, cancel=False)
+async def prepare_transfer_cancel(context, values):
+    workflow = context.bot.get_cog("ClanTransfers")
+    if workflow is None:
+        raise ActionRefused("That transfer destination is unavailable.")
+    code, member_id = values["destination"], context.member.id
+    if issue := workflow.cancel_issue(code, member_id):
+        raise ActionRefused(issue)
+    line = ACTION_TRANSFER_CANCEL_LINE.format(clan=code, member=context.member.mention)
+
+    async def recheck():
+        return workflow.cancel_issue(code, member_id)
+
+    async def run():
+        reply = await workflow.cancel_transfer(code, member_id, via="agent")
+        if reply == DEFAULT_FAILURE_MESSAGE:
+            raise ActionPreconditionChanged(reply)
+        return ActionOutcome("complete", "private", text=reply)
+
+    return PreparedCommandChange(
+        ChangePreview((line,), recheck, summary=ACTION_TRANSFER_CANCEL_LABEL), run,
+    )
 
 
-async def prepare_transfer_cancel(context: Any,
-                                  values: Mapping[str, Any]) -> PreparedCommandChange:
-    return await _prepare(context, values, cancel=True)
+async def run_transfer_request(context, values):
+    prepared = await prepare_transfer_request(context, values)
+    return await prepared.run() if isinstance(prepared, PreparedCommandChange) else prepared
 
 
-async def run_transfer_request(context: Any,
-                               values: Mapping[str, Any]) -> ActionOutcome:
-    return await (await prepare_transfer_request(context, values)).run()
+async def run_transfer_cancel(context, values):
+    prepared = await prepare_transfer_cancel(context, values)
+    return await prepared.run() if isinstance(prepared, PreparedCommandChange) else prepared
 
 
-async def run_transfer_cancel(context: Any,
-                              values: Mapping[str, Any]) -> ActionOutcome:
-    return await (await prepare_transfer_cancel(context, values)).run()
-
-
-def clan_transfer_adapters() -> tuple[CommandAdapter, ...]:
+def clan_transfer_adapters():
     return (
-        CommandAdapter("/transfer request", "confirm", run_transfer_request,
-                       prepare=prepare_transfer_request,
-                       action_class=ActionClass.CHANGE,
-                       tool_description="Use /transfer request on the requester's behalf to join the destination clan's transfer queue."),
-        CommandAdapter("/transfer cancel", "confirm", run_transfer_cancel,
-                       prepare=prepare_transfer_cancel,
-                       action_class=ActionClass.CHANGE,
-                       tool_description="Use /transfer cancel on the requester's behalf to remove their request from the destination clan's queue."),
+        CommandAdapter(
+            "/transfer request", "confirm", run_transfer_request,
+            prepare=prepare_transfer_request, action_class=ActionClass.CHANGE,
+            options=(ParameterInfo("accounts", "Comma-separated names or tags of the requester's own linked accounts.", False, "string"),),
+            tool_description="Use /transfer request for the requester: posts their Clash accounts as waiting in the destination clan's chat and pings its elders (CWL helpers for BEP and BEW).",
+        ),
+        CommandAdapter(
+            "/transfer cancel", "confirm", run_transfer_cancel,
+            prepare=prepare_transfer_cancel, action_class=ActionClass.CHANGE,
+            tool_description="Use /transfer cancel for the requester: takes their accounts off the destination clan's waiting list.",
+        ),
     )

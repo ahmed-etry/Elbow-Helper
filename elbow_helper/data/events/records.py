@@ -15,7 +15,8 @@ KINDS = {
     "leadership_news": frozenset({"news_published", "voided"}),
     # Saved state for the bot's channel renames; records no events.
     "renames": frozenset(),
-    "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "queue_cleared", "voided"}),
+    "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "transfer_completed",
+                            "queue_cleared", "voided"}),
     "support": frozenset({"ticket_opened", "ticket_closed", "ticket_reopened", "ticket_deleted", "voided"}),
     "hibernation": frozenset({"hibernated", "reactivated", "voided"}),
     "recruitment": frozenset({"trial_started", "trial_ended", "trial_followup_resolved", "accepted",
@@ -32,7 +33,7 @@ LEAVE_REASONS = frozenset({"left", "kicked", "banned"})
 DETAILS = {
     "joined": frozenset({"platform"}), "left": frozenset({"reason"}),
     "news_published": frozenset({"channel_id", "message_id", "guild_id"}),
-    "transfer_requested": frozenset(), "transfer_cancelled": frozenset(),
+    "transfer_requested": frozenset(), "transfer_cancelled": frozenset(), "transfer_completed": frozenset(),
     "transfer_expired": frozenset({"after_hours"}), "queue_cleared": frozenset({"count"}),
     "voided": frozenset({"voids"}),
     "hibernated": frozenset({"roles_taken"}),

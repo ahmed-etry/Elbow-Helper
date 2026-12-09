@@ -104,6 +104,11 @@ def build_command_tools(
                     raise ValueError("Confirmed command needs a preview function")
                 preview = await selected.adapter.prepare(context, values)
                 if isinstance(preview, ActionOutcome):
+                    if preview.status == "needs_input" and preview.missing_options:
+                        return {"command": selected.adapter.path, "status": preview.status,
+                                "visibility": preview.visibility,
+                                "missing_fields": list(preview.missing),
+                                "options": list(preview.missing_options)}
                     outcome = _record_outcome(
                         context, _with_option_data(preview, selected, values), selected.adapter.path,
                     )

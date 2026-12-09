@@ -9,12 +9,10 @@ from elbow_helper.features.cwl.queries import (
     CwlPerformanceRow,
     CwlPerformanceSnapshot,
 )
-from elbow_helper.features.clan_transfers.queries import (
-    PendingTransferRequest, TransferQueueSnapshot,
-)
+from elbow_helper.features.clan_transfers.queries import PendingTransferRequest
 from elbow_helper.agent.features.clan_reporting.report import MissingElderReport
 from elbow_helper.agent.features.cwl.report import CwlPerformanceReport
-from elbow_helper.agent.features.clan_transfers.report import TransferQueueReport
+from elbow_helper.agent.features.clan_transfers.report import TransferReport
 from .guild_boundary import require_guild
 
 
@@ -50,15 +48,8 @@ def decode_cwl_performance(row: dict[str, Any], guild_id: int) -> Any:
 
 def decode_pending_transfer_requests(row: dict[str, Any], guild_id: int) -> Any:
     require_guild(row, guild_id, "Pending transfer report")
-    return TransferQueueReport(
+    return TransferReport(
         row["report_id"], row["guild_id"], row["observed_at"],
-        row["request_ttl_hours"], row["registered_queue_count"],
         row["omitted_inaccessible_count"],
-        tuple(TransferQueueSnapshot(
-            clan_code=item["clan_code"], thread_id=item["thread_id"],
-            stored_request_count=item["stored_request_count"],
-            expired_stored_count=item["expired_stored_count"],
-            pending=tuple(PendingTransferRequest(**request)
-                          for request in item["pending"]),
-        ) for item in row["queues"]),
+        tuple(PendingTransferRequest(**request) for request in row["requests"]),
     )

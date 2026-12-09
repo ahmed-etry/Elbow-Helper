@@ -1,140 +1,93 @@
-"""Permission-filtered read tools for unresolved clan-transfer queues."""
+"""Read waiting accounts with the destination chat's access rules."""
 
-from __future__ import annotations
-
-from typing import Any, Mapping
 from uuid import uuid4
 
-from elbow_helper.features.clan_transfers.config import CLAN_TRANSFER_QUEUES
+from elbow_helper.features.clan_transfers.config import DESTINATIONS
 from elbow_helper.infrastructure.ai import AgentToolDefinition
-
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.engine.models import RegisteredAgentTool
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
-from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
-from elbow_helper.agent.features.clan_transfers.report import TransferQueueReport
+from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from .report import TransferReport
 
 
-USAGE_NOTES = {
-    "read_pending_transfer_requests": (
-        "Requests are destination claims, not approvals or completed transfers."
-    ),
-}
+WAITING_NOTE = "Everyone listed is still waiting: an account comes off once it's in the clan, after a cancel, or after 12 hours."
+CLAN_OPTION = {"type": "string", "enum": sorted(DESTINATIONS)}
 
 
-TOOL_CONTRACTS = {
-    "read_pending_transfer_requests": CapabilityContract(
-        entity_fields=(("clan_code", "destination_clan"),),
-    ),
-    "read_pending_transfer_report": CapabilityContract(
-        entity_fields=(
-            ("report_id", "pending_transfer_report"),
-            ("clan_code", "destination_clan"),
-            ("member_id", "discord_member"),
+async def _can_see_destination(context, channel_id):
+    channel = await accessible_message_channel(context, channel_id)
+    member = context.guild.get_member(context.member.id)
+    return channel is not None and member is not None and channel.permissions_for(member).view_channel
+
+
+def transfer_tools():
+    return (
+        RegisteredAgentTool(
+            AgentToolDefinition(
+                name="read_pending_transfer_requests",
+                description="Read which accounts are waiting to join each family clan, from clan chats the requester can see.",
+                parameters={"type": "object", "properties": {"clan_code": CLAN_OPTION},
+                            "required": [], "additionalProperties": False},
+                usage_note=WAITING_NOTE,
+            ), read_pending_transfer_requests,
+            contract=CapabilityContract(entity_fields=(("clan_code", "destination_clan"),)),
         ),
-        retained_fields=("report_id",),
-    ),
-}
-
-
-def transfer_tools() -> tuple[RegisteredAgentTool, ...]:
-    definitions = (
-        ("read_pending_transfer_requests",
-         "Read unresolved requests from accessible clan transfer queues.",
-         {"clan_code": {"type": "string", "enum": sorted(CLAN_TRANSFER_QUEUES)}},
-         (), read_pending_transfer_requests),
-        ("read_pending_transfer_report",
-         "Read a page of the retained pending transfer report.",
-         {"report_id": {"type": "string", "maxLength": 32},
-          "offset": {"type": "integer", "minimum": 0},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 25},
-          "clan_code": {"type": "string",
-          },
-          "member_id": {"type": "integer", "minimum": 1}},
-         ("report_id",), read_pending_transfer_report),
+        RegisteredAgentTool(
+            AgentToolDefinition(
+                name="read_pending_transfer_report",
+                description="Read a page of the retained pending transfer report.",
+                parameters={"type": "object", "properties": {
+                    "report_id": {"type": "string", "maxLength": 32},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 25},
+                    "clan_code": CLAN_OPTION,
+                    "member_id": {"type": "integer", "minimum": 1},
+                }, "required": ["report_id"], "additionalProperties": False},
+            ), read_pending_transfer_report,
+            contract=CapabilityContract(
+                entity_fields=(("report_id", "pending_transfer_report"), ("clan_code", "destination_clan"),
+                               ("member_id", "discord_member")),
+                retained_fields=("report_id",),
+            ),
+        ),
     )
-    return tuple(RegisteredAgentTool(AgentToolDefinition(
-        name=name, description=description,
-        parameters={"type": "object", "properties": properties,
-                    "required": list(required), "additionalProperties": False},
-        usage_note=USAGE_NOTES.get(name, ""),
-    ), handler,
-        contract=TOOL_CONTRACTS[name],
-    ) for name, description, properties, required, handler in definitions)
 
 
-async def read_pending_transfer_requests(
-    context: AgentRequestContext, arguments: Mapping[str, Any],
-) -> Mapping[str, Any]:
+async def read_pending_transfer_requests(context, arguments):
     await require_evidence_access(context)
     if context.transfer_queries is None:
-        return {"error": "Clan transfer queue evidence is not available."}
-    selected_clan_code = arguments.get("clan_code")
-    if selected_clan_code is not None and (
-        not isinstance(selected_clan_code, str)
-        or selected_clan_code not in CLAN_TRANSFER_QUEUES
-    ):
+        return {"error": "Stored clan transfer requests could not be read."}
+    selected = arguments.get("clan_code")
+    if selected is not None and selected not in DESTINATIONS:
         return {"error": "Unknown Brown Elbow transfer destination."}
-    registrations = tuple(
-        row for row in context.transfer_queries.queue_registrations()
-        if selected_clan_code is None or row.clan_code == selected_clan_code
-    )
+    codes = (selected,) if selected is not None else tuple(DESTINATIONS)
     accessible = []
-    for registration in registrations:
-        if await accessible_message_channel(context, registration.thread_id) is None:
-            continue
-        accessible.append(registration)
-    try:
-        snapshot = context.transfer_queries.pending_snapshot(
-            clan_codes=tuple(row.clan_code for row in accessible),
-        )
-    except ValueError:
-        return {"error": "Stored clan transfer requests could not be read."}
-    context.state.source_channels.update(row.thread_id for row in accessible)
+    for code in codes:
+        channel_id = DESTINATIONS[code][0]
+        if await _can_see_destination(context, channel_id):
+            accessible.append(code)
+            context.state.source_channels.add(channel_id)
     await require_evidence_access(context)
-    try:
-        report = TransferQueueReport(
-            uuid4().hex, context.guild.id, snapshot.observed_at,
-            snapshot.request_ttl_hours, len(registrations),
-            len(registrations) - len(accessible), snapshot.queues,
-        )
-    except ValueError:
-        return {"error": "Stored clan transfer requests could not be read."}
-    if not any(queue.pending for queue in report.queues):
-        return {**report.manifest(), "report_id": None,
-                "selected_clan_code": selected_clan_code}
-    try:
-        retain_report(context.state.reports, report)
-    except ArtifactCapacityError:
-        return {"error": "The complete pending transfer report is too large to retain in this conversation."}
-    return {**report.page(), "selected_clan_code": selected_clan_code}
+    observed_at, rows = context.transfer_queries.pending(accessible)
+    report = TransferReport(uuid4().hex, context.guild.id, observed_at, len(codes) - len(accessible), rows)
+    if rows:
+        try:
+            retain_report(context.state.reports, report)
+        except ArtifactCapacityError:
+            return {"error": "The complete pending transfer report is too large to retain in this conversation."}
+    return {**report.page(), "selected_clan_code": selected}
 
 
-async def read_pending_transfer_report(
-    context: AgentRequestContext, arguments: Mapping[str, Any],
-) -> Mapping[str, Any]:
+async def read_pending_transfer_report(context, arguments):
     await require_evidence_access(context)
     report = context.state.reports.get(arguments["report_id"])
-    if not isinstance(report, TransferQueueReport) or report.guild_id != context.guild.id:
-        return {"error": "That pending transfer report is not available in this conversation. Read the queues again."}
-    clan_code = None
-    if "clan_code" in arguments:
-        value = str(arguments.get("clan_code") or "").strip().upper()
-        if value not in CLAN_TRANSFER_QUEUES:
-            return {
-                "error": "Unknown Brown Elbow transfer destination.",
-                "known_clan_codes": sorted(CLAN_TRANSFER_QUEUES),
-            }
-        clan_code = value
-    member_id = arguments.get("member_id")
-    if member_id is not None and (type(member_id) is not int or member_id <= 0):
-        return {"error": "A valid Discord member ID is required."}
-    result = report.page(
+    if not isinstance(report, TransferReport) or report.guild_id != context.guild.id:
+        return {"error": "That report is unavailable in this conversation."}
+    for code in dict.fromkeys(row.clan_code for row in report.requests):
+        if not await _can_see_destination(context, DESTINATIONS[code][0]):
+            return {"error": "That report is unavailable in this conversation."}
+    return report.page(
         offset=arguments.get("offset", 0), limit=arguments.get("limit", 25),
-        clan_code=clan_code, member_id=member_id,
+        clan_code=arguments.get("clan_code"), member_id=arguments.get("member_id"),
     )
-    await require_evidence_access(context)
-    return result
-
-
-__all__ = ["transfer_tools"]

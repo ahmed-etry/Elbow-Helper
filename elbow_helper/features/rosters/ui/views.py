@@ -14,6 +14,7 @@ from elbow_helper.infrastructure.discord.pagination import LAST_PAGE_LABEL
 from elbow_helper.infrastructure.discord.pagination import NEXT_PAGE_LABEL
 from elbow_helper.infrastructure.discord.pagination import PREV_PAGE_LABEL
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
+from elbow_helper.infrastructure.discord.views import linked_account_option
 from ..config import ROSTER_SELECTOR_PAGE_SIZE
 from ..models import LinkedAccount
 from ..models import RosterMember
@@ -167,19 +168,10 @@ class AccountSelect(discord.ui.Select):
         row: int = 0,
     ):
         selected = selected_tags or set()
-        options = []
-        for account in accounts[:ROSTER_SELECTOR_PAGE_SIZE]:
-            clan = account.clan_code or "No clan"
-            th = f"TH{account.townhall}" if account.townhall else "TH unknown"
-            details = f"{th} • {clan}"
-            options.append(
-                discord.SelectOption(
-                    label=f"{account.player_name} ({account.player_tag})"[:100],
-                    value=account.player_tag,
-                    description=details[:100],
-                    default=account.player_tag in selected,
-                )
-            )
+        options = [
+            linked_account_option(account, selected=account.player_tag in selected)
+            for account in accounts[:ROSTER_SELECTOR_PAGE_SIZE]
+        ]
         super().__init__(
             placeholder=(
                 "Select accounts to remove"

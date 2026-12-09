@@ -20,7 +20,7 @@ from elbow_helper.agent.features.event_stats.report import EventScheduleReport
 from elbow_helper.agent.features.member_lifecycle.report import MemberLifecycleReport
 from elbow_helper.agent.features.clan_reporting.report import MissingElderReport
 from elbow_helper.agent.features.cwl.report import CwlPerformanceReport
-from elbow_helper.agent.features.clan_transfers.report import TransferQueueReport
+from elbow_helper.agent.features.clan_transfers.report import TransferReport
 from elbow_helper.agent.features.hibernation.report import HibernationReport
 from elbow_helper.agent.features.support_tickets.report import SupportTicketReport
 from elbow_helper.agent.features.recruitment.report import RecruitmentTrialReport
@@ -141,7 +141,7 @@ def encode_conversation(
         elif isinstance(report, CwlPerformanceReport):
             reports.append({"kind": "cwl_performance", "report_id": report.report_id,
                             "guild_id": report.guild_id, "snapshot": asdict(report.snapshot)})
-        elif isinstance(report, TransferQueueReport):
+        elif isinstance(report, TransferReport):
             reports.append({"kind": "pending_transfer_requests", **report.storage_payload()})
         elif isinstance(report, HibernationReport):
             reports.append({"kind": "active_hibernation", **report.storage_payload()})
@@ -218,6 +218,13 @@ def decode_conversation(
     if not isinstance(data, dict) or type(data.get("format")) is not int or data["format"] not in (1, 2):
         raise ValueError("Unsupported conversation snapshot format")
     snapshot_format = data["format"]
+    # Old transfer reports name members in retired threads and have no account data.
+    ignored_ids = {
+        row["report_id"] for row in data["reports"]
+        if row["kind"] == "approved_knowledge"
+        or (row["kind"] == "pending_transfer_requests" and "queues" in row)
+    }
+    data["reports"] = [row for row in data["reports"] if row["report_id"] not in ignored_ids]
     if snapshot_format == 1 and data.get("reports"):
         raise ValueError("Legacy report provenance cannot be restored safely")
     if len(data["turns"]) > MAX_RETAINED_TURNS or len(data["reply_ids"]) > MAX_REPLY_REFERENCES:
@@ -293,10 +300,6 @@ def decode_conversation(
             )
         _validate_checkpoint(checkpoint, conversation.turns)
         conversation.checkpoint = checkpoint
-    ignored_ids = {
-        row["report_id"] for row in data["reports"] if row["kind"] == "approved_knowledge"
-    }
-    data["reports"] = [row for row in data["reports"] if row["kind"] != "approved_knowledge"]
     for field in ("report_sources", "report_access_requirements"):
         if isinstance(data.get(field), dict):
             data[field] = {
