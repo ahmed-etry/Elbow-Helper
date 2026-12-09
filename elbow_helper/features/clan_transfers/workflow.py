@@ -347,22 +347,22 @@ class TransferWorkflow:
 
     async def _edit_post(self, post, content, embed):
         previous = post.embeds[0] if len(post.embeds) == 1 else None
-        attachments = list(post.attachments)
-        if previous is not None and previous.title == embed.title:
-            picture = next((item for item in attachments if item.filename in WAIT_ANIMATIONS), None)
-            if picture is not None:
-                embed.set_thumbnail(url=f"attachment://{picture.filename}")
-            if (post.content == content and previous.fields == embed.fields and previous.colour == embed.colour
-                    and previous.author.name == embed.author.name and previous.author.url == embed.author.url
-                    and previous.author.icon_url == embed.author.icon_url
-                    and bool(previous.thumbnail.url) == bool(picture)):
-                return
+        thumbnail_url = previous.thumbnail.url if previous is not None else None
+        filename = (thumbnail_url or "").partition("?")[0].rsplit("/", 1)[-1]
+        edit_options = {}
+        if filename in WAIT_ANIMATIONS:
+            embed.set_thumbnail(url=f"attachment://{filename}")
         else:
             picture = await self._thumbnail_file(embed)
             if picture is not None:
-                attachments.append(picture)
-        await post.edit(content=content, embed=embed, attachments=attachments,
-                        allowed_mentions=discord.AllowedMentions.none())
+                edit_options["attachments"] = [picture]
+        if previous is not None and previous.title == embed.title:
+            if (post.content == content and previous.fields == embed.fields and previous.colour == embed.colour
+                    and previous.author.name == embed.author.name and previous.author.url == embed.author.url
+                    and previous.author.icon_url == embed.author.icon_url
+                    and bool(thumbnail_url) == bool(embed.thumbnail.url) and not edit_options):
+                return
+        await post.edit(content=content, embed=embed, allowed_mentions=discord.AllowedMentions.none(), **edit_options)
 
     async def _publish(self, code, post, pending, clan, *, roster=None, ping=False):
         if not pending:
