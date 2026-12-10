@@ -19,11 +19,6 @@ TRANSFER_STATE_FILE = Document("cwl_transfers")
 DASHBOARD_STATE_FILE = Document("cwl_dashboards")
 ROUTER_STATE_FILE = Document("cwl_routing")
 BONUS_CONFIG_FILE = Document("cwl_bonus_rules")
-BONUS_DASHBOARD_STATE_FILE = Document("cwl_bonus_boards")
-BONUS_AUTOMATION_START_MONTH_KEY = (2026 * 12) + 5
-
-# Temporary feature switch for the bonus workflow.
-CWL_BONUS_ECONOMY_ENABLED = False
 
 CWL_HQ_CHANNEL_ID = 1191331025666723941
 CWL_THREAD_ARCHIVE_AFTER_DAYS = 3

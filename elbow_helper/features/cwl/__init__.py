@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from elbow_helper.core.lifecycle import ElbowHelperBot
-from .bonus.dashboard import CwlBonusDashboardView
+from .bonus.draft_views import BonusDraftView
+from .config import BONUS_THREADS
 from .config import CWL_CLAN_CODES
 from .config import DASHBOARD_THREADS
 from .cog import CwlManagement
@@ -16,12 +17,6 @@ __all__ = ["CwlQueries", "setup"]
 
 
 async def setup(bot: ElbowHelperBot) -> None:
-    achievements = bot.get_cog("Achievements")
-    achievement_rewards = getattr(achievements, "rewards", None)
-    if achievement_rewards is None:
-        raise RuntimeError(
-            "CWL management requires the Achievements reward service"
-        )
     clan_health = bot.get_cog("ClanHealth")
     clan_health_repository = getattr(clan_health, "directory", None)
     if clan_health_repository is None:
@@ -53,7 +48,6 @@ async def setup(bot: ElbowHelperBot) -> None:
         profiles,
         bot.google_publisher,
         bot.workbook_writer,
-        achievement_rewards,
         clan_health_repository,
         account_links,
         rosters.queries,
@@ -61,7 +55,8 @@ async def setup(bot: ElbowHelperBot) -> None:
         cwl_reads,
     )
     await bot.add_cog(cog)
-    bot.add_view(CwlBonusDashboardView(cog))
+    for clan_code in BONUS_THREADS:
+        bot.add_view(BonusDraftView(cog, clan_code))
     bot.add_view(CwlTransferHubView(cog, placements_released=False))
     for clan_code in CWL_CLAN_CODES:
         bot.add_view(CwlBoardView(cog, clan_code, preparation=True, stats=True))

@@ -32,10 +32,7 @@ from elbow_helper.configuration.roles import LEAD_PLUS
 from elbow_helper.infrastructure.time import resolve_timezone
 from .helpers import wait_for_boot_complete
 from .config import BRIEF_MODES
-from .config import BONUS_AUTOMATION_START_MONTH_KEY
 from .config import CLAN_CHOICES
-from .config import CWL_BONUS_ECONOMY_ENABLED
-from .config import CWL_HQ_CHANNEL_ID
 from .config import ROSTER_DEADLINE_MODES
 from .config import SCHEDULER_STATE_FILE
 from .config import WAR_SPECIALIST_ROLE_MENTION
@@ -306,8 +303,6 @@ class CwlAnnouncementMixin:
             # The loop runs every minute and fires each action once per roster cycle.
             now = datetime.now(dt_timezone.utc)
             await self._cleanup_expired_transfer_reminders(now)
-            year = now.year
-            month = now.month
             automation = await self.roster_automation.cwl_signup_window(now)
 
             async def resolve_channel(channel_id: int) -> Optional[discord.abc.Messageable]:
@@ -318,14 +313,6 @@ class CwlAnnouncementMixin:
                     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                         return None
                 return channel
-
-            def should_fire(key: str, target: datetime, max_late: timedelta = timedelta(hours=24)) -> bool:
-                # Allow late catch-up after downtime while preventing stale sends days later.
-                if key in self._sent_keys:
-                    return False
-                if now < target:
-                    return False
-                return (now - target) <= max_late
 
             if automation is not None:
                 roster, signup_window = automation
@@ -406,24 +393,6 @@ class CwlAnnouncementMixin:
                         SECOND_REMINDER_TEMPLATE,
                     )
 
-            bonus_month_key = (year * 12) + month
-            bonus_board_time = datetime(year, month, 13, 8, 0, tzinfo=dt_timezone.utc)
-            bonus_board_key = f"bonus-board-{year}-{month}"
-            if (
-                CWL_BONUS_ECONOMY_ENABLED
-                and bonus_month_key >= BONUS_AUTOMATION_START_MONTH_KEY
-                and should_fire(bonus_board_key, bonus_board_time, max_late=timedelta(days=31))
-            ):
-                channel = await resolve_channel(CWL_HQ_CHANNEL_ID)
-                if isinstance(channel, discord.TextChannel):
-                    posted = await self._post_bonus_dashboard(
-                        mode="final",
-                        target_channel=channel,
-                        ping_helper=True,
-                    )
-                    if posted is not False:
-                        self._sent_keys.add(bonus_board_key)
-                        self._save_scheduler_state()
         except Exception as e:
             LOGGER.exception("reminder loop iteration failed: %s", e)
 

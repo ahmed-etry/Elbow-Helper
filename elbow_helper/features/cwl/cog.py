@@ -20,13 +20,12 @@ from elbow_helper.infrastructure.exports import GoogleSheetsPublisher
 from elbow_helper.infrastructure.exports import WorkbookWriter
 
 from .announcements import CwlAnnouncementMixin
-from .bonus import CwlBonusDashboardMixin
 from .bonus import CwlBonusMixin
 from .bonus import BonusAnalysisService
 from .bonus import BonusConfigRepository
-from .bonus import BonusDashboardStore
 from .bonus import BonusReportService
 from .bonus import BonusWorkbookWriter
+from .bonus.draft_posts import CwlBonusDraftMixin
 from .config import CLAN_NAME_TO_TAG
 from .config import THREAD_STATE_FILE
 from .queries import CwlQueries
@@ -48,7 +47,6 @@ from .war_board import CwlWarBoardMixin
 
 if TYPE_CHECKING:
     from elbow_helper.data.reads import CwlReads
-    from elbow_helper.features.achievements.rewards import AchievementRewardService
     from elbow_helper.features.clan_health.record import HealthRecord
     from elbow_helper.features.rosters.services.accounts import AccountLinkSource
     from elbow_helper.features.rosters.services.automation import RosterAutomationService
@@ -61,7 +59,7 @@ class CwlManagement(
     CwlTransferHubMixin,
     CwlTransferMixin,
     CwlDashboardMixin,
-    CwlBonusDashboardMixin,
+    CwlBonusDraftMixin,
     CwlBonusMixin,
     CwlRosterAnalysisMixin,
     CwlRosterExportMixin,
@@ -81,7 +79,6 @@ class CwlManagement(
         profiles: ProfileDemand,
         google_publisher: GoogleSheetsPublisher,
         workbook_writer: WorkbookWriter,
-        achievement_rewards: AchievementRewardService,
         # Clan health's account directory, from the family record.
         clan_health_repository: HealthRecord,
         account_links: AccountLinkSource,
@@ -94,7 +91,6 @@ class CwlManagement(
         self.profiles = profiles
         self.google_publisher = google_publisher
         self.workbook_writer = workbook_writer
-        self.achievement_rewards = achievement_rewards
         self.clan_health_repository = clan_health_repository
         self.account_links = account_links
         self.roster_queries = roster_queries
@@ -131,7 +127,9 @@ class CwlManagement(
             google_publisher,
             self.cwl_exports,
         )
-        self.bonus_dashboard_store = BonusDashboardStore(load=False)
+        self._bonus_draft_lock = asyncio.Lock()
+        self._verified_bonus_drafts = set()
+        self._bonus_season_lock = asyncio.Lock()
         self._monthly_rooms_lock = asyncio.Lock()
         self._old_cwl_posts_lock = asyncio.Lock()
         self._season_cleanup_lock = asyncio.Lock()
@@ -160,7 +158,6 @@ class CwlManagement(
         self.load_data()
         self._sent_keys = set(self._load_sent_keys())
         self.dashboard_state = self._load_dashboard_state()
-        self.bonus_dashboard_store.state = self.bonus_dashboard_store._load()
         self.transfer_state = self._load_transfer_state()
         if getattr(self, "_transfer_state_needs_save", False):
             self._save_transfer_state()

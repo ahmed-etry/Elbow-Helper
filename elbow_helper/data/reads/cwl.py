@@ -377,6 +377,37 @@ class CwlReads(RecordReads):
                                            war_tags=war_tags))
         return groups
 
+    async def bonus_group(self, clan, season, final_war_id):
+        """The saved group and full signup roster for the clan's recorded final round."""
+        return await self._read(self._bonus_group, clan_tags([clan])[0], season, final_war_id, timestamp())
+
+    def _bonus_group(self, connection, clan, key, final_war_id, at):
+        season = connection.execute(
+            "SELECT s.* FROM cwl_seasons s JOIN cwl_season_sources c ON c.season_id=s.id "
+            "JOIN cwl_rounds r ON r.season_id=s.id JOIN wars w ON w.war_tag=r.war_tag "
+            "WHERE s.season_key=? AND c.clan_tag=? AND w.id=?", (key, clan, final_war_id),
+        ).fetchone()
+        if season is None:
+            return None
+        signal = war_signal(connection, "cwl_group", clan, at)
+        result = self._group_wars(connection, clan, at, signal, season, season["state"])
+        result["roster"] = [dict(player) for player in connection.execute(
+            "SELECT player_tag AS tag,name,townhall FROM cwl_players WHERE season_id=? AND clan_tag=? ORDER BY player_tag",
+            (season["id"], clan),
+        )]
+        return result
+
+    async def other_bonus_roster_tags(self, clan, clans, season):
+        return await self._read(self._other_bonus_roster_tags, clan, clan_tags(clans), season)
+
+    @staticmethod
+    def _other_bonus_roster_tags(connection, clan, clans, season):
+        return [row[0] for row in connection.execute(
+            "SELECT DISTINCT p.player_tag FROM cwl_players p JOIN cwl_seasons s ON s.id=p.season_id "
+            f"WHERE s.season_key=? AND p.clan_tag!=? AND p.clan_tag IN ({placeholders(clans)})",
+            (season, clan, *clans),
+        )]
+
     def _group_wars(self, connection, clan, at, signal, season, state, *, war_tags=None):
         result = {"clan_tag": clan, "state": state, "season_id": None, "season_key": None,
                   "round_count": 0, "wars": [], "signal": signal, "coverage": envelope([signal], at=at)}

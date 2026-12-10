@@ -1,7 +1,6 @@
 """Cwl agent capabilities."""
 
 from elbow_helper.agent.features.cwl.reads import cwl_tools
-from elbow_helper.agent.features.cwl.bonus_review import cwl_bonus_review_tools
 from elbow_helper.agent.features.cwl.bonus_scoring import cwl_bonus_scoring_tools
 from elbow_helper.agent.features.cwl.cc_status import cwl_cc_status_tools
 from elbow_helper.agent.features.cwl.prep_board import cwl_prep_refresh_tools
@@ -18,7 +17,6 @@ from elbow_helper.agent.features.cwl.cc_status import UNDO_HANDLERS as CC_STATUS
 
 TOOLS = (
     *cwl_tools(),
-    *cwl_bonus_review_tools(),
     *cwl_bonus_scoring_tools(),
     *cwl_cc_status_tools(),
     *cwl_prep_refresh_tools(),

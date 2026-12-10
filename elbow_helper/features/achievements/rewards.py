@@ -9,6 +9,8 @@ from typing import Any
 
 import discord
 
+from elbow_helper.configuration.roles import MEMBERS
+
 
 @dataclass(frozen=True, slots=True)
 class RewardBatchResult:
@@ -32,6 +34,8 @@ class AchievementRewardService:
     ) -> str | None:
         if self._owner._is_leadership_any(member):
             return "leadership excluded"
+        if not any(member.get_role(role_id) for role_id in MEMBERS):
+            return "not a member"
         return None
 
     async def award_achievement(

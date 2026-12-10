@@ -417,6 +417,13 @@ class CwlDashboardMixin:
         return own_destr > opp_destr
 
 
+    def _cwl_bonus_count(self, wars, clan_tag, league_name):
+        war_size = next((war["teamSize"] for war in wars if war.get("teamSize")), None)
+        return self._cwl_guaranteed_bonus_slots(league_name, war_size) + sum(
+            self._did_clan_win_war(war, clan_tag) for war in wars
+        )
+
+
     def _render_cwl_stars_image(
         self,
         clan_name: str,
@@ -524,7 +531,6 @@ class CwlDashboardMixin:
         player_stats: Dict[str, Dict[str, Any]] = {}
         period_candidates: List[datetime] = []
         league_name = next((war["_league"] for war in wars if war.get("_league")), None)
-        wins_count = 0
 
         # Use ended rounds only so rankings do not fluctuate with in-progress/prep war payloads.
         for war in ended_wars:
@@ -534,8 +540,6 @@ class CwlDashboardMixin:
             start_dt = coc_time_to_datetime(war.get("startTime"))
             if start_dt:
                 period_candidates.append(start_dt)
-            if self._did_clan_win_war(war, clan_tag):
-                wins_count += 1
 
             attacks_per_member = int(war.get("attacksPerMember") or 1)
             for member in own_block.get("members", []) or []:
@@ -589,9 +593,7 @@ class CwlDashboardMixin:
         period_source = min(period_candidates) if period_candidates else now
         period_ym = str(ended_wars[0].get("_season") or period_source.strftime("%Y-%m"))[:7]
         period_text = datetime.strptime(period_ym, "%Y-%m").strftime("%b %Y")
-        war_size = next((war["teamSize"] for war in ended_wars if war.get("teamSize")), None)
-        guaranteed_slots = self._cwl_guaranteed_bonus_slots(league_name, war_size)
-        bonuses_assignable = guaranteed_slots + wins_count
+        bonuses_assignable = self._cwl_bonus_count(ended_wars, clan_tag, league_name)
 
         image_file = self._render_cwl_stars_image(
             clan_name,
