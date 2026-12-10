@@ -1,11 +1,14 @@
 """Persistent war polling, using only the application's shared Clash client.
 
 Nine clans: 2,592 current-war + 9 war-log logical GETs/day off season,
-plus end checks, rollover recovery and paginated backfill. CWL days 1-11
-add at most 9*288=2,592 group GETs/day and 1,440*V mutable relevant war
-reads/day. V includes preparation wars; family mirrors reduce it.
-Unknown round tags need one discovery GET each; unrelated pairings stop
-there. Shared API Cache-Control reuse can reduce origin requests.
+plus end checks, rollover recovery and paginated backfill. While CWL groups
+are unsettled, add at most 9*288=2,592 group GETs/day and 1,440*V mutable
+family war reads/day. V includes preparation wars; family mirrors reduce it.
+Unknown round tags need one discovery GET each. Outside pairings wait
+through preparation, then use up to 48 battle reads per 24 hours and one
+final read each: 9*3*(48+1)=1,323 extra GETs per normal battle day across
+nine distinct eight-clan groups. Shared API Cache-Control reuse can reduce
+origin requests.
 Each pass is one run row; routine polls share wall-clock slots, so all due
 clans share that pass. Only failed items add a receipt.
 """
@@ -14,10 +17,11 @@ from datetime import datetime, timezone
 import json
 from urllib.parse import urlencode
 
+from elbow_helper.domain.cwl_season import round_seven_war, scheduled_start
 from elbow_helper.domain.player_tags import encode_clash_tag
 from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 from elbow_helper.data.store import now_us
-from elbow_helper.data.store.war_state import enqueue
+from elbow_helper.data.store.war_state import cwl_season_absences, cwl_season_groups, enqueue
 from elbow_helper.data.store.wars import SECOND, record_response
 
 
@@ -26,10 +30,10 @@ MAX_LOG_PAGES_PER_PASS = 10
 
 def due_jobs(connection, clans, at):
     with sqlite_transaction(connection, immediate=True):
-        window = datetime.fromtimestamp(at / SECOND, timezone.utc).day <= 11
+        pending_checks = pending_cwl_groups(connection, clans, at)
         for clan in clans:
             for kind in ("current_war", "war_log", "cwl_group"):
-                if kind == "cwl_group" and not window:
+                if kind == "cwl_group" and clan.tag not in pending_checks:
                     continue
                 connection.execute("INSERT OR IGNORE INTO war_collection_state(source_kind,scope_id,next_due_at) VALUES (?,?,?)",
                                    (kind, clan.tag, at))
@@ -38,9 +42,28 @@ def due_jobs(connection, clans, at):
             "WHERE s.enabled=1 AND s.next_due_at<=? "
             "ORDER BY CASE s.source_kind WHEN 'current_war' THEN 0 WHEN 'cwl_group' THEN 1 WHEN 'cwl_war' THEN 2 ELSE 3 END,s.scope_id",
             (at,)).fetchall()
-        return [dict(row) for row in rows if row["source_kind"] != "cwl_group" or window or connection.execute(
-            "SELECT 1 FROM cwl_season_sources src JOIN cwl_seasons s ON s.id=src.season_id "
-            "WHERE src.clan_tag=? AND s.final_at IS NULL", (row["scope_id"],)).fetchone()]
+        return [dict(row) for row in rows if row["source_kind"] != "cwl_group" or row["scope_id"] in pending_checks]
+
+
+def pending_cwl_groups(connection, clans, at):
+    current = datetime.fromtimestamp(at / SECOND, timezone.utc)
+    key = current.strftime("%Y-%m")
+    tags = tuple(clan.tag for clan in clans if clan.cwl_role_id is not None)
+    if not tags or current < scheduled_start(key):
+        return set()
+
+    groups = cwl_season_groups(connection, tags, key).get(key, {})
+    absent = cwl_season_absences(connection, tags, key).get(key, {})
+    pending = set()
+    for tag in tags:
+        if tag in groups:
+            # The war source follows round seven through its final response.
+            end, _ = round_seven_war(groups[tag])
+            if end is None or end > at:
+                pending.add(tag)
+        elif tag not in absent or absent[tag] > at:
+            pending.add(tag)
+    return pending
 
 
 def append_item(connection, run, kind, scope, at):

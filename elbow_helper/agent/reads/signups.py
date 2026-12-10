@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
+from elbow_helper.domain.cwl import league_month_from_signup
 from elbow_helper.features.rosters.config import CWL_SIGNUP_ROSTER_ID
 from elbow_helper.agent.safety.access import accessible_message_channel
 
@@ -12,9 +13,7 @@ LEAGUE_MONTHS_ONLY = 'CWL signups and rosters are chosen by league month: use se
 
 def league_month(cycle):
     """Signups for a league open in the month before it, so a cycle serves the next month's league."""
-    opened = datetime.fromtimestamp(cycle.opened_ts, timezone.utc)
-    year, month = (opened.year + 1, 1) if opened.month == 12 else (opened.year, opened.month + 1)
-    return f'{year:04d}-{month:02d}'
+    return league_month_from_signup(cycle.opened_ts)
 
 
 def cycle_dates(roster, cycle):

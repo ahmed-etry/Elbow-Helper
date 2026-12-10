@@ -16,6 +16,7 @@ KINDS = {
     "leadership_news": frozenset(),
     # Saved state for the bot's channel renames; records no events.
     "renames": frozenset(),
+    "cwl_season": frozenset(),
     "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "transfer_completed",
                             "queue_cleared", "voided"}),
     "support": frozenset({"ticket_opened", "ticket_closed", "ticket_reopened", "ticket_deleted", "voided"}),

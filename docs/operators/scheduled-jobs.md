@@ -8,7 +8,7 @@ due. A check that fails is saved as a failure, never as an empty result.
 |---|---|
 | Clan members and details | Every 15 minutes |
 | Player profiles and battle logs | Hourly for family and linked accounts, and whenever a feature needs a more recent profile |
-| Wars and CWL | Current wars and league groups about every 5 minutes; CWL wars every minute; more often near the end of a war; war logs daily |
+| Wars and CWL | Current wars about every 5 minutes; each clan's league group about every 5 minutes from the 1st at 08:00 UTC until that clan's last round ends, or until signup closes without a league; CWL wars every minute; more often near the end of a war; war logs daily |
 | Ranked history | League history daily; active ranked groups every 6 hours and after the season ends |
 | Raids and game lists | Raid weekends hourly; the Gold Pass season and league and label lists daily |
 | Discord | Joins, leaves, and role changes as they happen, plus a full member check at startup and daily; last-message times saved every 5 minutes |

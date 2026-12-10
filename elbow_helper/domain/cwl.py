@@ -35,3 +35,10 @@ def is_cwl_window(reference: datetime | None = None) -> bool:
     """Return whether the UTC date is inside the normal CWL window."""
     current = reference or datetime.now(timezone.utc)
     return 1 <= current.astimezone(timezone.utc).day <= 11
+
+
+def league_month_from_signup(opened_ts: int) -> str:
+    """A signup cycle serves the league in the following month."""
+    opened = datetime.fromtimestamp(opened_ts, timezone.utc)
+    year, month = (opened.year + 1, 1) if opened.month == 12 else (opened.year, opened.month + 1)
+    return f"{year:04d}-{month:02d}"

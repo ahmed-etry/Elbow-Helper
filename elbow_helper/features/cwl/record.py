@@ -22,6 +22,7 @@ from typing import Any, Iterable
 
 from elbow_helper.configuration.clans import CLANS
 from elbow_helper.domain.cwl import SCORED_WARS_LIMIT, CwlWarSelectionError, is_cwl_window
+from elbow_helper.domain.cwl_season import absence_cutoff
 from elbow_helper.domain.war_views import board_payload, war_entry
 
 from elbow_helper.infrastructure.discord.war_boards import coc_time_to_datetime
@@ -150,10 +151,13 @@ class CwlGroups:
         group = await self.group(clan_code)
         if group is None:
             return "unavailable"
+        key = now.astimezone(timezone.utc).strftime("%Y-%m")
         # A league that started this month stays started.
-        if group["season_id"] is not None and group["season_key"] == now.astimezone(timezone.utc).strftime("%Y-%m"):
+        if group["season_id"] is not None and group["season_key"] == key:
             return "started"
-        # Not started is only as good as the latest check: a league may have started since.
+        checked_at = group["signal"]["last_good_at"] or 0
+        if group["state"] == "notInWar" and absence_cutoff(key) <= checked_at <= int(now.timestamp() * SECOND):
+            return "not_started"
         return "not_started" if group_checked(group) else "unavailable"
 
 

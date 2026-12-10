@@ -1,8 +1,10 @@
 """Competition facts, written only on change through the family writer."""
 
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 
+from elbow_helper.domain.cwl_season import absence_cutoff
 from elbow_helper.domain.player_tags import normalize_player_tag
 from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 from . import war_state
@@ -12,6 +14,7 @@ from .war_projection import badge, optional_int, project_log_entry, project_war,
 
 
 SECOND = 1_000_000
+CWL_SCORE_INTERVAL = 30 * 60 * SECOND
 # The war log reports a war's end a second or two after the current war did.
 # A clan pair cannot fight twice within this margin.
 END_DRIFT = 60 * SECOND
@@ -45,6 +48,15 @@ def next_slot(at, seconds):
 def sealed(row):
     return bool(row and row["final_at"] is not None and all(row[key] for key in (
         "roster_complete", "attacks_complete", "result_complete")))
+
+
+def cwl_score_due(war, at):
+    if war is not None and war["state"] == "preparation" and at < war["start_at"]:
+        return war["start_at"]
+    due = at + CWL_SCORE_INTERVAL
+    if war is not None and at < (final_due := war["end_at"] + 90 * SECOND):
+        due = min(due, final_due)
+    return due
 
 
 def put(connection, table, keys, values):
@@ -244,7 +256,6 @@ def save_group(connection, raw, scope, family_tags, run, at):
     season = raw.get("season")
     if not isinstance(season, str) or len(season) not in (7, 10):
         raise ValueError("invalid_season")
-    from datetime import datetime
     try:
         format_string = "%Y-%m" if len(season) == 7 else "%Y-%m-%d"
         parsed = datetime.strptime(season, format_string)
@@ -313,8 +324,11 @@ def save_group(connection, raw, scope, family_tags, run, at):
     for round_no, tag in refs:
         connection.execute("INSERT OR IGNORE INTO cwl_rounds(season_id,round_no,war_tag,source_run_id) VALUES (?,?,?,?)",
                            (season_id, round_no, tag, run))
-        connection.execute("INSERT OR IGNORE INTO war_collection_state(source_kind,scope_id,next_due_at) VALUES ('cwl_war',?,?)",
-                           (tag, at))
+        # A previous collector disabled outside pairings before saving a war.
+        connection.execute(
+            "INSERT INTO war_collection_state(source_kind,scope_id,next_due_at) VALUES ('cwl_war',?,?) "
+            "ON CONFLICT(source_kind,scope_id) DO UPDATE SET enabled=1,next_due_at=excluded.next_due_at "
+            "WHERE enabled=0 AND war_id IS NULL AND json_extract(checkpoint_json,'$.unrelated')=1", (tag, at))
     return season_id
 
 
@@ -354,10 +368,13 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
         checkpoint = json.loads(state["checkpoint_json"])
         before = connection.total_changes
         connection.execute("SAVEPOINT response_facts")
+        if kind == "cwl_group" and (checks := war_state.cwl_absence_checks(state)):
+            checkpoint.setdefault("season_absences", {}).update(checks)
         interval = 86400 if kind == "war_log" else 60 if kind == "cwl_war" else 300
         due, war_id, enabled = next_slot(at, interval), state["war_id"], state["enabled"]
         status, error, count, complete = "ok", None, None, True
         rolled_back, observed, label = False, None, None
+        payload = response.payload if response is not None else None
 
         def recovery(previous, *, force=False):
             if previous and (force or checkpoint.get("recovery_war_id") != previous):
@@ -366,38 +383,58 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
 
         try:
             if kind == "cwl_group" and response is not None and response.error is None and (response.status == 404 or
-                    response.ok and isinstance(response.payload, dict) and response.payload.get("state") == "notInWar"):
+                    response.ok and isinstance(payload, dict) and payload.get("state") == "notInWar"):
                 status, label, observed = "empty", "not_in_war", {"state": "notInWar"}
-            elif response is None or not response.ok or response.error is not None or not isinstance(response.payload, dict):
+                month = datetime.fromtimestamp(at / SECOND, timezone.utc).strftime("%Y-%m")
+                if at >= absence_cutoff(month):
+                    checkpoint.setdefault("season_absences", {})[month] = at
+            elif response is None or not response.ok or response.error is not None or not isinstance(payload, dict):
                 raise ValueError("fetch_failed")
             elif kind == "cwl_group":
-                season_id = save_group(connection, response.payload, scope, family_tags, run, at)
-                observed = {"state": response.payload["state"], "season_id": season_id}
+                season_id = save_group(connection, payload, scope, family_tags, run, at)
+                observed = {"state": payload["state"], "season_id": season_id}
             elif kind == "war_log":
-                count, checkpoint, more = save_log(connection, response.payload, scope, checkpoint, run, at)
+                count, checkpoint, more = save_log(connection, payload, scope, checkpoint, run, at)
                 due = at if more else due
                 status = "ok" if count else "empty"
                 observed = {"entries": count, "more": more}
-            elif kind == "current_war" and response.payload.get("state") == "notInWar":
+            elif kind == "current_war" and payload.get("state") == "notInWar":
                 status, label, observed = "empty", "not_in_war", {"state": "notInWar"}
                 recovery(war_id, force=not checkpoint.get("current_empty", False))
                 checkpoint["current_empty"] = True
             else:
-                war = project_war(response.payload, war_tag=scope if kind == "cwl_war" else None)
+                sides = {key: payload.get(key) for key in ("clan", "opponent")}
+                score_only = kind == "cwl_war" and not any(
+                    isinstance(side, dict) and normalize_player_tag(side.get("tag")) in family_tags
+                    for side in sides.values())
+                if score_only:
+                    # The typed facts and the API field history share this payload.
+                    payload = dict(payload)
+                    for key, side in sides.items():
+                        if isinstance(side, dict):
+                            payload[key] = {field: value for field, value in side.items() if field != "members"}
+                war = project_war(payload, war_tag=scope if kind == "cwl_war" else None)
                 tags = {side["clan_tag"] for side in war["sides"]}
                 if kind == "current_war" and scope not in tags:
                     raise ValueError("wrong_clan")
-                if kind == "cwl_war" and not tags.intersection(family_tags):
-                    # A first discovery GET is unavoidable: group rounds expose
-                    # tags, not the pairings. Never poll an unrelated war again.
-                    enabled = 0
+                if score_only:
+                    complete = war["state"] == "preparation" or (war["team_size"] is not None and all(
+                        side[key] is not None for side in war["sides"] for key in ("stars", "destruction", "attacks")))
+                    war["result_complete"] &= complete
+                old_id = war_id
+                war_id, details_complete = save_war(connection, war, run, at)
+                observed = {"state": war["state"], "war_id": war_id, "end_at": war["end_at"]}
+                if score_only:
                     checkpoint = {"unrelated": True, "clan_tags": sorted(tags)}
-                    observed = {"state": war["state"], "unrelated": True}
+                    observed["unrelated"] = True
+                    enabled = int(not war["result_complete"])
+                    due = cwl_score_due(war, at)
                 else:
-                    old_id = war_id
-                    war_id, complete = save_war(connection, war, run, at)
+                    count = len(war["attacks"])
+                    complete = details_complete and (war["state"] != "warEnded" or war["result_complete"])
                     if kind == "cwl_war":
-                        connection.execute("UPDATE cwl_rounds SET war_id=? WHERE war_tag=? AND war_id IS NULL", (war_id, scope))
+                        if checkpoint.get("unrelated"):
+                            checkpoint.clear()
                         row = connection.execute("SELECT * FROM wars WHERE id=?", (war_id,)).fetchone()
                         if sealed(row):
                             enabled = 0
@@ -417,15 +454,14 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
                                 due = min(at + 60 * SECOND, end + 90 * SECOND)
                             else:
                                 due = min(due, end - 300 * SECOND)
-                    count = len(war["attacks"])
-                    observed = {"state": war["state"], "war_id": war_id, "end_at": war["end_at"]}
-                    complete = complete and (war["state"] != "warEnded" or war["result_complete"])
-                    if not complete:
-                        status, error = "failed", "partial_war"
-                        if kind == "current_war" and war["state"] == "warEnded":
-                            due = at + 180 * SECOND
+                if kind == "cwl_war":
+                    connection.execute("UPDATE cwl_rounds SET war_id=? WHERE war_tag=? AND war_id IS NULL", (war_id, scope))
+                if not complete:
+                    status, error = "failed", "partial_war"
+                    if kind == "current_war" and war["state"] == "warEnded":
+                        due = at + 180 * SECOND
             if response is not None and response.ok and response.error is None:
-                collect_fields(connection, kind, scope, response.payload, run, at,
+                collect_fields(connection, kind, scope, payload, run, at,
                                complete=complete and kind != "war_log")
         except (ValueError, TypeError, OverflowError) as exc:
             connection.execute("ROLLBACK TO response_facts")
@@ -433,7 +469,9 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
             due, war_id, enabled, checkpoint = (next_slot(at, interval), state["war_id"], state["enabled"],
                                                json.loads(state["checkpoint_json"]))
             previous = connection.execute("SELECT * FROM wars WHERE id=?", (war_id,)).fetchone() if war_id else None
-            if previous and previous["final_at"] is None and kind in {"current_war", "cwl_war"}:
+            if kind == "cwl_war" and checkpoint.get("unrelated"):
+                due = cwl_score_due(previous, at)
+            elif previous and previous["final_at"] is None and kind in {"current_war", "cwl_war"}:
                 end = previous["end_at"]
                 if at >= end + 90 * SECOND:
                     due = at + 180 * SECOND

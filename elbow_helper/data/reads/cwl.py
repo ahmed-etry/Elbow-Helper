@@ -8,6 +8,7 @@ from elbow_helper.infrastructure.persistence.revisions import sqlite_revision
 
 from ..store.api_fields import unpack
 from ..store.war_completeness import war_side_coverages
+from ..store.war_state import cwl_season_absences, cwl_season_groups
 from .core import MAX_SELECTORS, RecordReads, placeholders, tags, timestamp
 from .coverage import cwl_signals, envelope, war_signal
 from .wars import clan_tags, cwl_round_known, final_participation, participation_rows, war_view
@@ -284,6 +285,26 @@ class CwlReads(RecordReads):
         coverage["unresolved_keys"] = [key for key in keys if not result[key]]
         coverage["complete"] &= not coverage["unresolved_keys"]
         return {"matches": result, "coverage": coverage}
+
+    async def season_clock(self, clans, *, since):
+        """Read league groups, last rounds, and settled negative group checks."""
+        return await self._read(self._season_clock, clan_tags(clans), since)
+
+    @staticmethod
+    def _season_clock(connection, clans, since):
+        seasons = cwl_season_groups(connection, clans, since)
+        # A completed league can disappear from the live endpoint. A logged
+        # placement proves participation even if the group was missed.
+        for row in connection.execute(
+            "SELECT DISTINCT strftime('%Y-%m',end_at/1000000,'unixepoch') AS season_key,clan_tag "
+            f"FROM cwl_log_summaries WHERE clan_tag IN ({placeholders(clans)}) "
+            "AND end_at>=unixepoch(? || '-01')*1000000", (*clans, since),
+        ):
+            if row["season_key"] in seasons:
+                seasons[row["season_key"]].setdefault(row["clan_tag"], {
+                    "found_at": None, "final_wars": {},
+                })
+        return seasons, cwl_season_absences(connection, clans, since)
 
     # League group as it stands -----------------------------------------------------------------
 

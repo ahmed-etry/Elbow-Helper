@@ -1,5 +1,11 @@
 """War sources queue on their schedule rows; only failed items keep a receipt."""
 
+from collections import defaultdict
+from datetime import datetime, timezone
+import json
+
+from elbow_helper.domain.cwl_season import SECOND, absence_cutoff
+
 from . import FamilyStore
 from .projections import canonical_json
 
@@ -8,6 +14,51 @@ from .projections import canonical_json
 CLEAR = "active_run_id=NULL,ordinal=NULL,queue_status=NULL,started_at=NULL"
 # Outcomes a source's status can record; a private log is never a success.
 OUTCOMES = {"ok", "not_in_war", "private_log", "failed"}
+
+
+def cwl_absence_checks(row):
+    """Settled negative league group observations by UTC season month."""
+    checks = json.loads(row["checkpoint_json"]).get("season_absences", {})
+    # Older records kept only the latest successful observation.
+    checked_at = row["last_success_at"]
+    if checked_at is not None and json.loads(row["observed_json"]).get("state") == "notInWar":
+        month = datetime.fromtimestamp(checked_at / SECOND, timezone.utc).strftime("%Y-%m")
+        checks[month] = max(checks.get(month, 0), checked_at)
+    return {key: at for key, at in checks.items() if at >= absence_cutoff(key)}
+
+
+def cwl_season_absences(connection, clans, since):
+    absent = defaultdict(dict)
+    marks = ",".join("?" for _ in clans)
+    for row in connection.execute(
+        "SELECT scope_id,checkpoint_json,observed_json,last_success_at FROM war_collection_state "
+        f"WHERE source_kind='cwl_group' AND scope_id IN ({marks})", clans,
+    ):
+        for key, checked_at in cwl_absence_checks(row).items():
+            if key >= since:
+                absent[key][row["scope_id"]] = checked_at
+    return dict(absent)
+
+
+def cwl_season_groups(connection, clans, since):
+    seasons = defaultdict(dict)
+    marks = ",".join("?" for _ in clans)
+    for row in connection.execute(
+        "SELECT s.season_key,s.first_seen_at,c.clan_tag,w.id,w.end_at,w.state "
+        "FROM cwl_seasons s JOIN cwl_clans c ON c.season_id=s.id "
+        "LEFT JOIN cwl_rounds r ON r.season_id=s.id AND r.round_no=7 "
+        "LEFT JOIN wars w ON w.id=r.war_id AND w.type='CWL' AND EXISTS ("
+        "SELECT 1 FROM war_sides side WHERE side.war_id=w.id AND side.clan_tag=c.clan_tag) "
+        f"WHERE s.season_key>=? AND length(s.season_key)=7 AND c.clan_tag IN ({marks}) "
+        "ORDER BY s.first_seen_at", (since, *clans),
+    ):
+        clan = seasons[row["season_key"]].setdefault(row["clan_tag"], {
+            "found_at": row["first_seen_at"], "final_wars": {},
+        })
+        if row["id"] is not None:
+            clan["final_wars"][row["id"]] = (row["end_at"], row["state"])
+    return dict(seasons)
+
 
 def enqueue(connection, run, ordinal, kind, scope, at):
     connection.execute(
