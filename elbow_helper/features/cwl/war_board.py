@@ -199,8 +199,12 @@ class CwlWarBoardMixin:
 
         emojis = await self.cwl_war_emojis.get()
         embeds = [build_war_board_embed(war, emojis) for war in oriented]
-        # Discord merges embeds that share a link and would hide the later rounds.
-        for embed in embeds[1:]:
+        # The clan name goes on the author line: it keeps its Clash link but shows white,
+        # and Discord only merges embeds that share a title link, which would hide later rounds.
+        clan_link = embeds[0].url
+        for embed in embeds:
+            embed.set_author(name=embed.title, url=clan_link)
+            embed.title = None
             embed.url = None
         lock = self._cwl_board_locks.setdefault(clan_code, asyncio.Lock())
         async with lock:
