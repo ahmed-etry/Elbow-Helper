@@ -29,7 +29,5 @@ due. A check that fails is saved as a failure, never as an empty result.
 | Agent | Check reminders, saved requests, and watches that members set up through the agent every 30 seconds |
 | Database backups | Copy and check each database daily at 04:00 UTC, and after startup if a copy is missing or over a day old |
 
-CWL monthly cleanup removes discussion messages and the prep status board,
-resets Clan Castle status, and archives registered threads. It keeps the first
-message, the thread's status post, and pinned messages. When members' messages
-bury the status post, the bot posts it again at the bottom.
+CWL monthly cleanup removes discussion messages and archives registered
+threads. It keeps the first message and pinned messages.

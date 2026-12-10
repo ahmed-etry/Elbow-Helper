@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 from datetime import date
 from datetime import datetime
 from datetime import timezone as dt_timezone
-from typing import Any
 from typing import Dict
 from typing import Optional
 from typing import Set
@@ -17,7 +17,8 @@ from elbow_helper.core.background import start_resilient_loop
 from elbow_helper.infrastructure.persistence.documents import read_document as read_json, document_exists
 from elbow_helper.infrastructure.persistence.documents import write_document as write_json_atomic
 
-from .emojis import CwlThreadEmojiProvider
+from ..config import CLAN_NAME_TO_CODE
+from ..views import CC_STATUS_OPTIONS
 
 
 LOGGER = logging.getLogger(__name__)
@@ -35,9 +36,7 @@ class CwlThreadStateMixin:
 
     def init_thread_feature(self, *, load=True) -> None:
         self._sticky_update_locks: Dict[str, asyncio.Lock] = {}
-        self._sticky_last_repost_at: Dict[str, float] = {}
-        self._thread_snapshot_cache: Dict[str, tuple[float, list[dict[str, Any]], Any]] = {}
-        self.cwl_thread_emojis = CwlThreadEmojiProvider(self.bot)
+        self._thread_data_save_lock = asyncio.Lock()
         self.data = {"threads": {}, "settings": {}}
         if load:
             self.load_data()
@@ -124,17 +123,6 @@ class CwlThreadStateMixin:
                             thread_data.pop("stale_sticky_message_ids", None)
                             data_changed = True
 
-                if not isinstance(thread_data.get("cc_status"), dict):
-                    thread_data["cc_status"] = {}
-                    data_changed = True
-                if not isinstance(thread_data.get("cc_statuses"), dict):
-                    thread_data["cc_statuses"] = {}
-                    data_changed = True
-                active_prep = thread_data.get("active_prep")
-                if active_prep is not None and not isinstance(active_prep, dict):
-                    thread_data.pop("active_prep", None)
-                    data_changed = True
-
                 clan_name = thread_data.get("clan_name")
                 if clan_name not in self.clan_configs:
                     stale_thread_ids.add(thread_id)
@@ -167,6 +155,7 @@ class CwlThreadStateMixin:
 
                 self.clan_configs[clan_name]["thread_id"] = thread_id_int
 
+            data_changed = self._migrate_cc_statuses(threads, stale_thread_ids) or data_changed
             for stale_id in stale_thread_ids:
                 threads.pop(stale_id, None)
 
@@ -177,12 +166,55 @@ class CwlThreadStateMixin:
             self.data = {"threads": {}, "settings": {}}
 
 
-    def save_data(self) -> None:
-        """Save CWL thread data to file."""
+    def _migrate_cc_statuses(self, threads: dict, stale_thread_ids: set[str]) -> bool:
+        # A war board is available even when its clan has no registered discussion thread.
+        if not isinstance(self.data.get("cc_statuses"), dict):
+            self.data["cc_statuses"] = {}
+        by_clan = self.data["cc_statuses"]
+        changed = False
+        for thread_id in sorted(threads, key=lambda key: key in stale_thread_ids):
+            thread_data = threads[thread_id]
+            if not isinstance(thread_data, dict):
+                continue
+            clan_code = CLAN_NAME_TO_CODE.get(thread_data.get("clan_name"))
+            if clan_code is None:
+                continue
+            records = thread_data.pop("cc_statuses", None)
+            if isinstance(records, dict):
+                for war_tag, record in records.items():
+                    if not isinstance(record, dict):
+                        continue
+                    status = str(record.get("status") or "").casefold()
+                    if status in CC_STATUS_OPTIONS:
+                        by_clan.setdefault(clan_code, {}).setdefault(war_tag, {**record, "status": status})
+            changed = changed or records is not None
+        return changed
+
+
+    def save_data(self, data: dict | None = None) -> bool:
+        """Save the CWL threads document."""
         try:
-            write_json_atomic(self.data_file, self.data, indent=2, ensure_ascii=False)
-        except (OSError, TypeError) as e:
+            write_json_atomic(self.data_file, self.data if data is None else data, indent=2, ensure_ascii=False)
+        except (OSError, TypeError, sqlite3.Error) as e:
             LOGGER.exception("Failed to save CWL thread data: %s", e)
+            return False
+        return True
+
+
+    async def _save_thread_data(self) -> None:
+        async with self._thread_data_save_lock:
+            await asyncio.to_thread(self.save_data)
+
+
+    async def _save_cwl_cc_record(self, clan_code: str, war_tag: str, record: dict) -> bool:
+        async with self._thread_data_save_lock:
+            by_clan = self.data.get("cc_statuses", {})
+            records = {**by_clan.get(clan_code, {}), war_tag: record}
+            updated = {**by_clan, clan_code: records}
+            if not await asyncio.to_thread(self.save_data, {**self.data, "cc_statuses": updated}):
+                return False
+            self.data["cc_statuses"] = updated
+            return True
 
 
     def _parse_iso_timestamp(self, value: Optional[str]) -> Optional[datetime]:
@@ -221,7 +253,7 @@ class CwlThreadStateMixin:
 
 
     def _get_sticky_lock(self, thread_id: str) -> asyncio.Lock:
-        """Return a per-thread lock to prevent overlapping sticky updates."""
+        """Return a per-thread lock to prevent overlapping sticky cleanup."""
         lock = self._sticky_update_locks.get(thread_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -233,5 +265,4 @@ class CwlThreadStateMixin:
         """Remove a thread registration and associated in-memory trackers."""
         thread_key = str(thread_id)
         self.data.get("threads", {}).pop(thread_key, None)
-        self._sticky_last_repost_at.pop(thread_key, None)
         self._sticky_update_locks.pop(thread_key, None)

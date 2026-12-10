@@ -1,15 +1,13 @@
-"""CWL thread registration, sticky embeds, and CC status workflows."""
+"""CWL discussion thread registration and maintenance."""
 
 from .board import CwlThreadBoardMixin
 from .commands import CwlThreadCommandMixin
-from .listeners import CwlThreadListenerMixin
 from .state import CwlThreadStateMixin
 from .tasks import CwlThreadTasksMixin
 
 
 class CwlThreadMixin(
     CwlThreadCommandMixin,
-    CwlThreadListenerMixin,
     CwlThreadBoardMixin,
     CwlThreadTasksMixin,
     CwlThreadStateMixin,

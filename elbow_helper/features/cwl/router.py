@@ -58,7 +58,7 @@ class CwlRouterMixin:
                 except (TypeError, ValueError):
                     data["last_poll_ts"] = int(time.time())
                 raw_board_messages = data.get("cwl_board_messages")
-                board_messages: Dict[str, Dict[str, int]] = {}
+                board_messages: Dict[str, Dict[str, int | str]] = {}
                 if isinstance(raw_board_messages, dict):
                     for clan_code, entry in raw_board_messages.items():
                         if not isinstance(clan_code, str) or not isinstance(entry, dict):
@@ -70,6 +70,9 @@ class CwlRouterMixin:
                                 "channel": channel_id,
                                 "message": message_id,
                             }
+                            war_tag = entry.get("preparation_war_tag")
+                            if isinstance(war_tag, str) and war_tag:
+                                board_messages[clan_code]["preparation_war_tag"] = war_tag
                 data["cwl_board_messages"] = board_messages
                 return data
         except (OSError, json.JSONDecodeError, TypeError) as e:
@@ -203,6 +206,9 @@ class CwlRouterMixin:
         missed_pending = self.state.setdefault("missed_pending", {})
         for clan_key, tag in CWL_CLAN_TAGS.items():
             wars = await self._get_league_wars(clan_key)
+            if wars:
+                await self._sync_cwl_channel(clan_key, wars)
+            await self.retire_registered_cwl_thread_board(clan_key)
             if wars is None:
                 awaiting_end = True
                 continue
@@ -211,8 +217,6 @@ class CwlRouterMixin:
             if any(war.get("_snapshot_stale") or not war.get("_group_coverage", {}).get("complete", True)
                    for war in wars):
                 awaiting_end = True
-            await self.sync_registered_cwl_thread(clan_key, wars)
-            await self._sync_cwl_channel(clan_key, wars)
             now = datetime.now(timezone.utc)
             for running in wars:
                 if running.get("_state") != "warEnded":

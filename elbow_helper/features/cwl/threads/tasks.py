@@ -189,7 +189,7 @@ class CwlThreadTasksMixin:
 
     @tasks.loop(hours=24)
     async def auto_reset_cwl(self) -> None:
-        """Automatically reset all CC status and clear messages once per month on or after the 13th UTC."""
+        """Clear messages once per month on or after the 13th UTC."""
         try:
             month_key = self._current_auto_reset_month()
             if not month_key:
@@ -200,7 +200,7 @@ class CwlThreadTasksMixin:
                 LOGGER.info("Auto-reset already completed for month=%s; skipping.", month_key)
                 return
 
-            LOGGER.info("Auto-resetting CWL status and clearing messages for month=%s", month_key)
+            LOGGER.info("Clearing CWL thread messages for month=%s", month_key)
             all_success = True
 
             for thread_id, _ in list(self.data.get("threads", {}).items()):
@@ -231,17 +231,7 @@ class CwlThreadTasksMixin:
                             thread_obj = opened_thread
                             opened_for_reset = True
 
-                            # Board removal may have finished before an earlier
-                            # pass failed to delete its stale copies.
-                            if not thread_data.get("sticky_message_id"):
-                                await self._cleanup_stale_sticky_messages(
-                                    thread_obj, thread_data, current_sticky_id=None,
-                                )
-                            board_removed = await self._remove_thread_status_board(
-                                str(thread_id),
-                                thread_data,
-                            )
-                            if not board_removed or self._get_pending_stale_sticky_ids(thread_data):
+                            if not await self._remove_thread_status_board(thread_obj, thread_data):
                                 thread_success = False
                             if not await self.clear_thread_messages_except_first(thread_obj):
                                 thread_success = False
@@ -263,7 +253,6 @@ class CwlThreadTasksMixin:
 
                 if thread_success:
                     thread_data["cc_status"] = {}
-                    thread_data["cc_statuses"] = {}
                     thread_data.pop("active_prep", None)
                     thread_data["last_activity"] = self._utc_now_iso()
                     thread_data["auto_reset_ym"] = month_key
@@ -278,7 +267,7 @@ class CwlThreadTasksMixin:
                     "Auto-reset completed with issues for month=%s; guard not committed so it can be retried.",
                     month_key,
                 )
-            await asyncio.to_thread(self.save_data)
+            await self._save_thread_data()
 
         except (discord.Forbidden, discord.HTTPException, RuntimeError, TypeError, ValueError) as e:
             LOGGER.exception("Error in auto_reset_cwl task: %s", e)
@@ -319,8 +308,6 @@ class CwlThreadTasksMixin:
     @staticmethod
     def _get_pending_stale_sticky_ids(
         thread_data: dict[str, object],
-        *,
-        current_sticky_id: int | None = None,
     ) -> list[int]:
         raw_ids = thread_data.get("stale_sticky_message_ids")
         if not isinstance(raw_ids, list):
@@ -333,7 +320,7 @@ class CwlThreadTasksMixin:
                 message_id = int(raw_id)
             except (TypeError, ValueError):
                 continue
-            if message_id == current_sticky_id or message_id in seen_ids:
+            if message_id in seen_ids:
                 continue
             seen_ids.add(message_id)
             pending_ids.append(message_id)
@@ -352,14 +339,9 @@ class CwlThreadTasksMixin:
         self,
         thread: discord.Thread,
         thread_data: dict[str, object],
-        *,
-        current_sticky_id: int | None,
     ) -> bool:
         had_field = "stale_sticky_message_ids" in thread_data
-        stale_ids = self._get_pending_stale_sticky_ids(
-            thread_data,
-            current_sticky_id=current_sticky_id,
-        )
+        stale_ids = self._get_pending_stale_sticky_ids(thread_data)
         if not stale_ids:
             self._set_pending_stale_sticky_ids(thread_data, [])
             return had_field

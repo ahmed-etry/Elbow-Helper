@@ -8,7 +8,7 @@ from typing import Any
 from elbow_helper.agent.discord_actions.safety import check_bot_post_access
 
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
-from elbow_helper.agent.conversation.wording import ACTION_CWL_REGISTER_LABEL, ACTION_CWL_REGISTER_LINE, ACTION_CWL_REGISTER_CLOSED, ACTION_CWL_REGISTER_WELCOME, ACTION_CWL_REGISTER_BOARD
+from elbow_helper.agent.conversation.wording import ACTION_CWL_REGISTER_LABEL, ACTION_CWL_REGISTER_LINE, ACTION_CWL_REGISTER_CLOSED, ACTION_CWL_REGISTER_WELCOME
 from elbow_helper.agent.actions.outcomes import ActionOutcome, embed_text
 from elbow_helper.agent.commands.registry import CommandAdapter
 
@@ -28,19 +28,7 @@ async def _registration(context: Any, values: Mapping[str, Any]):
     if getattr(thread, "archived", False) or getattr(thread, "locked", False):
         raise ActionRefused(ACTION_CWL_REGISTER_CLOSED)
     check_bot_post_access(thread, context.guild.me)
-    if prepared["status"] == "new":
-        prepared["status_preview"] = await workflow.cwl_registration_status_preview(
-            prepared["clan"],
-        )
-        if prepared["status_preview"]["kind"] == "unavailable":
-            raise ActionRefused('CWL status is unavailable right now.')
     return workflow, prepared
-
-
-def _signature(prepared: Mapping[str, Any]):
-    status = prepared.get("status_preview") or {}
-    return (status.get("kind"),
-            embed_text(status["embed"]) if status.get("kind") == "board" else None)
 
 
 async def prepare_cwl_register(context: Any,
@@ -61,12 +49,7 @@ async def prepare_cwl_register(context: Any,
         lines.append(f"Replaces {old_threads}.")
     welcome = workflow.cwl_registration_welcome_embed(prepared["clan"])
     lines.append(ACTION_CWL_REGISTER_WELCOME.format(thread=thread.mention))
-    details = list(embed_text(welcome).splitlines())
-    status = prepared["status_preview"]
-    if status["kind"] == "board":
-        lines.append(ACTION_CWL_REGISTER_BOARD.format(thread=thread.mention))
-        details.extend(embed_text(status["embed"]).splitlines())
-    signature = _signature(prepared)
+    details = tuple(embed_text(welcome).splitlines())
 
     async def recheck() -> str | None:
         current, live = await _registration(context, values)
@@ -77,12 +60,10 @@ async def prepare_cwl_register(context: Any,
         if (set(live["prior_threads"]) | ({str(live["clan_thread_id"])}
                 if live["clan_thread_id"] and live["clan_thread_id"] != thread.id else set())) != old_ids:
             return "The CWL threads that would be replaced changed."
-        if _signature(live) != signature:
-            return "The CWL status board that would be posted changed."
         return None
 
     return ChangePreview(tuple(lines), recheck,
-                         summary=ACTION_CWL_REGISTER_LABEL, details=tuple(details),
+                         summary=ACTION_CWL_REGISTER_LABEL, details=details,
                          before={"clan": prepared["clan"],
                                  "prior_threads": prepared["prior_data"],
                                  "clan_thread_id": prepared["clan_thread_id"]})

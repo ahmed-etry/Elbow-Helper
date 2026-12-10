@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import logging
 import copy
 
@@ -14,7 +12,6 @@ from elbow_helper.infrastructure.discord.interactions import fail
 from elbow_helper.infrastructure.discord.interactions import warn
 
 from elbow_helper.configuration.roles import CORE
-from ..config import CLAN_NAME_TO_CODE
 from ..config import THREAD_CLAN_CHOICES
 
 
@@ -72,22 +69,6 @@ class CwlThreadCommandMixin:
             color=discord.Color.green(),
         )
 
-    async def cwl_registration_status_preview(self, clan: str):
-        clan_code = CLAN_NAME_TO_CODE.get(clan)
-        if clan_code is None:
-            return {"kind": "none"}
-        latest = await self._latest_thread_snapshot(clan_code, force_refresh=True)
-        if latest is None:
-            return {"kind": "unavailable"}
-        _, snapshot = latest
-        if not snapshot.has_active_round:
-            return {"kind": "none"}
-        status, _ = self._prepare_cc_state({}, snapshot.preparation)
-        embed, _view = await self._build_thread_status_board(
-            clan_code, snapshot, status,
-        )
-        return {"kind": "board", "embed": embed}
-
     async def apply_cwl_thread_registration(self,
                                             prepared: dict[str, object]) -> str:
         clan = prepared["clan"]
@@ -101,17 +82,10 @@ class CwlThreadCommandMixin:
         self.clan_configs[clan]["thread_id"] = thread.id
         threads[str(thread.id)] = {
             "clan_name": clan,
-            "sticky_message_id": None,
-            "stale_sticky_message_ids": [],
-            "cc_status": {},
-            "cc_statuses": {},
             "last_activity": self._utc_now_iso(),
         }
-        await asyncio.to_thread(self.save_data)
+        await self._save_thread_data()
         await thread.send(embed=self.cwl_registration_welcome_embed(clan))
-        clan_code = CLAN_NAME_TO_CODE.get(clan)
-        if clan_code is not None:
-            await self.refresh_registered_cwl_status_for_clan(clan_code)
         return prepared["message"]
 
     def has_leader_permissions(self, member: discord.Member) -> bool:

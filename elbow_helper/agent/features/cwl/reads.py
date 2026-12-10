@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from typing import Any, Mapping
 
+from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
 from elbow_helper.features.cwl.config import CWL_CLAN_CODES
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
@@ -83,9 +84,27 @@ async def read_cwl_threads(
             "url": f"https://discord.com/channels/{context.guild.id}/{registration.thread_id}",
         })
         context.state.source_channels.add(registration.thread_id)
+    cc_statuses = []
+    workflow = context.bot.get_cog("CwlManagement")
+    if workflow is not None:
+        for clan_code, channel_id in CLAN_CWL_INFO_CHANNELS.items():
+            entry = workflow.cwl_board_registry.get(clan_code, {})
+            if not entry.get("preparation_war_tag"):
+                continue
+            if await accessible_message_channel(context, channel_id, relevant=False) is None:
+                continue
+            snapshot = await workflow.cc_status_snapshot(clan_code)
+            if snapshot is None:
+                continue
+            cc_statuses.append({
+                "clan_code": clan_code,
+                **{key: snapshot[key] for key in ("season", "round", "status", "updated_by")},
+            })
+            context.state.source_channels.add(channel_id)
     await require_evidence_access(context)
     return {
         "threads": accessible,
         "accessible_count": len(accessible),
         "omitted_inaccessible_count": len(registrations) - len(accessible),
+        **({"cc_statuses": cc_statuses} if cc_statuses else {}),
     }

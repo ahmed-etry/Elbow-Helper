@@ -147,6 +147,8 @@ def build_war_board_embed(
     emojis: WarEmojiSet,
     *,
     timestamp: datetime | None = None,
+    after_state: str | None = None,
+    after_stats: str | None = None,
 ) -> discord.Embed:
     clan = data.get("clan") or {}
     opponent = data.get("opponent") or {}
@@ -195,6 +197,8 @@ def build_war_board_embed(
         }[_war_result(clan, opponent)]
         description.append(f"War Ended — {result}")
 
+    if after_state:
+        description.extend(("", after_state))
     description.extend(
         (
             "",
@@ -206,6 +210,8 @@ def build_war_board_embed(
         description.extend(
             ("", "**War Stats**", _war_stats(data, clan, opponent, emojis))
         )
+        if after_stats:
+            description.extend(("", after_stats))
     description.extend(
         (
             "",

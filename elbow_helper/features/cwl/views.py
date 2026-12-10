@@ -5,10 +5,95 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import discord
+from elbow_helper.infrastructure.discord.application_emojis import ApplicationEmojiCatalog
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
 
 if TYPE_CHECKING:
     from .cog import CwlManagement
+
+
+CC_STATUS_OPTIONS = {
+    "filled": ("Filled", "GreenTick"),
+    "partial": ("Partially filled", "PartialTick"),
+    "empty": ("Empty", "RedCross"),
+}
+CC_EMOJI_NAMES = ("CC", *(name for _, name in CC_STATUS_OPTIONS.values()))
+
+
+def cc_status_line(catalog: ApplicationEmojiCatalog, status: str, text: str) -> str:
+    emoji = catalog.get(CC_STATUS_OPTIONS[status][1])
+    return f"{emoji} {text}" if emoji else text
+
+
+class CwlBoardCcView(BaseTimeoutView):
+    def __init__(self, cog: CwlManagement, clan_code: str, *, emoji: str | None = None):
+        super().__init__(timeout=None)
+        self.cog = cog
+        self.clan_code = clan_code
+        button = discord.ui.Button(
+            label="Update CCs",
+            style=discord.ButtonStyle.secondary,
+            emoji=emoji,
+            custom_id=f"cwl:board:update_ccs:{clan_code.lower()}",
+        )
+        button.callback = self.show_status_menu
+        self.add_item(button)
+
+    async def show_status_menu(self, interaction: discord.Interaction) -> None:
+        entry = self.cog.cwl_board_registry.get(self.clan_code, {})
+        message = interaction.message
+        if (message is None or message.id != entry.get("message")
+                or interaction.channel_id != entry.get("channel")):
+            await interaction.response.send_message(
+                "This is an older CWL status post. Use the latest one.", ephemeral=True,
+            )
+            return
+        war_tag = entry.get("preparation_war_tag")
+        if not war_tag:
+            await interaction.response.send_message(
+                "No CWL preparation day is active right now.", ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        catalog = await self.cog.cwl_cc_emojis.get(required_names=CC_EMOJI_NAMES)
+        view = CwlBoardCcSelectView(self.cog, self.clan_code, message, war_tag, catalog)
+        view.bind_message(await interaction.edit_original_response(view=view))
+
+
+class CwlBoardCcSelectView(BaseTimeoutView):
+    def __init__(
+        self, cog: CwlManagement, clan_code: str, message: discord.Message,
+        war_tag: str, catalog: ApplicationEmojiCatalog,
+    ):
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.clan_code = clan_code
+        self.board_message = message
+        self.war_tag = war_tag
+        self.catalog = catalog
+        self.select = discord.ui.Select(options=[
+            discord.SelectOption(label=label, value=status, emoji=catalog.get(emoji))
+            for status, (label, emoji) in CC_STATUS_OPTIONS.items()
+        ])
+        self.select.callback = self.save_status
+        self.add_item(self.select)
+
+    async def save_status(self, interaction: discord.Interaction) -> None:
+        status = self.select.values[0]
+        await interaction.response.defer()
+        result = await self.cog.update_cwl_board_cc_status(
+            self.clan_code, status, interaction.user.id, self.board_message.channel.id,
+            self.board_message.id, self.war_tag,
+        )
+        if result.refreshed:
+            label = CC_STATUS_OPTIONS[status][0].lower()
+            message = cc_status_line(
+                self.catalog, status, f"Clan Castles for Round {result.round_number} marked {label}.",
+            )
+        else:
+            message = result.message
+        await interaction.edit_original_response(content=message, view=None)
+        self.stop()
 
 
 class CwlTransferHubView(BaseTimeoutView):

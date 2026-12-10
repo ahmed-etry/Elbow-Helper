@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord.ext import commands
 from elbow_helper.core.background import start_resilient_loop
+from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
 from elbow_helper.infrastructure.discord.war_emojis import WarEmojiProvider
 from elbow_helper.domain.cwl import is_cwl_window
 from elbow_helper.data.collectors import ProfileDemand
@@ -144,6 +145,7 @@ class CwlManagement(
         self.cwl_board_registry = self.state.setdefault("cwl_board_messages", {})
         self._cwl_board_locks: Dict[str, asyncio.Lock] = {}
         self.cwl_war_emojis = WarEmojiProvider(bot)
+        self.cwl_cc_emojis = get_application_emoji_provider(bot)
         self._poll_task: Optional[asyncio.Task] = None
         self._transfer_hub_task: Optional[asyncio.Task] = None
 
