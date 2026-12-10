@@ -37,6 +37,7 @@ from .queries import CwlQueries
 from .record import CwlGroups
 from .record import CwlHistory
 from .dashboard import CwlDashboardMixin
+from .helper_picks.posts import CwlHelperPicksMixin
 from .stats.ranking_art import RankingArt
 from .roster import CwlRosterAnalysisMixin
 from .roster import CwlRosterExportMixin
@@ -71,6 +72,7 @@ class CwlManagement(
     CwlRosterMixin,
     CwlWarBoardMixin,
     CwlRouterMixin,
+    CwlHelperPicksMixin,
     CwlSeasonMixin,
     CwlSeasonCleanupMixin,
     commands.Cog,
@@ -153,6 +155,7 @@ class CwlManagement(
         self.cwl_war_emojis = WarEmojiProvider(bot)
         self.cwl_cc_emojis = get_application_emoji_provider(bot)
         self.cwl_ranking_art = RankingArt(bot.paths.data_root, bot.http.get_from_cdn)
+        self._helper_view = None
         self._poll_task: Optional[asyncio.Task] = None
         self._transfer_hub_task: Optional[asyncio.Task] = None
         self._season_task: Optional[asyncio.Task] = None
@@ -174,6 +177,7 @@ class CwlManagement(
         await asyncio.to_thread(self._load_storage)
         self.start_thread_tasks()
         await self._load_season_clock()
+        self._init_helper_picks()
         self._season_task = asyncio.create_task(self._run_season_clock())
         start_resilient_loop(self.reminder_loop)
         start_resilient_loop(self.dashboard_loop)
@@ -183,6 +187,8 @@ class CwlManagement(
 
     def cog_unload(self) -> None:
         self.stop_thread_tasks()
+        if self._helper_view is not None:
+            self._helper_view.stop()
         self.reminder_loop.cancel()
         self.dashboard_loop.cancel()
         if self._transfer_hub_task and not self._transfer_hub_task.done():

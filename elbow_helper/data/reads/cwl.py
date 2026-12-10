@@ -11,6 +11,7 @@ from ..store.war_completeness import war_side_coverages
 from ..store.war_state import cwl_season_absences, cwl_season_groups
 from .core import MAX_SELECTORS, RecordReads, placeholders, tags, timestamp
 from .coverage import cwl_signals, envelope, war_signal
+from .profiles import leaf_state
 from .wars import clan_tags, cwl_round_known, final_participation, participation_rows, war_view
 
 LEAGUE_PATH = "/warLeague/name"
@@ -44,6 +45,17 @@ def profile_league(connection, clan, at):
 
 class CwlReads(RecordReads):
     """Bounded league facts; all timestamps are UTC epoch microseconds."""
+
+    async def clan_appearances(self, clans):
+        return await self._read(self._clan_appearances, tags(clans), timestamp())
+
+    @staticmethod
+    def _clan_appearances(connection, clans, at):
+        result = {}
+        for tag in clans:
+            fields = leaf_state(connection, "clan_profile", tag, at)
+            result[tag] = (fields.get(LEAGUE_PATH), fields.get("/badgeUrls/large"))
+        return result
 
     def cache_revision(self):
         """The record's commit revision; any write changes it."""

@@ -159,6 +159,28 @@ class EventsStore:
                         report["applicant_ids"] = [
                             value for value in report["applicant_ids"] if str(value) != str(discord_id)]
                     state["ticket_owner_links"].pop(str(discord_id), None)
+                elif workflow == "cwl_season":
+                    for season in state["seasons"].values():
+                        for key in ("helpers", "helpers_at_start"):
+                            for holders in season.get(key, {}).values():
+                                if discord_id in holders:
+                                    holders.remove(discord_id)
+                        picks = season.get("helper_picks", {})
+                        for key in ("members", "reset_members"):
+                            picks.get(key, {}).pop(str(discord_id), None)
+                        for order in picks.get("pick_order", {}).values():
+                            if str(discord_id) in order:
+                                order.remove(str(discord_id))
+                        for holders in picks.get("late_helpers", {}).values():
+                            if discord_id in holders:
+                                holders.remove(discord_id)
+                        for key in ("eligible", "sat_out"):
+                            if discord_id in picks.get(key, ()):
+                                picks[key].remove(discord_id)
+                        if discord_id in picks.get("showing_sat_out", ()):
+                            del picks["showing_sat_out"]
+                        if picks.get("pending", {}).get("member") == str(discord_id):
+                            del picks["pending"]
                 else:
                     state["prompts"] = {key: row for key, row in state["prompts"].items()
                                         if row.get("subject_discord_id") != discord_id}

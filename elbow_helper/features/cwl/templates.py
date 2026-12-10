@@ -12,7 +12,7 @@ You will get assigned a clan to do CWL in that best suits your base development 
 Extra hands in CWL are always needed and can get reserved bonus medals if you do good work <:gigaPhone:1357320527248756817> 
 ## Apply in <#1404198684501086381>  "**🏅CWL Helper**" button
 ### We need help with (per clan):
-1x <@&1179731225464803368>  : 
+1x <@&1251809406572826634>  : 
 - Fill defensive CCs
 - Offer attacking advice when needed
 -  Act as a bridge to <@&1179731484546973826>  to keep things running smoothly
