@@ -24,6 +24,16 @@ WAR_EMOJI_NAMES = {
 }
 
 
+def cwl_league_emoji_name(league: str | None) -> str | None:
+    if not league:
+        return None
+    tier = league.partition(" ")[0].lower()
+    division = league.rpartition(" ")[2]
+    if division in ("I", "II", "III"):
+        return f"cwl_{tier}_{len(division)}"
+    return None
+
+
 def required_war_emoji_names() -> tuple[str, ...]:
     return (
         *WAR_EMOJI_NAMES.values(),

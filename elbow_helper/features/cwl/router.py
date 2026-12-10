@@ -49,6 +49,7 @@ class CwlRouterMixin:
                     "last_war_tag",
                     "missed_posted",
                     "missed_pending",
+                    "cwl_board_pending",
                     "name_cache",
                 ):
                     if not isinstance(data.get(key), dict):
@@ -73,6 +74,9 @@ class CwlRouterMixin:
                             war_tag = entry.get("preparation_war_tag")
                             if isinstance(war_tag, str) and war_tag:
                                 board_messages[clan_code]["preparation_war_tag"] = war_tag
+                            ranking_key = entry.get("ranking_key")
+                            if isinstance(ranking_key, str) and ranking_key:
+                                board_messages[clan_code]["ranking_key"] = ranking_key
                 data["cwl_board_messages"] = board_messages
                 return data
         except (OSError, json.JSONDecodeError, TypeError) as e:
@@ -88,6 +92,7 @@ class CwlRouterMixin:
             "last_poll_ts": int(time.time()),
             "name_cache": {},
             "cwl_board_messages": {},
+            "cwl_board_pending": {},
         }
 
 

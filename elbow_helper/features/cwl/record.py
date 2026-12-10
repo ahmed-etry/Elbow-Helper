@@ -75,7 +75,7 @@ def league_wars(group: dict[str, Any]) -> list[dict[str, Any]]:
         state = war.get("state")
         war.update(_warTag=item["war_tag"], _round=item["round"], _state=state,
                    _start_dt=coc_time_to_datetime(war.get("startTime")), _total_rounds=total,
-                   _season_label=season, _season=season, _league=group.get("league"),
+                   _season_label=season, _season=season, _season_id=group.get("season_id"), _league=group.get("league"),
                    _coverage=item["war"]["coverage"],
                    # An ended war is final; a running one is stale once its checks stop.
                    _snapshot_stale=state != "warEnded" and not war_fresh(item["signal"]))
@@ -113,6 +113,13 @@ class CwlGroups:
         """All of the clan's league wars (preparation, battle day and ended), as the router reads them."""
         group = await self.group(clan_code)
         return league_wars(group) if group is not None else []
+
+    async def standing_scores(self, season_id: int) -> dict[str, Any] | None:
+        try:
+            return await self.reads.standing_scores(season_id)
+        except FAILURES as error:
+            LOGGER.warning("League standings read failed for season %s: %s", season_id, error)
+            return None
 
     async def current_wars(self, clan_code: str) -> tuple[list[dict[str, Any]], list[str]]:
         """The league wars the dashboards show, with the warnings they always gave."""

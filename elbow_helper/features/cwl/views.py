@@ -25,19 +25,46 @@ def cc_status_line(catalog: ApplicationEmojiCatalog, status: str, text: str) -> 
     return f"{emoji} {text}" if emoji else text
 
 
-class CwlBoardCcView(BaseTimeoutView):
-    def __init__(self, cog: CwlManagement, clan_code: str, *, emoji: str | None = None):
+class CwlBoardView(BaseTimeoutView):
+    def __init__(
+        self, cog: CwlManagement, clan_code: str, *, preparation: bool, stats: bool,
+        cc_emoji: str | None = None, league_emoji: str | None = None,
+    ):
         super().__init__(timeout=None)
         self.cog = cog
         self.clan_code = clan_code
-        button = discord.ui.Button(
-            label="Update CCs",
-            style=discord.ButtonStyle.secondary,
-            emoji=emoji,
-            custom_id=f"cwl:board:update_ccs:{clan_code.lower()}",
-        )
-        button.callback = self.show_status_menu
-        self.add_item(button)
+        if preparation:
+            button = discord.ui.Button(
+                label="Update CCs",
+                style=discord.ButtonStyle.secondary,
+                emoji=cc_emoji,
+                custom_id=f"cwl:board:update_ccs:{clan_code.lower()}",
+            )
+            button.callback = self.show_status_menu
+            self.add_item(button)
+        if stats:
+            button = discord.ui.Button(
+                label="CWL Stats",
+                style=discord.ButtonStyle.secondary,
+                emoji=league_emoji,
+                custom_id=f"cwl:board:stats:{clan_code.lower()}",
+            )
+            button.callback = self.show_stats
+            self.add_item(button)
+
+    async def show_stats(self, interaction: discord.Interaction) -> None:
+        entry = self.cog.cwl_board_registry.get(self.clan_code, {})
+        message = interaction.message
+        if (message is None or message.id != entry.get("message")
+                or interaction.channel_id != entry.get("channel")):
+            await interaction.response.defer()
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        embeds = await self.cog.cwl_board_stats(self.clan_code)
+        if embeds:
+            await interaction.edit_original_response(embeds=embeds)
+        else:
+            await interaction.delete_original_response()
 
     async def show_status_menu(self, interaction: discord.Interaction) -> None:
         entry = self.cog.cwl_board_registry.get(self.clan_code, {})

@@ -357,6 +357,40 @@ class CwlReads(RecordReads):
             result["league"] = self._league(connection, clan, [item["war"] for item in result["wars"]])
         return result
 
+    async def standing_scores(self, season_id):
+        """Group participants and saved scores for every scheduled pairing."""
+        return await self._read(self._standing_scores, season_id)
+
+    @staticmethod
+    def _standing_scores(connection, season_id):
+        def clan(row):
+            return {"tag": row["clan_tag"], "name": row["name"] or row["clan_tag"],
+                    "badgeUrls": json.loads(row["badge_json"]) if row["badge_json"] else {}}
+
+        clans = [clan(row) for row in connection.execute(
+            "SELECT clan_tag,name,badge_json FROM cwl_clans WHERE season_id=? ORDER BY clan_tag", (season_id,))]
+        rounds = defaultdict(list)
+        for row in connection.execute(
+                "SELECT r.round_no,w.state,w.team_size,w.start_at,"
+                " a.clan_tag,a.name,a.badge_json,a.stars,a.destruction,"
+                " b.clan_tag AS other_tag,b.name AS other_name,b.badge_json AS other_badge,"
+                " b.stars AS other_stars,b.destruction AS other_destruction"
+                " FROM cwl_rounds r LEFT JOIN wars w ON w.war_tag=r.war_tag AND w.type='CWL'"
+                " LEFT JOIN war_sides a ON a.war_id=w.id AND a.side=0"
+                " LEFT JOIN war_sides b ON b.war_id=w.id AND b.side=1"
+                " WHERE r.season_id=? ORDER BY r.round_no,r.war_tag", (season_id,)):
+            war = None
+            if row["state"] == "preparation" and row["start_at"] is not None:
+                war = {"state": row["state"], "start_at": row["start_at"]}
+            elif row["state"] in ("inWar", "warEnded") and all(row[key] is not None for key in (
+                    "team_size", "clan_tag", "other_tag", "stars", "destruction", "other_stars", "other_destruction")):
+                own = {**clan(row), "stars": row["stars"], "destructionPercentage": row["destruction"]}
+                other = clan({"clan_tag": row["other_tag"], "name": row["other_name"], "badge_json": row["other_badge"]})
+                other.update(stars=row["other_stars"], destructionPercentage=row["other_destruction"])
+                war = {"state": row["state"], "teamSize": row["team_size"], "clan": own, "opponent": other}
+            rounds[row["round_no"]].append(war)
+        return {"clans": clans, "rounds": dict(rounds)}
+
     # Names --------------------------------------------------------------------------------------
 
     async def cohort(self, clan, *, season=None, as_of=None):

@@ -8,23 +8,33 @@ from dataclasses import dataclass
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
+from functools import lru_cache
+from io import BytesIO
 import logging
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+import aiohttp
 import discord
+from PIL import Image
 
 from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
 from elbow_helper.domain.numbers import non_negative_int
+from elbow_helper.domain.player_tags import clash_profile_url
 from elbow_helper.domain.wars import attacks_per_member, normalize_war_state
 from elbow_helper.infrastructure.discord.embeds import stable_embed_payload
 from elbow_helper.infrastructure.discord.war_boards import build_war_board_embed, coc_time_to_datetime
 from elbow_helper.infrastructure.discord.war_emojis import WarEmojiSet
 
 from .config import CWL_CLAN_TAGS
-from .views import CC_EMOJI_NAMES, CC_STATUS_OPTIONS, CwlBoardCcView, cc_status_line
+from .stats.report import LEAGUES, RANKING_EMOJIS, ROUND_EMOJIS, League, Ranking, build_ranking
+from .stats.report import private_stats_embeds, ranking_embed, ranking_title
+from .views import CC_EMOJI_NAMES, CC_STATUS_OPTIONS, CwlBoardView, cc_status_line
 
 
 LOGGER = logging.getLogger(__name__)
+WIDTH_STRIP = "width-strip.png"
 
 
 def _war_round(war: dict[str, Any]) -> int:
@@ -190,6 +200,39 @@ def _component_payload(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]
     ]
 
 
+def _board_embed_payload(embed: discord.Embed, attachments: dict[str, discord.Attachment]) -> dict:
+    payload = stable_embed_payload(embed)
+    image = payload.get("image")
+    if image:
+        image_path = urlsplit(image["url"]).path
+        filename = image_path.rsplit("/", 1)[-1]
+        attachment = attachments.get(filename)
+        if attachment and image_path in (urlsplit(attachment.url).path, urlsplit(attachment.proxy_url).path):
+            payload["image"] = {"url": f"attachment://{filename}"}
+    return payload
+
+
+async def _board_file(path: Path) -> discord.File:
+    return discord.File(BytesIO(await asyncio.to_thread(path.read_bytes)), filename=path.name)
+
+
+@lru_cache(maxsize=1)
+def _width_strip() -> bytes:
+    output = BytesIO()
+    Image.new("RGBA", (1024, 6)).save(output, format="PNG")
+    return output.getvalue()
+
+
+async def _board_attachments(uploaded: dict[str, Path | None]) -> list[discord.File]:
+    files = []
+    for path in uploaded.values():
+        if path is None:
+            files.append(discord.File(BytesIO(await asyncio.to_thread(_width_strip)), filename=WIDTH_STRIP))
+        else:
+            files.append(await _board_file(path))
+    return files
+
+
 @dataclass(frozen=True)
 class CwlCcStatusUpdate:
     message: str
@@ -219,20 +262,49 @@ class CwlWarBoardMixin:
         channel: discord.TextChannel,
     ) -> tuple[discord.Message | None, bool]:
         entry = self.cwl_board_registry.get(clan_code)
-        if not entry or entry.get("channel") != channel.id:
-            return None, True
         try:
-            return await channel.fetch_message(entry["message"]), False
-        except discord.NotFound:
-            return None, True
-        except (discord.Forbidden, discord.HTTPException):
+            if entry and entry.get("channel") == channel.id:
+                try:
+                    return await channel.fetch_message(entry["message"]), False
+                except discord.NotFound:
+                    pass
+            pending = self.state["cwl_board_pending"].get(clan_code)
+            if pending and pending["channel"] == channel.id:
+                if not channel.permissions_for(channel.guild.me).read_message_history:
+                    return None, False
+                url = clash_profile_url("Clan", CWL_CLAN_TAGS[clan_code])
+                async for message in channel.history(after=discord.Object(pending["after"]), limit=None):
+                    if (message.author.id == self.bot.user.id and message.embeds
+                            and message.embeds[0].author.url == url
+                            and (message.embeds[0].description or "").startswith("**War Against**")):
+                        return message, False
+        except discord.HTTPException:
             return None, False
+        return None, True
+
+    async def _queue_cwl_board(self, clan_code, channel, now):
+        pending = self.state["cwl_board_pending"]
+        previous = pending.get(clan_code)
+        if previous is not None and previous["channel"] == channel.id:
+            return previous["after"]
+        after = discord.utils.time_snowflake(now)
+        pending[clan_code] = {"channel": channel.id, "after": after}
+        try:
+            await self._save_state()
+        except (OSError, TypeError):
+            if previous is None:
+                pending.pop(clan_code, None)
+            else:
+                pending[clan_code] = previous
+            raise
+        return after
 
     async def _save_cwl_board_message(
         self,
         clan_code: str,
         message: discord.Message,
         preparation_war_tag: str | None,
+        ranking_key: str | None,
     ) -> None:
         entry: dict[str, int | str] = {
             "channel": message.channel.id,
@@ -240,11 +312,59 @@ class CwlWarBoardMixin:
         }
         if preparation_war_tag:
             entry["preparation_war_tag"] = preparation_war_tag
-        if self.cwl_board_registry.get(clan_code) == entry:
+        if ranking_key:
+            entry["ranking_key"] = ranking_key
+        pending = self.state["cwl_board_pending"]
+        previous = self.cwl_board_registry.get(clan_code)
+        queued = pending.pop(clan_code, None)
+        if previous == entry and queued is None:
             return
         self.cwl_board_registry[clan_code] = entry
         self.state["cwl_board_messages"] = self.cwl_board_registry
-        await self._save_state()
+        try:
+            await self._save_state()
+        except (OSError, TypeError):
+            if previous is None:
+                self.cwl_board_registry.pop(clan_code, None)
+            else:
+                self.cwl_board_registry[clan_code] = previous
+            if queued is not None:
+                pending[clan_code] = queued
+            raise
+
+    async def cwl_board_stats(self, clan_code: str) -> list[discord.Embed]:
+        wars = await self._get_league_wars(clan_code)
+        season = self._utc_now().strftime("%Y-%m")
+        if not wars or wars[0].get("_season") != season:
+            return []
+        catalog = await self.cwl_cc_emojis.get(required_names=ROUND_EMOJIS)
+        return private_stats_embeds(season, CWL_CLAN_TAGS[clan_code], wars, catalog)
+
+    async def _cwl_board_ranking(
+        self, wars: list[dict[str, Any]], league: League, now: datetime,
+    ) -> Ranking | None:
+        war = wars[0]
+        scores = await self.cwl_groups.standing_scores(war["_season_id"])
+        if not scores:
+            return None
+        clans, rounds = scores["clans"], scores["rounds"]
+        clan_tag = war["clan"]["tag"]
+        if len(clans) > len(league.medals) or clan_tag not in {clan["tag"] for clan in clans}:
+            return None
+        round_number = _war_round(war)
+        if _war_state(war) == "preparation":
+            round_number = max(1, round_number - 1)
+        # A partial round would give clans playing in missing pairings a lower rank.
+        now_us = int(now.timestamp() * 1_000_000)
+        for number in range(1, round_number + 1):
+            pairings = rounds.get(number, [])
+            if len(pairings) != len(clans) // 2 or any(
+                pairing is None or (pairing["state"] == "preparation" and pairing["start_at"] <= now_us)
+                for pairing in pairings
+            ):
+                return None
+        matches = [pairing for pairings in rounds.values() for pairing in pairings if pairing is not None]
+        return build_ranking(war["_season"], clan_tag, league, round_number, war["_total_rounds"], clans, matches)
 
     def _cwl_cc_record(self, clan_code: str, war_tag: str | None) -> dict[str, Any]:
         return self.data.get("cc_statuses", {}).get(clan_code, {}).get(war_tag, {})
@@ -339,35 +459,61 @@ class CwlWarBoardMixin:
                 message += " The status post couldn't be refreshed."
             return CwlCcStatusUpdate(message, round_number, refreshed)
 
-    async def _upsert_cwl_board(
-        self,
-        clan_code: str,
-        channel: discord.TextChannel,
-        wars: list[dict[str, Any]],
-    ) -> bool:
-        oriented = _board_wars(clan_code, wars)
-        if not oriented:
-            return False
-        lock = self._cwl_board_locks.setdefault(clan_code, asyncio.Lock())
-        async with lock:
-            return await self._publish_cwl_board(clan_code, channel, oriented)
+    async def _clear_cwl_board_controls(self, clan_code, channel):
+        message, _ = await self._registered_cwl_board_message(clan_code, channel)
+        if message is None:
+            return
+        ranking_key = self.cwl_board_registry.get(clan_code, {}).get("ranking_key")
+        fields = {}
+        current_ranking = ranking_title(self._utc_now().strftime("%Y-%m"))
+        title = message.embeds[-1].title if message.embeds else None
+        if title and title.startswith("Clan War League Ranking (") and title != current_ranking:
+            attachments = {item.filename: item for item in message.attachments}
+            boards = [embed.copy() for embed in message.embeds[:-1]]
+            for embed in boards:
+                if _board_embed_payload(embed, attachments).get("image", {}).get("url") == f"attachment://{WIDTH_STRIP}":
+                    embed.set_image(url=None)
+            fields["embeds"] = boards
+            fields["attachments"] = [item for name, item in attachments.items()
+                                     if name not in {WIDTH_STRIP, "ranking.png"}]
+            ranking_key = None
+        if message.components or fields:
+            result = await self.bot.publishing.edit_message(message, view=None, **fields)
+            if not result:
+                return
+        await self._save_cwl_board_message(clan_code, message, None, ranking_key)
 
     async def _publish_cwl_board(
         self, clan_code: str, channel: discord.TextChannel, wars: list[dict[str, Any]],
     ) -> bool:
         emojis = await self.cwl_war_emojis.get()
         preparation = _preparation_war(wars)
-        war_tag = None
+        now = self._utc_now()
+        has_preparation = preparation is not None and _preparation_is_current(preparation, now)
+        war_tag = preparation.get("_warTag") if preparation is not None else None
+        prep_control_tag = war_tag if has_preparation else None
+        season = now.strftime("%Y-%m")
+        stats = wars[0].get("_season") == season
+        league = LEAGUES.get(wars[0].get("_league")) if stats else None
+        ranking = await self._cwl_board_ranking(wars, league, now) if league and wars[0].get("_season_id") else None
+        required_names = CC_EMOJI_NAMES if preparation is not None else ()
+        if league:
+            required_names += (league.emoji,)
+        if ranking:
+            required_names += RANKING_EMOJIS
+        catalog = await self.cwl_cc_emojis.get(required_names=required_names) if required_names else None
         cc_block = None
         view = None
-        if preparation is not None:
-            war_tag = preparation.get("_warTag")
-            catalog = await self.cwl_cc_emojis.get(required_names=CC_EMOJI_NAMES)
+        if preparation is not None and catalog is not None:
             status = self._cwl_cc_record(clan_code, war_tag).get("status", "empty")
             line = cc_status_line(catalog, status, CC_STATUS_OPTIONS[status][0])
             cc_block = f"**Clan Castles**\n{line}"
-            view = CwlBoardCcView(self, clan_code, emoji=catalog.get("CC"))
-        now = self._utc_now()
+        if has_preparation or stats:
+            view = CwlBoardView(
+                self, clan_code, preparation=has_preparation, stats=stats,
+                cc_emoji=catalog.get("CC") if catalog else None,
+                league_emoji=catalog.get(league.emoji) if catalog and league else None,
+            )
         embeds = [
             build_war_board_embed(
                 war, emojis, after_state=cc_block if war is preparation else None,
@@ -382,37 +528,76 @@ class CwlWarBoardMixin:
             embed.set_author(name=embed.title, url=clan_link)
             embed.title = None
             embed.url = None
+
         message, can_create = await self._registered_cwl_board_message(clan_code, channel)
+        if message is None and not can_create:
+            return False
+        existing = {attachment.filename: attachment for attachment in message.attachments} if message else {}
+        previous_key = self.cwl_board_registry.get(clan_code, {}).get("ranking_key")
+        ranking_path = ranking_key = None
+        ranking_card = None
+        if ranking and catalog is not None:
+            try:
+                ranking_path, ranking_key = await self.cwl_ranking_art.prepare(ranking)
+            except (OSError, aiohttp.ClientError, TimeoutError, discord.HTTPException) as error:
+                LOGGER.warning("CWL ranking image could not be prepared for %s: %s", clan_code, error)
+            else:
+                guaranteed = self._cwl_guaranteed_bonus_slots(ranking.league.name, wars[0].get("teamSize"))
+                ranking_card = ranking_embed(ranking, guaranteed, catalog)
+
+        # Keep the last published standings if a newer complete image is temporarily unavailable.
+        board_embeds = list(embeds)
+        image_filenames = {WIDTH_STRIP, "ranking.png"}
+        if (ranking_card is None and stats and message is not None and message.embeds and previous_key
+                and image_filenames <= existing.keys() and message.embeds[-1].title == ranking_title(season)):
+            ranking_key = previous_key
+            ranking_card = message.embeds[-1].copy().set_image(url="attachment://ranking.png")
+        uploaded = {}
+        if ranking_card is not None:
+            for embed in board_embeds:
+                embed.set_image(url=f"attachment://{WIDTH_STRIP}")
+            embeds.append(ranking_card)
+            if WIDTH_STRIP not in existing:
+                uploaded[WIDTH_STRIP] = None
+            if ranking_path is not None and ("ranking.png" not in existing or ranking_key != previous_key):
+                uploaded[ranking_path.name] = ranking_path
+        removed = existing.keys() & image_filenames if ranking_card is None else set()
         if message is None:
-            if not can_create:
-                return False
-            for embed in embeds:
+            for embed in board_embeds:
                 embed.timestamp = now
             try:
-                message = await channel.send(embeds=embeds, view=view)
+                nonce = await self._queue_cwl_board(clan_code, channel, now)
+                files = await _board_attachments(uploaded)
+                message = await channel.send(embeds=embeds, view=view, files=files, nonce=str(nonce))
             except discord.HTTPException as error:
                 LOGGER.warning("CWL war board could not be posted for %s: %s", clan_code, error)
                 return False
-            await self._save_cwl_board_message(clan_code, message, war_tag)
+            await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key)
             return True
 
         content_changed = len(message.embeds) != len(embeds) or any(
-            stable_embed_payload(current) != stable_embed_payload(replacement)
+            _board_embed_payload(current, existing) != stable_embed_payload(replacement)
             for current, replacement in zip(message.embeds, embeds)
         )
         controls_changed = _component_payload([row.to_dict() for row in message.components]) != (
             _component_payload(view.to_components()) if view is not None else []
         )
-        if content_changed or controls_changed:
-            for index, embed in enumerate(embeds):
+        if content_changed or controls_changed or uploaded or removed:
+            for index, embed in enumerate(board_embeds):
                 embed.timestamp = now if content_changed else message.embeds[index].timestamp
-            result = await self.bot.publishing.edit_message(message, content=None, embeds=embeds, view=view)
+            fields = {}
+            if uploaded or removed:
+                fields["attachments"] = [
+                    attachment for name, attachment in existing.items()
+                    if name not in uploaded and name not in removed
+                ] + await _board_attachments(uploaded)
+            result = await self.bot.publishing.edit_message(message, content=None, embeds=embeds, view=view, **fields)
             if not result:
                 if isinstance(result.error, discord.NotFound):
                     self.cwl_board_registry.pop(clan_code, None)
                     await self._save_state()
                 return False
-        await self._save_cwl_board_message(clan_code, message, war_tag)
+        await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key)
         return True
 
     async def _sync_cwl_channel(
@@ -420,7 +605,14 @@ class CwlWarBoardMixin:
         clan_code: str,
         wars: list[dict[str, Any]],
     ) -> None:
+        if not wars and clan_code not in self.cwl_board_registry and clan_code not in self.state["cwl_board_pending"]:
+            return
         channel = await self._cwl_board_channel(clan_code)
         if channel is None:
             return
-        await self._upsert_cwl_board(clan_code, channel, wars)
+        lock = self._cwl_board_locks.setdefault(clan_code, asyncio.Lock())
+        async with lock:
+            if not wars:
+                await self._clear_cwl_board_controls(clan_code, channel)
+            elif oriented := _board_wars(clan_code, wars):
+                await self._publish_cwl_board(clan_code, channel, oriented)

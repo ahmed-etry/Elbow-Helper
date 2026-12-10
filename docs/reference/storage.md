@@ -29,6 +29,8 @@ data/
   appearance/unlock_skeleton.webp
   appearance/unlock_giant.webp
   appearance/unlock_barbarian.webp
+  appearance/cwl/
+  cache/
   agent/knowledge/*.md
   agent/gifs/
   logs/
@@ -57,6 +59,8 @@ data/
 | `appearance/inv_golem.webp`, `appearance/inv_golem_heart.webp` | Pictures on inventories, one picked each time. |
 | `appearance/ach_king.webp` | Picture on /achievements and on achievement unlock posts. |
 | `appearance/unlock_archer.webp`, `appearance/unlock_pekka_shades.webp`, `appearance/unlock_pekka_thumbs.webp`, `appearance/unlock_duke.webp`, `appearance/unlock_skeleton.webp`, `appearance/unlock_giant.webp`, `appearance/unlock_barbarian.webp` | Pictures on achievement unlock posts. Each one shows once before any repeats. |
+| `appearance/cwl/` | Art for the CWL ranking and helper board images, including backgrounds, league trophies, medal, star and fonts. Copy these when moving the bot. |
+| `cache/` | Files the bot makes again when missing, such as emoji pictures for clan names and finished CWL rankings. Safe to empty. |
 | `agent/knowledge/` | The approved [community reference files](../operators/agent-knowledge.md). |
 | `agent/gifs/` | Approved meme GIFs the agent can post. Copy these when moving the bot. |
 | `logs/` | `bot.log`, `bot.debug.log` and their older numbered copies. |

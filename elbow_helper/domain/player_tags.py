@@ -42,6 +42,10 @@ def encode_clash_tag(value: object) -> str:
     return quote(tag or "", safe="")
 
 
+def clash_profile_url(profile: str, tag: object) -> str:
+    return f"https://link.clashofclans.com/en?action=Open{profile}Profile&tag={encode_clash_tag(tag)}"
+
+
 def parse_player_tag_list(raw_input: str) -> tuple[list[str], list[str]]:
     """Split comma, semicolon, newline or space separated input into (valid, invalid) tags.
 

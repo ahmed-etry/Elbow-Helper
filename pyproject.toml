@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "aiohttp~=3.13.3",
+  "arabic-reshaper~=3.1.0",
   "chat-exporter~=3.0.1",
   "defusedxml~=0.7.1",
   "discord.py~=2.6.4",
@@ -15,6 +16,7 @@ dependencies = [
   "matplotlib~=3.10.8",
   "openai~=2.20.0",
   "openpyxl~=3.1.5",
+  "python-bidi~=0.6.7",
   "python-dateutil~=2.9.0.post0",
   "python-dotenv~=1.2.1",
   "tzdata>=2026.4",
