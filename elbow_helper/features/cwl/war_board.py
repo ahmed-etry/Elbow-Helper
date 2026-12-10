@@ -199,6 +199,9 @@ class CwlWarBoardMixin:
 
         emojis = await self.cwl_war_emojis.get()
         embeds = [build_war_board_embed(war, emojis) for war in oriented]
+        # Discord merges embeds that share a link and would hide the later rounds.
+        for embed in embeds[1:]:
+            embed.url = None
         lock = self._cwl_board_locks.setdefault(clan_code, asyncio.Lock())
         async with lock:
             message, can_create = await self._registered_cwl_board_message(
