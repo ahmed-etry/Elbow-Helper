@@ -37,7 +37,6 @@
 | `examination` | Promotion tickets, matching examiners, and follow-ups |
 | `help` | The `/help` command list, filtered by each member's roles |
 | `hibernation` | Saved roles, hibernation, return tickets, and transcripts |
-| `leadership_news` | Publish and Dismiss buttons for leadership news |
 | `member_lifecycle` | Joins, departures, which invite each member used, and recruitment reports |
 | `auto_reactions` | Automatic replies and reactions |
 | `recruitment` | Applicants, acceptance, trials, messages, and AI help |

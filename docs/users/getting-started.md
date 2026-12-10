@@ -32,4 +32,4 @@ link is wrong or an account is missing, ask them to check it.
 - [Rosters, CWL, and transfers](workflows/rosters-cwl-and-transfers.md)
 - [Wars and health reports](workflows/wars-and-health-reports.md)
 - [Achievements, events, access, and support](workflows/achievements-events-and-support.md)
-- [Examinations and community automation](workflows/examinations-and-automation.md)
+- [Promotion examinations](workflows/examinations-and-automation.md)

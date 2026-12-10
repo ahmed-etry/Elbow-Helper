@@ -12,7 +12,8 @@ from elbow_helper.domain.player_tags import normalize_player_tag
 KINDS = {
     # Server stay times live in the family record; these carry only what it cannot know.
     "lifecycle": frozenset({"joined", "left", "voided"}),
-    "leadership_news": frozenset({"news_published", "voided"}),
+    # Retired state is still scrubbed on member deletion.
+    "leadership_news": frozenset(),
     # Saved state for the bot's channel renames; records no events.
     "renames": frozenset(),
     "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "transfer_completed",
@@ -32,7 +33,6 @@ FLAGS = frozenset({"forced", "exam_required", "missing_answers", "reopened"})
 LEAVE_REASONS = frozenset({"left", "kicked", "banned"})
 DETAILS = {
     "joined": frozenset({"platform"}), "left": frozenset({"reason"}),
-    "news_published": frozenset({"channel_id", "message_id", "guild_id"}),
     "transfer_requested": frozenset(), "transfer_cancelled": frozenset(), "transfer_completed": frozenset(),
     "transfer_expired": frozenset({"after_hours"}), "queue_cleared": frozenset({"count"}),
     "voided": frozenset({"voids"}),

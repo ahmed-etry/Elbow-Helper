@@ -29,7 +29,7 @@ maintain by hand.
 - regular war boards, summaries, role updates, and follow-up messages;
 - clan and account activity history, health reports, and workbooks;
 - hibernation and returns, promotion examinations, support tickets, role
-  connections, and community news;
+  connections;
 - an agent that answers questions about members, wars and CWL, builds reports, and
   handles roles, channels, posts and reminders.
 

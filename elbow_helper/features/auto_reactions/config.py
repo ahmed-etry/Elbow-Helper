@@ -5,16 +5,12 @@ from __future__ import annotations
 from elbow_helper.configuration.channels import ANNOUNCEMENT
 from elbow_helper.configuration.channels import CLAN_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
-from elbow_helper.configuration.channels import LEAD_NEWS
-from elbow_helper.configuration.channels import PUBLIC_NEWS
 
 REACT_ALLOWED_CHANNEL_IDS = frozenset(
     {
         ANNOUNCEMENT,
-        PUBLIC_NEWS,
         CWL_SIGNUP,
         CLAN_TRANSFERS,
-        LEAD_NEWS,
     }
 )
 

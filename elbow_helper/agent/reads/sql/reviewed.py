@@ -98,7 +98,7 @@ EXTRA_TABLES = {
 # lifecycle and transfers authorize by channel, not by a global role group.
 WORKFLOW_LEVELS = {'recruitment': 'recruitment', 'examination': 'promotion',
                    'support': 'none', 'lifecycle': 'none', 'transfers': 'none',
-                   'hibernation': 'none', 'leadership_news': CLOSED}
+                   'hibernation': 'none'}
 
 
 def stored_tables(path):
@@ -171,8 +171,7 @@ def activity_snapshot(paths, path, readable, *, channel_ids=frozenset(), read_ch
 def channel_sources(paths):
     return (
         DataSource('workflows', paths.data_root / 'workflows.sqlite3', tables=tuple(
-            (name + '_events', level, 'Recorded ' + name.replace('_', ' ') + ' events; occurred_at/recorded_at are UTC microseconds. Only readable source channels are included; absence is not proof that an event never occurred.'
-             if level != CLOSED else 'Leadership news has no SQL read grant; closed to SQL.')
+            (name + '_events', level, 'Recorded ' + name.replace('_', ' ') + ' events; occurred_at/recorded_at are UTC microseconds. Only readable source channels are included; absence is not proof that an event never occurred.')
             for name, level in WORKFLOW_LEVELS.items()), snapshot=workflow_snapshot),
         DataSource('activity', FAMILY_DATABASE, tables=(('member_last_messages', 'lead',
             'Latest observed Discord message per member; member_id joins family.members.id; message_at is UTC microseconds. Only channels readable by the asker and this room are included; missing observations do not prove inactivity.'),),

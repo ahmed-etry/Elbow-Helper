@@ -1,6 +1,6 @@
 """Collect feature adapters without making features import the agent runtime."""
 
-from elbow_helper.agent.features import account_links, achievements, attack_plans, clan_reporting, clan_transfers, cwl, diagnostics, event_stats as events, hibernation, leadership_news, recruitment, role_connections, rosters, support_tickets, wars
+from elbow_helper.agent.features import account_links, achievements, attack_plans, clan_reporting, clan_transfers, cwl, diagnostics, event_stats as events, hibernation, recruitment, role_connections, rosters, support_tickets, wars
 from elbow_helper.agent.features import clan_health, examination, member_lifecycle
 from elbow_helper.agent.features.clan_health.commands import run_health_player
 from elbow_helper.agent.features.recruitment.commands import run_opinion
@@ -16,7 +16,6 @@ FEATURES = {
     "events": events,
     "examination": examination,
     "hibernation": hibernation,
-    "leadership_news": leadership_news,
     "member_lifecycle": member_lifecycle,
     "recruitment": recruitment,
     "role_connections": role_connections,

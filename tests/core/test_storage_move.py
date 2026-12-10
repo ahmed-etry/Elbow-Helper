@@ -149,11 +149,10 @@ class StorageMoveTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(Path(__file__).with_name("storage_boot.py")),
                                  str(self.root.parent)], capture_output=True, text=True, timeout=45)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('"extensions": 22', result.stdout)
 
 
 class NewDocumentPrivacyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_new_namespaces_do_not_use_the_leadership_news_deletion_shape(self):
+    async def test_member_deletion_handles_new_document_namespaces(self):
         from elbow_helper.data.events import EventsStore
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

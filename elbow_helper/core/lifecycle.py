@@ -38,7 +38,6 @@ REQUIRED_EXTENSIONS = (
     "elbow_helper.features.hibernation",
     "elbow_helper.features.member_lifecycle",
     "elbow_helper.features.diagnostics",
-    "elbow_helper.features.leadership_news",
     "elbow_helper.features.clan_transfers",
     "elbow_helper.features.auto_reactions",
     "elbow_helper.features.role_connections",
