@@ -31,3 +31,6 @@ due. A check that fails is saved as a failure, never as an empty result.
 
 CWL monthly cleanup removes discussion messages and archives registered
 threads. It keeps the first message and pinned messages.
+
+After CWL ends, the bot archives roster threads and clears old messages from
+the signup and transfer channels, keeping the signup post and transfer hub.

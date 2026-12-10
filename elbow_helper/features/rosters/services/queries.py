@@ -10,6 +10,7 @@ from ..repository import RosterRepository
 from ..models import Roster
 from ..models import RosterMember
 from ..models import RosterCyclePage, RosterSnapshot
+from ..models import RosterPost
 
 
 class RosterQueries:
@@ -93,10 +94,5 @@ class RosterQueries:
             member_id,
         )
 
-    async def post_message_ids_for_channel(self, channel_id: int) -> set[int]:
-        posts = await asyncio.to_thread(self._repository.list_posts)
-        return {
-            post.message_id
-            for post in posts
-            if post.channel_id == channel_id
-        }
+    async def posts(self, roster_id: int | None = None) -> list[RosterPost]:
+        return await asyncio.to_thread(self._repository.list_posts, roster_id)

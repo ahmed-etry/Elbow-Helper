@@ -42,6 +42,8 @@ from .roster import CwlRosterAnalysisMixin
 from .roster import CwlRosterExportMixin
 from .roster import CwlRosterMixin
 from .router import CwlRouterMixin
+from .season.clock import CwlSeasonMixin
+from .season.cleanup import CwlSeasonCleanupMixin
 from .threads import CwlThreadMixin
 from .transfer_hub import CwlTransferHubMixin
 from .transfers import CwlTransferMixin
@@ -69,6 +71,8 @@ class CwlManagement(
     CwlRosterMixin,
     CwlWarBoardMixin,
     CwlRouterMixin,
+    CwlSeasonMixin,
+    CwlSeasonCleanupMixin,
     commands.Cog,
 ):
     """Unified CWL management domain."""
@@ -133,6 +137,7 @@ class CwlManagement(
             self.cwl_exports,
         )
         self.bonus_dashboard_store = BonusDashboardStore(load=False)
+        self._season_cleanup_lock = asyncio.Lock()
         self.transfer_state = {}
         self._transfer_reminder_lock = asyncio.Lock()
         self._transfer_hub_lock = asyncio.Lock()
@@ -150,6 +155,7 @@ class CwlManagement(
         self.cwl_ranking_art = RankingArt(bot.paths.data_root, bot.http.get_from_cdn)
         self._poll_task: Optional[asyncio.Task] = None
         self._transfer_hub_task: Optional[asyncio.Task] = None
+        self._season_task: Optional[asyncio.Task] = None
 
     def _load_storage(self):
         self.load_data()
@@ -167,6 +173,8 @@ class CwlManagement(
     async def cog_load(self):
         await asyncio.to_thread(self._load_storage)
         self.start_thread_tasks()
+        await self._load_season_clock()
+        self._season_task = asyncio.create_task(self._run_season_clock())
         start_resilient_loop(self.reminder_loop)
         start_resilient_loop(self.dashboard_loop)
         self._transfer_hub_task = asyncio.create_task(
@@ -181,6 +189,8 @@ class CwlManagement(
             self._transfer_hub_task.cancel()
         if self._poll_task and not self._poll_task.done():
             self._poll_task.cancel()
+        if self._season_task and not self._season_task.done():
+            self._season_task.cancel()
 
     def _has_any_role(self, interaction: discord.Interaction, role_ids: set[int]) -> bool:
         return any(role.id in role_ids for role in getattr(interaction.user, 'roles', []))

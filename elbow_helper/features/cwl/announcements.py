@@ -227,7 +227,7 @@ class CwlAnnouncementMixin:
 
     def _save_scheduler_state(self):
         try:
-            # Persist scheduler state so reminder sends and follow-up cleanup survive restarts.
+            # Persist scheduler state so signup reminders survive restarts.
             write_json_atomic(
                 SCHEDULER_STATE_FILE,
                 {"sent_keys": sorted(self._sent_keys)},
@@ -327,13 +327,11 @@ class CwlAnnouncementMixin:
                     return False
                 return (now - target) <= max_late
 
-            automation_active = False
             if automation is not None:
                 roster, signup_window = automation
                 signup_time_utc = signup_window.opens_at
                 suffix = signup_window.cycle_key
                 signup_channel_id = CWL_SIGNUP
-                automation_active = signup_time_utc <= now < signup_window.closes_at
 
                 async def send_signup_event(
                     event_key: str,
@@ -362,7 +360,7 @@ class CwlAnnouncementMixin:
                     )
                     if not claimed:
                         self._sent_keys.add(sent_key)
-                        self._save_scheduler_state()
+                        await asyncio.to_thread(self._save_scheduler_state)
                         return
                     try:
                         message = await channel.send(content)
@@ -374,7 +372,7 @@ class CwlAnnouncementMixin:
                         )
                         raise
                     self._sent_keys.add(sent_key)
-                    self._save_scheduler_state()
+                    await asyncio.to_thread(self._save_scheduler_state)
                     if react:
                         await self._react_with_detected_emojis(message, content)
 
@@ -408,18 +406,6 @@ class CwlAnnouncementMixin:
                         SECOND_REMINDER_TEMPLATE,
                     )
 
-            # Cleanup CWL reminders on the first day of the month at 08:00 UTC.
-            cleanup_time = datetime(year, month, 1, 8, 0, tzinfo=dt_timezone.utc)
-            cleanup_key = f"cleanup-{year}-{month}"
-            if (
-                now >= cleanup_time
-                and cleanup_key not in self._sent_keys
-                and not automation_active
-            ):
-                await self._cleanup_reminder_channel()
-                self._sent_keys.add(cleanup_key)
-                self._save_scheduler_state()
-
             bonus_month_key = (year * 12) + month
             bonus_board_time = datetime(year, month, 13, 8, 0, tzinfo=dt_timezone.utc)
             bonus_board_key = f"bonus-board-{year}-{month}"
@@ -445,26 +431,6 @@ class CwlAnnouncementMixin:
     @reminder_loop.before_loop
     async def before_reminder_loop(self):
         await wait_for_boot_complete(self.bot)
-
-
-    async def _cleanup_reminder_channel(self) -> None:
-        # Delete prior CWL reminder posts so the channel resets each month.
-        channel = self.bot.get_channel(CWL_SIGNUP)
-        if not channel:
-            channel = await self.bot.fetch_channel(CWL_SIGNUP)
-        roster_message_ids = await self.roster_queries.post_message_ids_for_channel(
-            CWL_SIGNUP
-        )
-        async for msg in channel.history(limit=200, oldest_first=False):
-            if (
-                msg.author
-                and msg.author.id == self.bot.user.id
-                and msg.id not in roster_message_ids
-            ):
-                try:
-                    await msg.delete()
-                except discord.NotFound:
-                    pass
 
 
     @app_commands.choices(deadline_mode=ROSTER_DEADLINE_MODES)
