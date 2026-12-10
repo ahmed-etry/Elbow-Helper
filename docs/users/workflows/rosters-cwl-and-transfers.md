@@ -33,8 +33,6 @@ daylight saving, the roster's local opening and closing times can shift.
 
 ## CWL
 
-- `/cwl register` connects a clan to its CWL discussion thread and adds its
-  status post.
 - `/roster announcement` previews and posts the clan-family roster and transfer
   deadlines.
 - `/cwl roster` builds a workbook to help assign CWL signups to clans.

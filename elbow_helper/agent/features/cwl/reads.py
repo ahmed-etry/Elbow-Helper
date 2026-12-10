@@ -1,4 +1,4 @@
-"""Read-only CWL performance and registered-thread evidence."""
+"""Read-only CWL performance and monthly room evidence."""
 
 from dataclasses import asdict
 from typing import Any, Mapping
@@ -54,7 +54,7 @@ def cwl_tools() -> tuple[RegisteredAgentTool, ...]:
          {"history_limit": {"type": "integer", "minimum": 1, "maximum": 12}, **filters}, (), read_cwl_performance),
         ("read_cwl_performance_report", "Read a page of the retained cwl performance report.",
          {"report_id": {"type": "string", "maxLength": 32}, **filters}, ("report_id",), read_cwl_performance_report),
-        ("read_cwl_threads", "List accessible registered CWL discussion threads.",
+        ("read_cwl_threads", "List accessible monthly CWL discussion threads.",
          {}, (), read_cwl_threads),
     )
     return tuple(RegisteredAgentTool(AgentToolDefinition(
@@ -73,7 +73,7 @@ async def read_cwl_threads(
 ) -> Mapping[str, Any]:
     await require_evidence_access(context)
     if context.cwl_queries is None:
-        return {"error": "CWL thread registrations are not available."}
+        return {"error": "CWL discussion threads are not available."}
     registrations = context.cwl_queries.registered_threads()
     accessible = []
     for registration in registrations:

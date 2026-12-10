@@ -617,17 +617,6 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
         ),
     ),
     HelpEntry(
-        path="/cwl register",
-        summary="Connect a clan's CWL thread to its status updates.",
-        details=(
-            "Links the selected clan to an existing CWL discussion thread and adds its status post. "
-            "Copy the thread ID from its URL; linking a new thread replaces that clan's previous one."
-        ),
-        category=CAT_CWL,
-        visible_to=CORE,
-        examples=("/cwl register clan:Hellbow thread_id:1234567890",),
-    ),
-    HelpEntry(
         path="/health player",
         summary="Export a health report for a Clash account.",
         details=(

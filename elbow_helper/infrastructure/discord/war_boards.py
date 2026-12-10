@@ -6,12 +6,12 @@ from collections import Counter
 from datetime import datetime
 from datetime import timezone
 from typing import Any
-from urllib.parse import quote
 
 import discord
 
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
+from elbow_helper.domain.player_tags import clash_profile_url
 
 from .war_emojis import WarEmojiSet
 from elbow_helper.domain.wars import attacks_per_member, normalize_war_state
@@ -26,13 +26,6 @@ WAR_RESULT_COLORS = {
     "lost": 15158332,
     "tied": 5861569,
 }
-
-
-def _clan_url(tag: object) -> str:
-    return (
-        "https://link.clashofclans.com/en?action=OpenClanProfile&tag="
-        f"{quote(str(tag or ''), safe='')}"
-    )
 
 
 def _badge_url(clan: dict[str, Any]) -> str | None:
@@ -161,7 +154,7 @@ def build_war_board_embed(
     opponent_tag = str(opponent.get("tag") or "")
     embed = discord.Embed(
         title=f"{clan_name} ({clan_tag})",
-        url=_clan_url(clan_tag),
+        url=clash_profile_url("Clan", clan_tag),
         color=discord.Color(
             WAR_RESULT_COLORS[_war_result(clan, opponent)]
             if state == "warended"
@@ -173,7 +166,7 @@ def build_war_board_embed(
 
     description = [
         "**War Against**",
-        f"**[{opponent_name} ({opponent_tag})]({_clan_url(opponent_tag)})**",
+        f"**[{opponent_name} ({opponent_tag})]({clash_profile_url('Clan', opponent_tag)})**",
         "",
         "**War State**",
     ]
@@ -248,7 +241,7 @@ def build_war_summary_embed(
         description="\n".join(
             (
                 "**War Against**",
-                f"**[{opponent_name} ({opponent_tag})]({_clan_url(opponent_tag)})**",
+                f"**[{opponent_name} ({opponent_tag})]({clash_profile_url('Clan', opponent_tag)})**",
                 "",
                 "**War Stats**",
                 _war_stats(data, clan, opponent, emojis),
@@ -259,7 +252,7 @@ def build_war_summary_embed(
     )
     embed.set_author(
         name=clan_name,
-        url=_clan_url(clan_tag),
+        url=clash_profile_url("Clan", clan_tag),
         icon_url=_badge_url(clan),
     )
     embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)

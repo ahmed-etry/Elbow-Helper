@@ -23,6 +23,7 @@ from typing import Any, Iterable
 from elbow_helper.configuration.clans import CLANS
 from elbow_helper.domain.cwl import SCORED_WARS_LIMIT, CwlWarSelectionError, is_cwl_window
 from elbow_helper.domain.cwl_season import absence_cutoff
+from elbow_helper.domain.player_tags import normalize_player_tag
 from elbow_helper.domain.war_views import board_payload, war_entry
 
 from elbow_helper.infrastructure.discord.war_boards import coc_time_to_datetime
@@ -62,6 +63,47 @@ def war_fresh(signal: dict[str, Any]) -> bool:
     failures = signal["failures"]
     return (signal["status"] in ("partial", "unavailable") and bool(failures)
             and failures[-1]["at"] == signal["last_attempt_at"] and failures[-1]["status"] == "partial_war")
+
+
+def clan_side(war: dict, tag: str) -> dict:
+    clan = war.get("clan", {})
+    return clan if clan.get("tag") == tag else war.get("opponent", {})
+
+
+def complete_lineup(war: dict, clan_tag: str) -> dict[str, dict] | None:
+    """Return one complete CWL lineup keyed by account tag."""
+    clan_block = clan_side(war, clan_tag)
+    raw_members = clan_block.get("members")
+    team_size = war.get("teamSize")
+    returned_count = len(raw_members) if isinstance(raw_members, list) else 0
+    valid_members = (
+        {
+            tag: member
+            for member in raw_members
+            if isinstance(member, dict) and (tag := normalize_player_tag(member.get("tag")))
+        }
+        if isinstance(raw_members, list)
+        else {}
+    )
+    complete = (
+        clan_block.get("tag") == clan_tag
+        and not isinstance(team_size, bool)
+        and isinstance(team_size, int)
+        and team_size > 0
+        and returned_count == team_size
+        and len(valid_members) == team_size
+    )
+    if not complete:
+        LOGGER.warning(
+            "CWL rotation roster incomplete clan_tag=%s war=%s returned=%s team_size=%s",
+            clan_tag,
+            war.get("_warTag") or "unknown",
+            returned_count,
+            team_size,
+        )
+        return None
+
+    return valid_members
 
 
 def league_wars(group: dict[str, Any]) -> list[dict[str, Any]]:

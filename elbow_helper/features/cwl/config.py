@@ -7,7 +7,6 @@ from elbow_helper.infrastructure.persistence.documents import Document
 
 from discord import app_commands
 
-from elbow_helper.configuration.clans import CLAN_CWL_HELPER_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_NAMES
@@ -27,9 +26,8 @@ BONUS_AUTOMATION_START_MONTH_KEY = (2026 * 12) + 5
 CWL_BONUS_ECONOMY_ENABLED = False
 
 CWL_HQ_CHANNEL_ID = 1191331025666723941
+CWL_THREAD_ARCHIVE_AFTER_DAYS = 3
 
-STICKY_HTTP_RETRY_DELAYS_SECONDS = (1.0, 2.0, 4.0)
-STICKY_HTTP_MAX_RATE_LIMIT_RETRY_SECONDS = 15.0
 HERO_SUM_CACHE_SECONDS = 6 * 60 * 60
 MANUAL_DASHBOARD_REFRESH_COOLDOWN_SECONDS = 90
 # After a start, the dashboards wait this long for the collectors' first war pass before their first refresh.
@@ -45,20 +43,6 @@ CWL_CLAN_TAGS = {code: CLAN_TAGS[code] for code in CWL_CLAN_CODES}
 CLAN_NAME_TO_TAG = {CLAN_NAMES[code]: CLAN_TAGS[code] for code in CWL_CLAN_CODES}
 CLAN_NAME_TO_CODE = {name: code for code, name in CWL_CLAN_NAMES.items()}
 
-THREAD_CLAN_CONFIGS = {
-    CLAN_NAMES[code]: {
-        "thread_id": None,
-        "clan_name": CLAN_NAMES[code],
-        "cc_reminder_role": CLAN_CWL_HELPER_ROLE_IDS.get(code),
-    }
-    for code in CWL_CLAN_CODES
-}
-
-THREAD_CLAN_CHOICES = [
-    app_commands.Choice(name=CLAN_NAMES[code], value=CLAN_NAMES[code])
-    for code in CWL_CLAN_CODES
-]
-
 CLAN_CHOICES = [app_commands.Choice(name=code, value=code) for code in CWL_CLAN_CODES]
 BONUS_CLAN_CHOICES = [app_commands.Choice(name="ALL", value="ALL"), *CLAN_CHOICES]
 BRIEF_MODES = [
@@ -73,18 +57,6 @@ ROSTER_DEADLINE_MODES = [
 
 CLAN_LINKS = {code: f"http://cprk.us/c/{CLAN_TAGS[code].lstrip('#')}" for code in CWL_CLAN_CODES}
 WAR_SPECIALIST_ROLE_MENTION = f"<@&{CLAN_MEMBER_ROLE_IDS['BEX']}>"
-
-CWL_THREADS: dict[str, int] = {
-    "BEH": 1412086029153734728,
-    "BE4": 1412086493635154051,
-    "BES": 1412086880585126071,
-    "BE1": 1412087195854180612,
-    "BEM": 1412087785409745087,
-    "BEP": 1412088283755970723,
-    "BEC": 1412088541801877606,
-    "BEE": 1412088806450135142,
-    "BEW": 1577477963773911061,
-}
 
 BONUS_THREADS: dict[str, int] = {
     "BEH": 1323748083179196529,

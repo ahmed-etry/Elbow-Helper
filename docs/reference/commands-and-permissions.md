@@ -72,7 +72,6 @@ channel permissions also apply.
 | `/transfer reminder` | Notify members who still need to move to their CWL clan. | Lead Plus or CWL helper |
 | `/cwl bonus` | Build a spreadsheet to help assign CWL bonus medals. | Lead Plus or CWL helper |
 | `/cwl roster` | Build a workbook to help assign CWL signups to clans. | Lead Plus |
-| `/cwl register` | Connect a clan's CWL thread to its status updates. | Core leadership |
 
 ## Rosters
 

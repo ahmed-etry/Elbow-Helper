@@ -12,6 +12,7 @@ from discord.ext import tasks
 from elbow_helper.configuration.channels import CLAN_CARDS
 from elbow_helper.domain.player_tags import encode_clash_tag, normalize_player_tag
 from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
+from elbow_helper.infrastructure.discord.war_emojis import cwl_league_emoji_name
 
 LOGGER = logging.getLogger(__name__)
 MESSAGES = ((1579677885269020783, 8), (1579677919167381630, 4))
@@ -52,9 +53,8 @@ def update_card(embed: discord.Embed, clan: dict, emojis) -> dict:
         if league == "Unranked":
             _set_field(fields, "CWL", None)
         else:
-            _, _, division = league.rpartition(" ")
-            tier, _, _ = league.partition(" ")
-            token = emojis.get(f"cwl_{tier.lower()}_{len(division)}") if division else None
+            name = cwl_league_emoji_name(league)
+            token = emojis.get(name) if name else None
             if token:
                 _set_field(fields, "CWL", f"{token} {league}")
 
@@ -128,11 +128,8 @@ class ClanCardsMixin:
                     cards.append((embed, clan))
                     war_league = clan.get("warLeague") if clan else None
                     league = war_league.get("name") if isinstance(war_league, dict) else None
-                    if isinstance(league, str) and league != "Unranked":
-                        _, _, division = league.rpartition(" ")
-                        tier, _, _ = league.partition(" ")
-                        if division:
-                            emoji_names.add(f"cwl_{tier.lower()}_{len(division)}")
+                    if isinstance(league, str) and (name := cwl_league_emoji_name(league)):
+                        emoji_names.add(name)
                 catalog = await provider.get(required_names=emoji_names)
                 updated = [
                     update_card(embed, clan, catalog) if clan else deepcopy(embed.to_dict())

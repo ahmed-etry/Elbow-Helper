@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import logging
 from typing import Any
 from typing import Dict
@@ -19,8 +18,6 @@ from elbow_helper.domain.cwl import is_cwl_window
 from elbow_helper.data.collectors import ProfileDemand
 from elbow_helper.infrastructure.exports import GoogleSheetsPublisher
 from elbow_helper.infrastructure.exports import WorkbookWriter
-from elbow_helper.configuration.roles import CWL_HELPERS
-from elbow_helper.configuration.roles import LEAD_PLUS
 
 from .announcements import CwlAnnouncementMixin
 from .bonus import CwlBonusDashboardMixin
@@ -31,7 +28,6 @@ from .bonus import BonusDashboardStore
 from .bonus import BonusReportService
 from .bonus import BonusWorkbookWriter
 from .config import CLAN_NAME_TO_TAG
-from .config import THREAD_CLAN_CONFIGS
 from .config import THREAD_STATE_FILE
 from .queries import CwlQueries
 from .record import CwlGroups
@@ -106,10 +102,7 @@ class CwlManagement(
         self.logger = logging.getLogger(__name__)
 
         self.data_file = THREAD_STATE_FILE
-        self.clan_configs = copy.deepcopy(THREAD_CLAN_CONFIGS)
         self.clan_tags = dict(CLAN_NAME_TO_TAG)
-        self.lead_role_ids = set(LEAD_PLUS)
-        self.helper_role_ids = set(CWL_HELPERS)
 
         self.init_thread_feature(load=False)
         self._sent_keys = set()
@@ -139,7 +132,10 @@ class CwlManagement(
             self.cwl_exports,
         )
         self.bonus_dashboard_store = BonusDashboardStore(load=False)
+        self._monthly_rooms_lock = asyncio.Lock()
+        self._old_cwl_posts_lock = asyncio.Lock()
         self._season_cleanup_lock = asyncio.Lock()
+        self._router_state_save_lock = asyncio.Lock()
         self.transfer_state = {}
         self._transfer_reminder_lock = asyncio.Lock()
         self._transfer_hub_lock = asyncio.Lock()
@@ -175,7 +171,6 @@ class CwlManagement(
 
     async def cog_load(self):
         await asyncio.to_thread(self._load_storage)
-        self.start_thread_tasks()
         await self._load_season_clock()
         self._init_helper_picks()
         self._season_task = asyncio.create_task(self._run_season_clock())
@@ -186,7 +181,6 @@ class CwlManagement(
         )
 
     def cog_unload(self) -> None:
-        self.stop_thread_tasks()
         if self._helper_view is not None:
             self._helper_view.stop()
         self.reminder_loop.cancel()

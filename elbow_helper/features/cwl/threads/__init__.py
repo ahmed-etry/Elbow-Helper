@@ -1,13 +1,11 @@
-"""CWL discussion thread registration and maintenance."""
+"""CWL discussion rooms and retired status posts."""
 
 from .board import CwlThreadBoardMixin
-from .commands import CwlThreadCommandMixin
 from .state import CwlThreadStateMixin
 from .tasks import CwlThreadTasksMixin
 
 
 class CwlThreadMixin(
-    CwlThreadCommandMixin,
     CwlThreadBoardMixin,
     CwlThreadTasksMixin,
     CwlThreadStateMixin,

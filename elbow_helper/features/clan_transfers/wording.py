@@ -7,7 +7,7 @@ from discord.utils import escape_mentions
 
 from elbow_helper.configuration.clans import CLAN_TAGS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
-from elbow_helper.domain.player_tags import encode_clash_tag
+from elbow_helper.domain.player_tags import clash_profile_url as clash_url
 
 from .config import CWL_SEASON_TRANSFER_CLANS
 
@@ -37,10 +37,6 @@ def _plain_name(name):
 
 def bold_name(name):
     return f"**{_plain_name(name)}**"
-
-
-def clash_url(profile, tag):
-    return f"https://link.clashofclans.com/en?action=Open{profile}Profile&tag={encode_clash_tag(tag)}"
 
 
 def clash_link(label, profile, tag):

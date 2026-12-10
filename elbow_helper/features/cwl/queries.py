@@ -9,11 +9,12 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Protocol
 
+from elbow_helper.configuration.clans import CLAN_CODES_BY_NAME, CLAN_ORDER, CLAN_TAGS
 from elbow_helper.domain.cwl import (
     SCORED_WARS_LIMIT, SEASON_KEY, CwlScoringSettingsMissing, CwlWarSelectionError,
 )
 
-from .config import CLAN_NAME_TO_CODE, CWL_CLAN_NAMES, CWL_CLAN_TAGS
+from .config import CWL_CLAN_NAMES
 from .evidence import require_scoring_evidence
 from .roster.analysis import (
     build_ass_season_metrics,
@@ -239,6 +240,7 @@ class CwlThreadRegistration:
     clan_tag: str
     thread_id: int
     last_activity: str | None
+    season: str | None = None
 
 
 class CwlQueries:
@@ -411,20 +413,23 @@ class CwlQueries:
             if not isinstance(value, Mapping):
                 continue
             clan_name = str(value.get("clan_name") or "")
-            clan_code = CLAN_NAME_TO_CODE.get(clan_name)
+            clan_code = CLAN_CODES_BY_NAME.get(clan_name)
             try:
                 thread_id = int(raw_thread_id)
             except (TypeError, ValueError):
                 continue
-            if clan_code is None or thread_id <= 0:
+            season = value.get("season")
+            if clan_code is None or thread_id <= 0 or not isinstance(season, str) or not season:
                 continue
             last_activity = value.get("last_activity")
             registrations.append(CwlThreadRegistration(
                 clan_code=clan_code, clan_name=clan_name,
-                clan_tag=CWL_CLAN_TAGS[clan_code], thread_id=thread_id,
+                clan_tag=CLAN_TAGS[clan_code], thread_id=thread_id,
                 last_activity=str(last_activity) if last_activity else None,
+                season=season,
             ))
-        registrations.sort(key=lambda row: tuple(CWL_CLAN_NAMES).index(row.clan_code))
+        registrations.sort(key=lambda row: row.season or "", reverse=True)
+        registrations.sort(key=lambda row: CLAN_ORDER.index(row.clan_code))
         return tuple(registrations)
 
 

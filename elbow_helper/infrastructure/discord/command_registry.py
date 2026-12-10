@@ -70,12 +70,6 @@ async def setup(bot: commands.Bot) -> None:
             (
                 (
                     cwl,
-                    "register",
-                    "Connect a clan's CWL thread to its status updates.",
-                    "register_cwl_thread",
-                ),
-                (
-                    cwl,
                     "brief",
                     "Post the clan's CWL rules, rotations, and leadership details.",
                     "cwl_brief",

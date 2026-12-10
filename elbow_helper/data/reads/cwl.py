@@ -334,7 +334,51 @@ class CwlReads(RecordReads):
         season = None
         if observed.get("state") not in (None, "notInWar") and observed.get("season_id"):
             season = connection.execute("SELECT * FROM cwl_seasons WHERE id=?", (observed["season_id"],)).fetchone()
-        result = {"clan_tag": clan, "state": observed.get("state"), "season_id": None, "season_key": None,
+        return self._group_wars(connection, clan, at, signal, season, observed.get("state"))
+
+    async def recorded_war_group(self, clan, war_tag):
+        """Find a saved war's group even after the live league lookup loses it."""
+        return await self._read(self._recorded_war_group, clan_tags([clan])[0], war_tag, timestamp())
+
+    def _recorded_war_group(self, connection, clan, war_tag, at):
+        season = connection.execute(
+            "SELECT s.* FROM cwl_seasons s JOIN cwl_clans c ON c.season_id=s.id "
+            "JOIN cwl_rounds r ON r.season_id=s.id "
+            "WHERE c.clan_tag=? AND r.war_tag=? ORDER BY s.first_seen_at DESC LIMIT 1",
+            (clan, war_tag),
+        ).fetchone()
+        if season is None:
+            return None
+        signal = war_signal(connection, "cwl_group", clan, at)
+        return self._group_wars(connection, clan, at, signal, season, season["state"], war_tags={war_tag})
+
+    async def ended_war_groups(self, clans, *, since, through):
+        """Find recently ended or updated wars even when no live group remains."""
+        return await self._read(self._ended_war_groups, clan_tags(clans), since, through)
+
+    def _ended_war_groups(self, connection, clans, since, through):
+        matches = defaultdict(set)
+        for row in connection.execute(
+            "SELECT s.id,src.clan_tag,r.war_tag FROM wars w "
+            "JOIN cwl_rounds r ON r.war_tag=w.war_tag JOIN cwl_seasons s ON s.id=r.season_id "
+            "JOIN cwl_season_sources src ON src.season_id=s.id "
+            "JOIN war_sides side ON side.war_id=w.id AND side.clan_tag=src.clan_tag "
+            "WHERE w.type='CWL' AND w.state='warEnded' AND w.end_at<=? AND length(s.season_key)=7 "
+            "AND (w.end_at>=? OR w.last_seen_at>=? OR s.first_seen_at>=?) "
+            f"AND src.clan_tag IN ({placeholders(clans)}) ORDER BY s.season_key,w.end_at,r.war_tag",
+            (through, since, since, since, *clans),
+        ):
+            matches[row["id"], row["clan_tag"]].add(row["war_tag"])
+        groups = []
+        for (season_id, clan), war_tags in matches.items():
+            season = connection.execute("SELECT * FROM cwl_seasons WHERE id=?", (season_id,)).fetchone()
+            signal = war_signal(connection, "cwl_group", clan, through)
+            groups.append(self._group_wars(connection, clan, through, signal, season, season["state"],
+                                           war_tags=war_tags))
+        return groups
+
+    def _group_wars(self, connection, clan, at, signal, season, state, *, war_tags=None):
+        result = {"clan_tag": clan, "state": state, "season_id": None, "season_key": None,
                   "round_count": 0, "wars": [], "signal": signal, "coverage": envelope([signal], at=at)}
         if season is None:
             return result
@@ -344,6 +388,8 @@ class CwlReads(RecordReads):
         missing, missing_rounds, signals = [], set(), [signal]
         for ref in connection.execute("SELECT round_no,war_tag FROM cwl_rounds WHERE season_id=? ORDER BY round_no,war_tag",
                                       (season["id"],)):
+            if war_tags is not None and ref["war_tag"] not in war_tags:
+                continue
             source = war_signal(connection, "cwl_war", ref["war_tag"], at)
             if source["observed"].get("unrelated"):
                 continue
