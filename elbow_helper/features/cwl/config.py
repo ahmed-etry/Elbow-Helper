@@ -40,11 +40,6 @@ CLAN_NAME_TO_CODE = {name: code for code, name in CWL_CLAN_NAMES.items()}
 
 CLAN_CHOICES = [app_commands.Choice(name=code, value=code) for code in CWL_CLAN_CODES]
 BONUS_CLAN_CHOICES = [app_commands.Choice(name="ALL", value="ALL"), *CLAN_CHOICES]
-BRIEF_MODES = [
-    app_commands.Choice(name="Highly Motivated", value="highly_motivated"),
-    app_commands.Choice(name="Mainline Pushing", value="mainline_pushing"),
-    app_commands.Choice(name="Mainline Maintain", value="mainline_maintain"),
-]
 ROSTER_DEADLINE_MODES = [
     app_commands.Choice(name="Single deadline for all", value="single"),
     app_commands.Choice(name="Main deadline + extra time for some clans", value="preferred_delayed"),

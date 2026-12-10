@@ -36,7 +36,6 @@ daylight saving, the roster's local opening and closing times can shift.
 - `/roster announcement` previews and posts the clan-family roster and transfer
   deadlines.
 - `/cwl roster` builds a workbook to help assign CWL signups to clans.
-- `/cwl brief` posts the clan's CWL rules, rotations, and leadership details.
 - `/cwl bonus` builds a workbook to help assign CWL bonus medals.
 
 ## Transfers

@@ -549,24 +549,6 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
         examples=("/roster delete roster:Old Sign-up",),
     ),
     HelpEntry(
-        path="/cwl brief",
-        summary="Post the clan's CWL rules, rotations, and leadership details.",
-        details=(
-            "Builds and posts the selected CWL brief in the clan's CWL info channel. "
-            "Choose the mode for that clan's CWL approach and whether the brief should include daily rotations."
-        ),
-        category=CAT_CWL,
-        visible_to=LEAD_PLUS | CWL_HELPERS,
-        examples=(
-            "/cwl brief clan:BEH mode:Highly Motivated helper_cwl:@User rotations:true lead_cwl:@User",
-            "/cwl brief clan:BEC mode:Mainline Maintain helper_cwl:@User rotations:false",
-        ),
-        notes=(
-            "Choose the mode that matches how that clan is handling this CWL.",
-            CWL_GUIDE_NOTE,
-        ),
-    ),
-    HelpEntry(
         path="/transfer reminder",
         summary="Notify members who still need to move to their CWL clan.",
         details=(

@@ -130,6 +130,7 @@ class CwlManagement(
         self._bonus_draft_lock = asyncio.Lock()
         self._verified_bonus_drafts = set()
         self._bonus_season_lock = asyncio.Lock()
+        self._cwl_brief_lock = asyncio.Lock()
         self._monthly_rooms_lock = asyncio.Lock()
         self._old_cwl_posts_lock = asyncio.Lock()
         self._season_cleanup_lock = asyncio.Lock()

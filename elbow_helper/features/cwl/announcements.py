@@ -6,7 +6,7 @@ import asyncio
 
 import json
 import logging
-from dataclasses import dataclass
+import sqlite3
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone as dt_timezone
@@ -17,26 +17,34 @@ from typing import Optional
 import discord
 from elbow_helper.infrastructure.discord.application_emojis import loading_status
 from discord import app_commands
+from discord.ext import commands
 from discord.ext import tasks
 from elbow_helper.infrastructure.discord.interactions import deny
 from elbow_helper.infrastructure.discord.interactions import warn
 from elbow_helper.infrastructure.discord.timezones import build_timezone_choices
 
 from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
+from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
 from elbow_helper.configuration.channels import CLAN_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
-from elbow_helper.configuration.roles import CWL_HELPERS
+from elbow_helper.configuration.roles import LEAD_CWL_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
-from elbow_helper.configuration.roles import LEAD_PLUS
+from elbow_helper.domain.cwl_season import scheduled_start
+from elbow_helper.features.rosters.config import CWL_CLAN_ROSTER_IDS
 from elbow_helper.infrastructure.time import resolve_timezone
 from .helpers import wait_for_boot_complete
-from .config import BRIEF_MODES
-from .config import CLAN_CHOICES
+from .config import CWL_CLAN_TAGS
 from .config import ROSTER_DEADLINE_MODES
 from .config import SCHEDULER_STATE_FILE
 from .config import WAR_SPECIALIST_ROLE_MENTION
-from .templates import BRIEF_TEMPLATES
+from .helper_picks.selection import _pick_order
+from .templates import CWL_BRIEF_ASSISTANCE
+from .templates import CWL_BRIEF_DETAILS
+from .templates import CWL_BRIEF_HELPERS
+from .templates import CWL_BRIEF_NO_HELPERS
+from .templates import CWL_BRIEF_ROTATIONS
+from .templates import CWL_BRIEF_WAR_PLAN
 from .templates import FIRST_REMINDER
 from .templates import ROSTER_DELAYED_DEADLINE_SECTION
 from .templates import ROSTER_SINGLE_DEADLINE_SECTION
@@ -50,16 +58,39 @@ from elbow_helper.infrastructure.persistence.documents import write_document as 
 LOGGER = logging.getLogger(__name__)
 timezone = dt_timezone
 PENDING_ROSTER_HUB_LINK = "{CWL_TRANSFER_HUB_LINK}"
+FIRST_BRIEF_SEASON = "2027-01"
+CWL_RULES_TITLE = "Rules about attacking in CWL"
 
 
-class CwlBriefUnavailable(ValueError):
-    """The requested CWL brief cannot be prepared."""
-
-
-@dataclass(frozen=True, slots=True)
-class PreparedCwlBrief:
-    channel: Any
-    content: str
+def render_cwl_brief(season, code, board_url, roster_url, rotations, helper_accounts):
+    discussion = f"<#{CLAN_CWL_DISCUSSION_CHANNELS[code]}>"
+    roster = f"[roster]({roster_url})" if roster_url else "roster"
+    helpers = [
+        f"<@{member_id}> ({', '.join(discord.utils.escape_markdown(name) for name in accounts)})"
+        for member_id, accounts in helper_accounts.items()
+    ]
+    helper_section = ""
+    assistance = CWL_BRIEF_NO_HELPERS
+    if helpers:
+        if len(helpers) == 1:
+            line = f"Our helper this month is {helpers[0]}"
+        else:
+            line = f"Our helpers this month are {', '.join(helpers[:-1])} and {helpers[-1]}"
+        helper_section = CWL_BRIEF_HELPERS.format(helper_line=line)
+        assistance = CWL_BRIEF_ASSISTANCE
+    war_plan = CWL_BRIEF_WAR_PLAN.format(
+        month=f"{scheduled_start(season):%B}",
+        cwl_role=f"<@&{CLAN_CWL_ROLE_IDS[code]}>",
+        board_url=board_url,
+    )
+    details = CWL_BRIEF_DETAILS.format(
+        rotations=CWL_BRIEF_ROTATIONS.format(roster=roster) if rotations else "",
+        lead_role=f"<@&{LEAD_CWL_ROLE_ID}>",
+        helpers=helper_section,
+        assistance=assistance.format(discussion=discussion),
+        transfers=f"<#{CLAN_TRANSFERS}>",
+    )
+    return war_plan, details
 
 
 def _signup_reminder_times(
@@ -74,6 +105,175 @@ def _signup_reminder_times(
 
 
 class CwlAnnouncementMixin:
+    @commands.Cog.listener("on_cwl_started")
+    @commands.Cog.listener("on_cwl_seasons_checked")
+    async def _refresh_cwl_briefs(self, *_moment):
+        if self._cwl_brief_lock.locked():
+            return
+        async with self._cwl_brief_lock:
+            for code, tag in CWL_CLAN_TAGS.items():
+                seasons = self._season_state["seasons"]
+                season = max((
+                    key for key, state in seasons.items()
+                    if key >= FIRST_BRIEF_SEASON and "started" in state
+                    and self._season_groups.get(key, {}).get(tag, {}).get("found_at") is not None
+                ), default=None)
+                if season is None:
+                    continue
+                state = seasons[season].get("briefs", {}).get(code, {})
+                if state.get("complete") or state.get("retired"):
+                    continue
+                try:
+                    await self._publish_cwl_brief(season, code, state)
+                except (OSError, RuntimeError, sqlite3.Error, discord.HTTPException):
+                    LOGGER.exception("Could not post CWL brief or rules for %s in %s", code, season)
+
+    async def _remember_cwl_brief(self, season, code, **fields):
+        def remember(seasons):
+            entry = seasons[season].setdefault("briefs", {}).setdefault(code, {})
+            entry.update(fields)
+            return True
+
+        await self._edit_season_state(remember)
+
+    def _brief_helper_accounts(self, code, state, roster_tags):
+        members = state.get("members", {})
+        result = {}
+        for member_id in _pick_order(members, state).get(code, ()):
+            picked_tag, picked_name = members[member_id][code]
+            accounts = self._helper_accounts.for_member(int(member_id))
+            result[member_id] = (
+                picked_name,
+                *(account.player_name for account in accounts
+                  if account.player_tag in roster_tags and account.player_tag != picked_tag),
+            )
+        return result
+
+    async def _prepare_monthly_brief(self, season, code, channel):
+        board = self.cwl_board_registry.get(code, {})
+        if board.get("channel") != channel.id or not board.get("message"):
+            return None
+        group = await self.cwl_groups.group(code)
+        if not group or group["season_key"] != season or not group["wars"]:
+            return None
+        team_size = group["wars"][0]["war"]["team_size"]
+        roster = await self.cwl_groups.reads.cohort(CWL_CLAN_TAGS[code], season=season)
+        if not team_size or not roster or len(roster["player_tags"]) < team_size:
+            return None
+        try:
+            board_message = await channel.fetch_message(board["message"])
+        except discord.NotFound:
+            return None
+        rotations = len(roster["player_tags"]) > team_size
+        roster_url = None
+        if rotations:
+            posts = await self.roster_queries.posts(CWL_CLAN_ROSTER_IDS[code])
+            for post in reversed(posts):
+                if post.channel_id != channel.id:
+                    continue
+                try:
+                    roster_message = await channel.fetch_message(post.message_id)
+                except discord.NotFound:
+                    continue
+                roster_url = roster_message.jump_url
+                break
+        helpers = await asyncio.to_thread(
+            self._brief_helper_accounts, code, self._helper_state(season), set(roster["player_tags"]),
+        )
+        return render_cwl_brief(season, code, board_message.jump_url, roster_url, rotations, helpers)
+
+    async def _find_brief_part(self, channel, content, after, *, before=None):
+        async for message in channel.history(after=discord.Object(id=after), before=before, limit=None):
+            if message.author.id == self.bot.user.id and message.content == content:
+                return message
+        return None
+
+    async def _publish_cwl_brief(self, season, code, state):
+        channel = await self._season_channel(CLAN_CWL_INFO_CHANNELS[code])
+        if channel is None or channel.guild.me is None:
+            return
+        if not channel.permissions_for(channel.guild.me).read_message_history:
+            LOGGER.warning("Could not read CWL info channel history for %s", code)
+            return
+        if not state:
+            sections = await self._prepare_monthly_brief(season, code, channel)
+            if sections is None:
+                return
+            # Keep the original text so a retry can find each part even if picks change.
+            chunks = [chunk for section in sections for chunk in self._chunk_content(section)]
+            state = {"after": discord.utils.time_snowflake(self._utc_now()), "channel": channel.id,
+                     "chunks": chunks, "message_ids": []}
+            await self._remember_cwl_brief(season, code, **state)
+        if state["channel"] != channel.id:
+            return
+        message_ids = list(state["message_ids"])
+        chunks = state["chunks"]
+        for index, content in enumerate(chunks[len(message_ids):], start=len(message_ids)):
+            after = message_ids[-1] if message_ids else state["after"]
+            message = await self._find_brief_part(channel, content, after)
+            if message is None:
+                mentions = discord.AllowedMentions.none()
+                if index == 0:
+                    mentions.roles = [discord.Object(id=CLAN_CWL_ROLE_IDS[code])]
+                message = await channel.send(
+                    content, allowed_mentions=mentions, suppress_embeds=True,
+                    nonce=f"{state['after']}-{index}",
+                )
+            message_ids.append(message.id)
+            await self._remember_cwl_brief(
+                season, code, message_ids=message_ids, chunks=[] if len(message_ids) == len(chunks) else chunks,
+            )
+        rules_done = await self._repost_cwl_rules(season, code, channel, state, message_ids[-1])
+        await self._remove_previous_cwl_briefs(season, code, channel, message_ids[0])
+        if rules_done:
+            await self._remember_cwl_brief(season, code, complete=True)
+
+    async def _find_cwl_rules(self, channel, *, after=None):
+        async for message in channel.history(after=after, limit=None, oldest_first=False):
+            if message.author.id == self.bot.user.id and any(embed.title == CWL_RULES_TITLE for embed in message.embeds):
+                return message
+        return None
+
+    async def _repost_cwl_rules(self, season, code, channel, state, last_brief_id):
+        source_id = state.get("rules_source_id")
+        if source_id is None:
+            source = await self._find_cwl_rules(channel)
+            if source is None:
+                return False
+            source_id = source.id
+            await self._remember_cwl_brief(season, code, rules_source_id=source_id)
+        if not state.get("rules_id"):
+            after = discord.Object(id=max(source_id, last_brief_id))
+            copy = await self._find_cwl_rules(channel, after=after)
+            if copy is None:
+                try:
+                    source = await channel.fetch_message(source_id)
+                except discord.NotFound:
+                    await self._remember_cwl_brief(season, code, rules_source_id=None)
+                    return False
+                copy = await channel.send(
+                    source.content, embeds=source.embeds, allowed_mentions=discord.AllowedMentions.none(),
+                    suppress_embeds=source.flags.suppress_embeds, nonce=f"rules-{last_brief_id}",
+                )
+            await self._remember_cwl_brief(season, code, rules_id=copy.id)
+        await self._delete_retired_messages(channel, (source_id,))
+        return True
+
+    async def _remove_previous_cwl_briefs(self, season, code, channel, first_brief_id):
+        before = discord.Object(id=first_brief_id)
+        for key, saved in self._season_state["seasons"].items():
+            previous = saved.get("briefs", {}).get(code, {})
+            if key < season and previous.get("channel") == channel.id and not previous.get("retired"):
+                message_ids = list(previous["message_ids"])
+                for content in previous["chunks"][len(message_ids):]:
+                    after = message_ids[-1] if message_ids else previous["after"]
+                    message = await self._find_brief_part(channel, content, after, before=before)
+                    if message is None:
+                        break
+                    message_ids.append(message.id)
+                await self._delete_retired_messages(channel, message_ids)
+                await self._remember_cwl_brief(key, code, retired=True, message_ids=message_ids, chunks=[])
+
     async def resolve_roster_announcement_channel(self, client=None):
         client = client or self.bot
         channel = client.get_channel(CLAN_TRANSFERS)
@@ -478,122 +678,3 @@ class CwlAnnouncementMixin:
                 "I couldn't post the roster announcement. Try again in a moment.",
                 ephemeral=True,
             )
-
-
-    @app_commands.choices(clan=CLAN_CHOICES, mode=BRIEF_MODES)
-    @app_commands.describe(
-        clan="Clan whose CWL info channel should get the brief.",
-        mode="Version of the CWL brief to post.",
-        helper_cwl="CWL helper to mention in the brief.",
-        rotations="Whether to include the daily rotations section.",
-        lead_cwl="Needed for Highly Motivated and Mainline Pushing; leave blank for other modes.",
-        intro="Custom opening line for the CWL brief.",
-    )
-    async def cwl_brief(
-        self,
-        interaction: discord.Interaction,
-        clan: app_commands.Choice[str],
-        mode: app_commands.Choice[str],
-        helper_cwl: str,
-        rotations: bool,
-        lead_cwl: Optional[str] = None,
-        intro: Optional[str] = None,
-    ):
-        if not self._has_any_role(interaction, (LEAD_PLUS | CWL_HELPERS)):
-            await deny(interaction)
-            return
-        await interaction.response.send_message(
-            await loading_status(interaction.client, "Posting CWL brief..."),
-            ephemeral=True,
-        )
-        try:
-            brief = await self.prepare_cwl_brief(
-                clan=clan.value, mode=mode.value, helper_cwl=helper_cwl,
-                rotations=rotations, lead_cwl=lead_cwl, intro=intro,
-            )
-        except CwlBriefUnavailable as error:
-            await interaction.followup.send(str(error), ephemeral=True)
-            return
-        try:
-            await self.post_cwl_brief(brief)
-            await interaction.followup.send(f"Brief posted to {brief.channel.mention}.", ephemeral=True)
-        except (discord.Forbidden, discord.HTTPException, RuntimeError) as e:
-            LOGGER.exception("failed to send brief: %s", e)
-            await interaction.followup.send(
-                "I couldn't post the brief. Try again in a moment.",
-                ephemeral=True,
-            )
-
-    async def prepare_cwl_brief(
-        self, *, clan: str, mode: str, helper_cwl: str, rotations: bool,
-        lead_cwl: str | None = None, intro: str | None = None,
-    ) -> PreparedCwlBrief:
-        clan_code = clan
-        channel_id = CLAN_CWL_INFO_CHANNELS.get(clan_code)
-        team_role_id = CLAN_CWL_ROLE_IDS.get(clan_code)
-        if not channel_id or not team_role_id:
-            raise CwlBriefUnavailable(
-                "CWL channels haven't been set up for that clan. Check the CWL setup."
-            )
-        target_channel = self.bot.get_channel(channel_id)
-        if not target_channel:
-            try:
-                target_channel = await self.bot.fetch_channel(channel_id)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
-                LOGGER.warning("brief fetch channel failed: %s", e)
-                raise CwlBriefUnavailable(
-                    "The clan's CWL info channel hasn't been set up. Check that clan's CWL setup.",
-                ) from e
-
-        template = BRIEF_TEMPLATES.get(mode)
-        if not template:
-            raise CwlBriefUnavailable(
-                "That CWL brief version isn't available. Choose another version.",
-            )
-        template = self._apply_brief_overrides(template, intro, rotations)
-        cwl_team_role = f"<@&{team_role_id}>"
-        lead_str = lead_cwl or "TBD"
-        content = template.format(
-            cwl_team_role=cwl_team_role,
-            clan_post_channel=target_channel.mention,
-            lead_cwl=lead_str,
-            helper_cwl=helper_cwl,
-        )
-        return PreparedCwlBrief(target_channel, content)
-
-    async def post_cwl_brief(self, brief: PreparedCwlBrief) -> None:
-        await self._send_chunked(brief.channel, brief.content)
-
-
-    def _apply_brief_overrides(
-        self, template: str, intro: Optional[str], include_rotations: bool
-    ) -> str:
-        # Override the first intro line and optionally include/remove rotations.
-        lines = template.splitlines()
-        if intro:
-            for idx in range(1, len(lines)):
-                if lines[idx].strip():
-                    lines[idx] = intro
-                    break
-
-        def is_rotations_marker(line: str) -> bool:
-            cleaned = line.strip().lower().replace(" ", "")
-            return cleaned in {"#rotations", "(#rotations)"}
-
-        if not include_rotations:
-            updated = []
-            skipping = False
-            for line in lines:
-                if skipping:
-                    if line.strip().startswith("#"):
-                        skipping = False
-                        updated.append(line)
-                    else:
-                        continue
-                elif is_rotations_marker(line):
-                    skipping = True
-                else:
-                    updated.append(line)
-            lines = updated
-
-        return "\n".join(lines).strip()

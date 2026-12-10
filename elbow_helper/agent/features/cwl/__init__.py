@@ -6,7 +6,6 @@ from elbow_helper.agent.features.cwl.cc_status import cwl_cc_status_tools
 from elbow_helper.agent.features.cwl.prep_board import cwl_prep_refresh_tools
 from elbow_helper.agent.features.cwl.member_hub import cwl_member_hub_tools
 from elbow_helper.agent.features.cwl.bonus_export import cwl_bonus_adapters
-from elbow_helper.agent.features.cwl.brief import cwl_brief_adapters
 from elbow_helper.agent.features.cwl.roster_export import cwl_roster_adapters
 from elbow_helper.agent.features.cwl.announcement import cwl_announcement_adapters
 from elbow_helper.agent.features.cwl.transfer_reminder import cwl_transfer_reminder_adapters
@@ -25,7 +24,6 @@ TOOLS = (
 
 COMMAND_ADAPTERS = (
     *cwl_bonus_adapters(),
-    *cwl_brief_adapters(),
     *cwl_roster_adapters(),
     *cwl_announcement_adapters(),
     *cwl_transfer_reminder_adapters(),

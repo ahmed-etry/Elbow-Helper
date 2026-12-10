@@ -70,12 +70,6 @@ async def setup(bot: commands.Bot) -> None:
             (
                 (
                     cwl,
-                    "brief",
-                    "Post the clan's CWL rules, rotations, and leadership details.",
-                    "cwl_brief",
-                ),
-                (
-                    cwl,
                     "bonus",
                     "Build a spreadsheet to help assign CWL bonus medals.",
                     "cwl_bonus",
