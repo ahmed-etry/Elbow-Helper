@@ -67,6 +67,14 @@ def _attack_count(clan: dict[str, Any]) -> int:
     return _as_int(clan.get("attacks"), len(_attacks(clan)))
 
 
+def _average_destruction(clan: dict[str, Any]) -> str:
+    attacks = _attacks(clan)
+    if not attacks:
+        return "0.00%"
+    total = sum(_as_float(attack.get("destructionPercentage")) for attack in attacks)
+    return f"{total / len(attacks):.2f}%"
+
+
 def _war_result(clan: dict[str, Any], opponent: dict[str, Any]) -> str:
     clan_score = (
         _as_int(clan.get("stars")),
@@ -91,7 +99,8 @@ def _war_stats(
 ) -> str:
     star = emojis.icon("yellow_star", "⭐")
     sword = emojis.icon("sword", "⚔️")
-    fire = emojis.icon("fire", "🔥")
+    fire_total = emojis.icon("fire_total", "🔥")
+    fire_avg = emojis.icon("fire_avg", "🔥")
     clan_stars = str(_as_int(clan.get("stars")))
     opponent_stars = str(_as_int(opponent.get("stars")))
     total_attacks = _as_int(data.get("teamSize")) * attacks_per_member(data)
@@ -99,14 +108,18 @@ def _war_stats(
     opponent_attacks = f"{max(0, total_attacks - _attack_count(opponent))} left"
     clan_destruction = f"{_as_float(clan.get('destructionPercentage')):.2f}%"
     opponent_destruction = f"{_as_float(opponent.get('destructionPercentage')):.2f}%"
+    clan_average = _average_destruction(clan)
+    opponent_average = _average_destruction(opponent)
     return "\n".join(
         (
             f"`\u200e{clan_stars:>8} \u200f`\u200e \u2002 {star} \u2002 "
             f"`\u200e {opponent_stars:<8}\u200f`",
             f"`\u200e{clan_attacks:>8} \u200f`\u200e \u2002 {sword} \u2002 "
             f"`\u200e {opponent_attacks:<8}\u200f`",
-            f"`\u200e{clan_destruction:>8} \u200f`\u200e \u2002 {fire} \u2002 "
+            f"`\u200e{clan_destruction:>8} \u200f`\u200e \u2002 {fire_total} \u2002 "
             f"`\u200e {opponent_destruction:<8}\u200f`",
+            f"`\u200e{clan_average:>8} \u200f`\u200e \u2002 {fire_avg} \u2002 "
+            f"`\u200e {opponent_average:<8}\u200f`",
         )
     )
 

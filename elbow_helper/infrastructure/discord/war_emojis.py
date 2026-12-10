@@ -18,7 +18,8 @@ LOGGER = logging.getLogger(__name__)
 WAR_NUMBER_RANGE = tuple(range(0, 51))
 WAR_EMOJI_NAMES = {
     "yellow_star": "war_yellow_star",
-    "fire": "war_fire",
+    "fire_total": "war_fire_total",
+    "fire_avg": "war_fire_avg",
     "sword": "war_sword",
 }
 
