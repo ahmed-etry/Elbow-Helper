@@ -7,7 +7,7 @@ due. A check that fails is saved as a failure, never as an empty result.
 | Data the bot collects | Normal timing |
 |---|---|
 | Clan members and details | Every 15 minutes |
-| Player profiles and battle logs | Hourly for family and linked accounts, and whenever a feature needs a more recent profile |
+| Player profiles and battle logs | Hourly for family and linked accounts, and whenever a feature needs a more recent profile. During CWL, every 6 hours for players signed up in the other clans of each league group. |
 | Wars and CWL | Current wars about every 5 minutes; each clan's league group about every 5 minutes from the 1st at 08:00 UTC until that clan's last round ends, or until signup closes without a league; CWL wars every minute; more often near the end of a war; war logs daily |
 | Ranked history | League history daily; active ranked groups every 6 hours and after the season ends |
 | Raids and game lists | Raid weekends hourly; the Gold Pass season and league and label lists daily |

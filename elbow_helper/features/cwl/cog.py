@@ -32,6 +32,7 @@ from .record import CwlGroups
 from .record import CwlHistory
 from .helper_picks.posts import CwlHelperPicksMixin
 from .stats.ranking_art import RankingArt
+from .stats.scout import CwlScout
 from .roster import CwlRosterAnalysisMixin
 from .roster import CwlRosterExportMixin
 from .roster import CwlRosterMixin
@@ -136,6 +137,7 @@ class CwlManagement(
         self.cwl_war_emojis = WarEmojiProvider(bot)
         self.cwl_cc_emojis = get_application_emoji_provider(bot)
         self.cwl_ranking_art = RankingArt(bot.paths.data_root, bot.http.get_from_cdn)
+        self.cwl_scout = CwlScout(bot.clash_client, cwl_reads, self.cwl_cc_emojis)
         self._helper_view = None
         self._poll_task: Optional[asyncio.Task] = None
         self._transfer_hub_task: Optional[asyncio.Task] = None

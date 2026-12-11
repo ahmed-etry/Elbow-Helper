@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+from functools import partial
 from typing import TYPE_CHECKING
 
 import discord
 from elbow_helper.infrastructure.discord.application_emojis import ApplicationEmojiCatalog
+from elbow_helper.infrastructure.discord.pagination import (
+    ADAPTIVE_JUMP_THRESHOLD, FIRST_PAGE_LABEL, LAST_PAGE_LABEL, NEXT_PAGE_LABEL, PREV_PAGE_LABEL, format_page_footer,
+)
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
+
+from .stats.scout import CLASH_UNAVAILABLE
 
 if TYPE_CHECKING:
     from .cog import CwlManagement
@@ -28,7 +35,8 @@ def cc_status_line(catalog: ApplicationEmojiCatalog, status: str, text: str) -> 
 class CwlBoardView(BaseTimeoutView):
     def __init__(
         self, cog: CwlManagement, clan_code: str, *, preparation: bool, stats: bool,
-        cc_emoji: str | None = None, league_emoji: str | None = None,
+        cc_emoji: str | None = None, league_emoji: str | None = None, scout: bool = False,
+        scout_emoji: str | None = None,
     ):
         super().__init__(timeout=None)
         self.cog = cog
@@ -51,18 +59,46 @@ class CwlBoardView(BaseTimeoutView):
             )
             button.callback = self.show_stats
             self.add_item(button)
+        if scout:
+            button = discord.ui.Button(
+                label="Scout",
+                style=discord.ButtonStyle.secondary,
+                emoji=scout_emoji,
+                custom_id=f"cwl:board:scout:{clan_code.lower()}",
+            )
+            button.callback = self.show_scout
+            self.add_item(button)
 
-    async def show_stats(self, interaction: discord.Interaction) -> None:
+    def _is_current_board(self, interaction: discord.Interaction) -> bool:
         entry = self.cog.cwl_board_registry.get(self.clan_code, {})
         message = interaction.message
-        if (message is None or message.id != entry.get("message")
-                or interaction.channel_id != entry.get("channel")):
+        return (message is not None and message.id == entry.get("message")
+                and interaction.channel_id == entry.get("channel"))
+
+    async def show_stats(self, interaction: discord.Interaction) -> None:
+        if not self._is_current_board(interaction):
             await interaction.response.defer()
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         embeds = await self.cog.cwl_board_stats(self.clan_code)
         if embeds:
             await interaction.edit_original_response(embeds=embeds)
+        else:
+            await interaction.delete_original_response()
+
+    async def show_scout(self, interaction: discord.Interaction) -> None:
+        if not self._is_current_board(interaction):
+            await interaction.response.defer()
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        pages = await self.cog.cwl_board_scout(self.clan_code)
+        if pages is None:
+            await interaction.edit_original_response(content=CLASH_UNAVAILABLE)
+        elif len(pages) > 1:
+            view = CwlScoutPages(pages, interaction.user.id)
+            view.bind_message(await interaction.edit_original_response(embed=pages[0], view=view))
+        elif pages:
+            await interaction.edit_original_response(embed=pages[0])
         else:
             await interaction.delete_original_response()
 
@@ -85,6 +121,47 @@ class CwlBoardView(BaseTimeoutView):
         catalog = await self.cog.cwl_cc_emojis.get(required_names=CC_EMOJI_NAMES)
         view = CwlBoardCcSelectView(self.cog, self.clan_code, message, war_tag, catalog)
         view.bind_message(await interaction.edit_original_response(view=view))
+
+
+class CwlScoutPages(BaseTimeoutView):
+    def __init__(self, pages: list[discord.Embed], member_id: int):
+        super().__init__(timeout=180)
+        self.pages = pages
+        self.member_id = member_id
+        self.page = 0
+        self._page_lock = asyncio.Lock()
+        controls = [("prev", PREV_PAGE_LABEL), ("count", None), ("next", NEXT_PAGE_LABEL)]
+        if len(pages) > ADAPTIVE_JUMP_THRESHOLD:
+            controls = [("first", FIRST_PAGE_LABEL), *controls, ("last", LAST_PAGE_LABEL)]
+        self.buttons = {}
+        for action, label in controls:
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary,
+                                       custom_id=f"cwl:scout:{action}")
+            if action != "count":
+                button.callback = partial(self.turn, action)
+            self.buttons[action] = button
+            self.add_item(button)
+        self._update_buttons()
+
+    def _targets(self) -> dict[str, int]:
+        last = len(self.pages) - 1
+        return {"first": 0, "prev": max(0, self.page - 1), "count": self.page,
+                "next": min(last, self.page + 1), "last": last}
+
+    def _update_buttons(self) -> None:
+        for action, target in self._targets().items():
+            if action in self.buttons:
+                self.buttons[action].disabled = target == self.page
+        self.buttons["count"].label = format_page_footer(self.page + 1, len(self.pages))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.member_id
+
+    async def turn(self, action: str, interaction: discord.Interaction) -> None:
+        async with self._page_lock:
+            self.page = self._targets()[action]
+            self._update_buttons()
+            await interaction.response.edit_message(embed=self.pages[self.page], view=self)
 
 
 class CwlBoardCcSelectView(BaseTimeoutView):

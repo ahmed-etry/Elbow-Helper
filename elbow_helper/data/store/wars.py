@@ -324,11 +324,12 @@ def save_group(connection, raw, scope, family_tags, run, at):
     for round_no, tag in refs:
         connection.execute("INSERT OR IGNORE INTO cwl_rounds(season_id,round_no,war_tag,source_run_id) VALUES (?,?,?,?)",
                            (season_id, round_no, tag, run))
-        # A previous collector disabled outside pairings before saving a war.
+        # Older outside captures may have no war at all, or only scores.
         connection.execute(
             "INSERT INTO war_collection_state(source_kind,scope_id,next_due_at) VALUES ('cwl_war',?,?) "
             "ON CONFLICT(source_kind,scope_id) DO UPDATE SET enabled=1,next_due_at=excluded.next_due_at "
-            "WHERE enabled=0 AND war_id IS NULL AND json_extract(checkpoint_json,'$.unrelated')=1", (tag, at))
+            "WHERE enabled=0 AND json_extract(checkpoint_json,'$.unrelated')=1 AND (war_id IS NULL OR ?)",
+            (tag, at, raw["state"] != "ended"))
     return season_id
 
 
@@ -404,28 +405,22 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
                 checkpoint["current_empty"] = True
             else:
                 sides = {key: payload.get(key) for key in ("clan", "opponent")}
-                score_only = kind == "cwl_war" and not any(
+                outside_pairing = kind == "cwl_war" and not any(
                     isinstance(side, dict) and normalize_player_tag(side.get("tag")) in family_tags
                     for side in sides.values())
-                if score_only:
-                    # The typed facts and the API field history share this payload.
-                    payload = dict(payload)
-                    for key, side in sides.items():
-                        if isinstance(side, dict):
-                            payload[key] = {field: value for field, value in side.items() if field != "members"}
                 war = project_war(payload, war_tag=scope if kind == "cwl_war" else None)
                 tags = {side["clan_tag"] for side in war["sides"]}
                 if kind == "current_war" and scope not in tags:
                     raise ValueError("wrong_clan")
-                if score_only:
+                if outside_pairing:
                     complete = war["state"] == "preparation" or (war["team_size"] is not None and all(
                         side[key] is not None for side in war["sides"] for key in ("stars", "destruction", "attacks")))
                     war["result_complete"] &= complete
                 old_id = war_id
                 war_id, details_complete = save_war(connection, war, run, at)
                 observed = {"state": war["state"], "war_id": war_id, "end_at": war["end_at"]}
-                if score_only:
-                    checkpoint = {"unrelated": True, "clan_tags": sorted(tags)}
+                if outside_pairing:
+                    checkpoint = {"outside_pairing": True, "clan_tags": sorted(tags)}
                     observed["unrelated"] = True
                     enabled = int(not war["result_complete"])
                     due = cwl_score_due(war, at)
@@ -433,7 +428,7 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
                     count = len(war["attacks"])
                     complete = details_complete and (war["state"] != "warEnded" or war["result_complete"])
                     if kind == "cwl_war":
-                        if checkpoint.get("unrelated"):
+                        if checkpoint.get("unrelated") or checkpoint.get("outside_pairing"):
                             checkpoint.clear()
                         row = connection.execute("SELECT * FROM wars WHERE id=?", (war_id,)).fetchone()
                         if sealed(row):
@@ -469,7 +464,7 @@ def record_response(connection, run, ordinal, kind, scope, response, family_tags
             due, war_id, enabled, checkpoint = (next_slot(at, interval), state["war_id"], state["enabled"],
                                                json.loads(state["checkpoint_json"]))
             previous = connection.execute("SELECT * FROM wars WHERE id=?", (war_id,)).fetchone() if war_id else None
-            if kind == "cwl_war" and checkpoint.get("unrelated"):
+            if kind == "cwl_war" and (checkpoint.get("unrelated") or checkpoint.get("outside_pairing")):
                 due = cwl_score_due(previous, at)
             elif previous and previous["final_at"] is None and kind in {"current_war", "cwl_war"}:
                 end = previous["end_at"]

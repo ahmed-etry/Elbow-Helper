@@ -166,6 +166,17 @@ class CwlGroups:
             LOGGER.warning("League board read failed for %s: %s", clan_code, error)
             return None
 
+    async def prior_group_wars(self, season_id: int, clan_tag: str, before_round: int) -> list[dict] | None:
+        try:
+            wars = await self.reads.prior_group_wars(season_id, clan_tag, before_round)
+        except FAILURES as error:
+            LOGGER.warning("Could not read prior league rounds for %s: %s", clan_tag, error)
+            return None
+        if wars is None or any(not (war["coverage"]["own"]["lineup_complete"] and war["coverage"]["own"]["attacks_complete"])
+                               for war in wars.values()):
+            return None
+        return [{**board_payload(war), "_round": round_number} for round_number, war in wars.items()]
+
     async def standing_scores(self, season_id: int) -> dict[str, Any] | None:
         try:
             return await self.reads.standing_scores(season_id)

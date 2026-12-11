@@ -57,4 +57,4 @@ async def setup(bot: ElbowHelperBot) -> None:
         bot.add_view(BonusDraftView(cog, clan_code))
     bot.add_view(CwlTransferHubView(cog, placements_released=False))
     for clan_code in CWL_CLAN_CODES:
-        bot.add_view(CwlBoardView(cog, clan_code, preparation=True, stats=True))
+        bot.add_view(CwlBoardView(cog, clan_code, preparation=True, stats=True, scout=True))

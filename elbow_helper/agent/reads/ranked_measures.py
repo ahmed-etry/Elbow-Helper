@@ -4,6 +4,8 @@ from collections import defaultdict
 from decimal import Decimal
 import math
 
+from elbow_helper.domain.ranked import battle_mode
+
 from ..research.dates import search_date
 
 METRICS = ('average_stars', 'triple_rate_percent', 'average_destruction_percent')
@@ -41,7 +43,7 @@ def account_measures(battles, after, before, mode):
     """Partition once, then measure both directions with the same selected window."""
     dated = [(search_date(battle['battle_at']), battle) for battle in battles]
     selected = [(at, battle) for at, battle in dated if after <= at < before
-                and str(battle['payload'].get('battleType', '')).upper() in MODES[mode]]
+                and battle_mode(battle['payload']) in MODES[mode]]
     grouped = defaultdict(list)
     for _, battle in selected:
         payload = battle['payload']

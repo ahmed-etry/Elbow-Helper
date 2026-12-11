@@ -95,6 +95,7 @@ This channel has what you need during CWL.
 The **[war board]({board_url})** shows today's war, the next one, and where we stand against the other clans in our group.
 - **Update CCs**: press it to update the Clan Castle status.
 - **CWL Stats**: press it to see each round's result and every player's stars.
+- **Scout**: press it for some info about the people against us next round.
 
 ## War plan <:maybe:1209121676093165578>
 The war plan is similar to ordinary war plan during the month, but for CWL there are simplifications to it.

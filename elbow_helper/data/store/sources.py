@@ -1,6 +1,8 @@
 """Lossless family logs and catalogues, with persistent request budgets.
 
-At 279 accounts / nine clans: battle logs 6,696 GETs/day (hourly),
+At 279 accounts / nine clans: family battle logs 6,696 GETs/day (hourly),
+plus 4 GETs/day per distinct other-clan roster player in active CWL groups
+(812/day for 203 eligible players in one captured group);
 league history 279/day, ranked groups at most 1,116/day plus one per newly
 discovered old reference, raids 216/day plus initial history pages, references
 nine daily sweeps (one GET per page). Retries use the shared client's budget;
@@ -11,7 +13,7 @@ import json
 
 from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 from .api_fields import collect_fields
-from .battles import identity as battle_key, save_battle
+from .battles import identity as battle_key, save_battle, save_cwl_scout_battle
 from .projections import canonical_json, nonnegative_int
 from .raids import save_member_lines
 from . import LOG_UNAVAILABLE, source_state
@@ -30,7 +32,9 @@ RANKED_WEEK = 7 * DAY
 RANKED_FINAL_GRACE = 300 * SECOND
 # Clash fills a player's group tag with this when they had no ranked group that season.
 NO_GROUP = "#0"
-INTERVALS = {"battle_log": 3600 * SECOND, "league_history": DAY, "ranked_group": RANKED_INTERVAL,
+BATTLE_LOG_KINDS = ("battle_log", "cwl_battle_log")
+INTERVALS = {"battle_log": 3600 * SECOND, "cwl_battle_log": 6 * 3600 * SECOND,
+             "league_history": DAY, "ranked_group": RANKED_INTERVAL,
              "capital_raids": 3600 * SECOND, "catalogue": DAY, "goldpass": DAY, "legend_seasons": DAY}
 KINDS = {"battle_logs": ("battle_log",), "league_history": ("league_history",),
          "ranked_groups": ("ranked_group",), "capital_raids": ("capital_raids",),
@@ -46,6 +50,20 @@ def family_accounts(connection):
         "SELECT 1 FROM clan_membership m JOIN clans c ON c.id=m.clan_id "
         "WHERE m.account_id=a.id AND m.to_at IS NULL AND c.is_family=1) OR EXISTS ("
         "SELECT 1 FROM account_links l WHERE l.account_id=a.id AND l.to_at IS NULL) ORDER BY a.id").fetchall()
+
+
+def cwl_roster_tags(connection, at):
+    """Other-clan roster players in groups with a war in preparation or battle."""
+    return connection.execute(
+        "WITH active_groups AS ("
+        "SELECT DISTINCT r.season_id FROM cwl_rounds r JOIN wars w ON w.war_tag=r.war_tag "
+        "WHERE w.type='CWL' AND w.preparation_at<=? AND w.end_at>? "
+        "AND EXISTS (SELECT 1 FROM cwl_season_sources s WHERE s.season_id=r.season_id)) "
+        "SELECT DISTINCT p.player_tag FROM active_groups g JOIN cwl_players p ON p.season_id=g.season_id "
+        "WHERE NOT EXISTS (SELECT 1 FROM clans c WHERE c.tag=p.clan_tag AND c.is_family=1) "
+        "AND NOT EXISTS (SELECT 1 FROM cwl_season_sources s WHERE s.season_id=p.season_id AND s.clan_tag=p.clan_tag) "
+        "ORDER BY p.player_tag", (at, at),
+    )
 
 
 def ranked_references(connection, accounts, at):
@@ -73,6 +91,9 @@ def due_sources(connection, collector, clans, at):
                 specs = [("ranked_group", scope) for scope in current]
             else:
                 specs = [(KINDS[collector][0], row["player_tag"]) for row in accounts]
+                if collector == "battle_logs":
+                    family = {scope for _, scope in specs}
+                    specs.extend(("cwl_battle_log", tag) for (tag,) in cwl_roster_tags(connection, at) if tag not in family)
         elif collector == "capital_raids":
             specs = [("capital_raids", clan.tag) for clan in clans]
         else:
@@ -83,7 +104,7 @@ def due_sources(connection, collector, clans, at):
                                (kind, scope, at))
             row = connection.execute("SELECT * FROM family_api_state WHERE source_kind=? AND scope_id=?", (kind, scope)).fetchone()
             due = row["next_due_at"]
-            if row["last_attempt_at"] is not None and kind in {"battle_log", "ranked_group"}:
+            if row["last_attempt_at"] is not None and kind in (*BATTLE_LOG_KINDS, "ranked_group"):
                 earliest = row["last_attempt_at"] + INTERVALS[kind]
                 if kind == "ranked_group":
                     earliest = min(earliest, json.loads(scope)[2] * SECOND + RANKED_WEEK + RANKED_FINAL_GRACE)
@@ -125,16 +146,15 @@ def _items(raw):
 
 def _save_list(connection, kind, scope, raw, checkpoint, run, at):
     items, after = _items(raw)
-    if kind in {"battle_log", "league_history"} and after:
+    if kind in (*BATTLE_LOG_KINDS, "league_history") and after:
         raise ValueError("unexpected_pagination")
     if after and after == checkpoint.get("after"):
         raise ValueError("repeated_cursor")
     seen, overlap = {}, False
     for item in items:
         source_at, final = None, False
-        if kind == "battle_log":
+        if kind in BATTLE_LOG_KINDS:
             key = battle_key(item)
-            source_at, final = api_time(item["battleTimestamp"]), True
         elif kind == "league_history":
             if not isinstance(item, dict) or not nonnegative_int(item.get("leagueSeasonId")):
                 raise ValueError("invalid_league_season")
@@ -153,17 +173,22 @@ def _save_list(connection, kind, scope, raw, checkpoint, run, at):
             key = canonical_json(item["id"])
         if key in seen:
             # Clash can repeat a battle word for word; two different entries sharing one identity stay a conflict.
-            if kind == "battle_log" and seen[key] == item:
+            if kind in BATTLE_LOG_KINDS and seen[key] == item:
                 continue
             raise ValueError("duplicate_source_identity")
         seen[key] = item
-        overlap |= (save_battle(connection, scope, item, run, at) if kind == "battle_log" else
-                    _entity(connection, kind, scope, key, item, run, at, source_at=source_at, final=final))
+        if kind == "cwl_battle_log":
+            save_cwl_scout_battle(connection, scope, item)
+        elif kind == "battle_log":
+            overlap |= save_battle(connection, scope, item, run, at)
+        else:
+            _entity(connection, kind, scope, key, item, run, at, source_at=source_at, final=final)
         if kind == "capital_raids":
             save_member_lines(connection, scope, source_at, item.get("members"), run, at)
     # Keep all envelope fields, including empty lists and future metadata, but
     # never store a rolling window as a per-poll copy of its historical rows.
-    collect_fields(connection, kind + "_envelope", scope, {**raw, "items": []}, run, at)
+    if kind != "cwl_battle_log":
+        collect_fields(connection, kind + "_envelope", scope, {**raw, "items": []}, run, at)
     gap = kind == "battle_log" and checkpoint.get("observed") and len(items) >= 50 and not overlap
     if kind == "capital_raids" and checkpoint.get("history_complete") and not checkpoint.get("after"):
         after = None  # Initial backfill is complete; the head keeps the live weekend.
@@ -197,7 +222,7 @@ def record_source(connection, run, ordinal, job, response, at):
                 status, error, enabled = "empty", "group_not_found", int(job["current"])
             elif kind == "ranked_group" and not job["current"] and response and response.status == 500:
                 status, error, enabled = "unavailable", "old_season_unavailable", 0
-            elif kind == "battle_log" and response and response.status == 500 and state["last_http_status"] == 500:
+            elif kind in BATTLE_LOG_KINDS and response and response.status == 500 and state["last_http_status"] == 500:
                 # The last poll of this account's log also answered 500: keep polling it on schedule, but not as a failure.
                 status, error = "unavailable", LOG_UNAVAILABLE
             elif response and response.ok and response.error is None:

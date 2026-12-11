@@ -46,7 +46,7 @@ data/
 
 | File or folder | What it holds |
 |---|---|
-| `family.sqlite3` | People, account ownership, link suggestions and ignored tags; server and clan membership; roles; when and where members last wrote, without their message text; profiles, donations and activity history; wars, CWL lineups and attacks; ranked battles and when each battle log was checked; raid weekends; the result of each data check. The full war and CWL lineup data behind the war boards is kept here too. |
+| `family.sqlite3` | People, account ownership, link suggestions and ignored tags; server and clan membership; roles; when and where members last wrote, without their message text; profiles, donations and activity history; wars, CWL lineups and attacks; ranked battles and when each battle log was checked; raid weekends; the result of each data check. The full war and CWL lineup data behind the war boards is kept here too. CWL rosters and ranked attacks of players in the other clans of family league groups, kept apart from family members' history. |
 | `workflows.sqlite3` | Recruitment, examinations, hibernation, support, transfers, and joins and departures, with their history. Clan reports, war and CWL posts, which reminders were sent, roles the bot gave, who received bonus rewards, activity schedules and role rules. Health-report overrides and the record of who changed them. Bonus rules, with earlier versions and who changed them. Also when the bot image was last uploaded. |
 | `economy.sqlite3` | Achievements, activity counters, coins, transactions, raffle tickets, winners and reward grants. |
 | `rosters.sqlite3` | Rosters, cycles, signups, posts, layouts and schedules. |

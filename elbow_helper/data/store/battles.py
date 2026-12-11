@@ -140,6 +140,36 @@ def read_battle_fields(connection, scope):
     return result
 
 
+def save_cwl_scout_battle(connection, player_tag, raw):
+    """Keep the ranked attack fields Scout needs from a validated battle log entry."""
+    mode = raw.get("battleType")
+    if not raw["attack"] or not isinstance(mode, str) or mode.upper() != "RANKED":
+        return
+    stats = (raw.get("stars"), raw.get("destructionPercentage"), raw.get("opponentTownHallLevel"))
+    stars, destruction, town_hall = (v if type(v) is int and 0 <= v < 2**63 else None for v in stats)
+    army = raw.get("armyShareCode")
+    connection.execute(
+        "INSERT INTO cwl_scout_battles(player_tag,battle_at,opponent_key,mode,stars,destruction_percentage,"
+        "opponent_town_hall,army) VALUES (?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(player_tag,battle_at,opponent_key) DO UPDATE SET "
+        "mode=excluded.mode,stars=excluded.stars,destruction_percentage=excluded.destruction_percentage,"
+        "opponent_town_hall=excluded.opponent_town_hall,army=excluded.army "
+        "WHERE mode IS NOT excluded.mode OR stars IS NOT excluded.stars "
+        "OR destruction_percentage IS NOT excluded.destruction_percentage "
+        "OR opponent_town_hall IS NOT excluded.opponent_town_hall OR army IS NOT excluded.army",
+        (player_tag, api_time(raw["battleTimestamp"]), opponent_key(raw), mode, stars, destruction,
+         town_hall, army if isinstance(army, str) else None),
+    )
+
+
+def create_cwl_scout_battle_schema(connection):
+    connection.execute("""CREATE TABLE cwl_scout_battles (
+        id INTEGER PRIMARY KEY, player_tag TEXT NOT NULL, battle_at INTEGER NOT NULL,
+        opponent_key TEXT NOT NULL, mode TEXT NOT NULL, stars INTEGER,
+        destruction_percentage INTEGER, opponent_town_hall INTEGER, army TEXT,
+        UNIQUE(player_tag,battle_at,opponent_key))""")
+
+
 def create_battle_schema(connection):
     connection.execute("CREATE TABLE battle_strings (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)")
     connection.execute("""CREATE TABLE family_battles (

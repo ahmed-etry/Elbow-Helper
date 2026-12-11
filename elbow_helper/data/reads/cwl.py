@@ -7,6 +7,7 @@ from elbow_helper.domain.player_tags import normalize_player_tag
 from elbow_helper.infrastructure.persistence.revisions import sqlite_revision
 
 from ..store.api_fields import unpack
+from ..store.sources import family_accounts
 from ..store.war_completeness import war_side_coverages
 from ..store.war_state import cwl_season_absences, cwl_season_groups
 from .core import MAX_SELECTORS, RecordReads, placeholders, tags, timestamp
@@ -463,6 +464,72 @@ class CwlReads(RecordReads):
         if not result["league"] and result["wars"]:
             result["league"] = self._league(connection, clan, [item["war"] for item in result["wars"]])
         return result
+
+    async def prior_group_wars(self, season_id, clan, before_round):
+        """Saved battle-day lineups and attacks for a clan in this group."""
+        return await self._read(self._prior_group_wars, season_id, clan_tags([clan])[0], before_round, timestamp())
+
+    @staticmethod
+    def _prior_group_wars(connection, season_id, clan, before_round, at):
+        rows = connection.execute(
+            "SELECT w.*,r.round_no FROM cwl_rounds r JOIN wars w ON w.war_tag=r.war_tag AND w.type='CWL' "
+            "JOIN war_sides s ON s.war_id=w.id AND s.clan_tag=? "
+            "WHERE r.season_id=? AND r.round_no<? AND w.state IN ('preparation','inWar','warEnded') "
+            "ORDER BY r.round_no", (clan, season_id, before_round),
+        ).fetchall()
+        if [row["round_no"] for row in rows] != list(range(1, before_round)):
+            return None
+        return {row["round_no"]: war_view(connection, row, clan, at, lineups=True)
+                for row in rows if row["state"] != "preparation"}
+
+    async def scout_data(self, season_id, war_tag, opponent, player_tags, at):
+        return await self._read(self._scout_data, season_id, war_tag, opponent, tags(player_tags), timestamp(at))
+
+    @staticmethod
+    def _scout_data(connection, season_id, war_tag, opponent, players, at):
+        start = connection.execute(
+            "SELECT MIN(w.preparation_at) FROM cwl_rounds r JOIN wars w ON w.war_tag=r.war_tag "
+            "WHERE r.season_id=? AND r.round_no=1 AND w.type='CWL'", (season_id,),
+        ).fetchone()[0]
+        if start is None:
+            return None
+
+        family = {row["player_tag"] for row in family_accounts(connection)}
+        family_players = tuple(tag for tag in players if tag in family)
+        other_players = tuple(tag for tag in players if tag not in family)
+        hits = defaultdict(list)
+        for row in connection.execute(
+            "SELECT player_tag,stars,army FROM cwl_scout_battles "
+            f"WHERE player_tag IN ({placeholders(other_players)}) AND battle_at>=? AND battle_at<=? "
+            "AND stars BETWEEN 0 AND 3 ORDER BY battle_at DESC,id DESC", (*other_players, start, at),
+        ):
+            hits[row["player_tag"]].append((row["stars"], row["army"]))
+        if family_players:
+            for row in connection.execute(
+                "SELECT player.value AS tag,b.stars,army.value AS army FROM family_battles b "
+                "JOIN battle_strings player ON player.id=b.account_string_id "
+                "JOIN battle_strings mode ON mode.id=b.battle_type_id "
+                "LEFT JOIN battle_strings army ON army.id=b.army_id "
+                f"WHERE player.value IN ({placeholders(family_players)}) AND b.battle_at>=? AND b.battle_at<=? "
+                "AND b.is_attack=1 AND UPPER(mode.value)='RANKED' AND b.stars BETWEEN 0 AND 3 "
+                "ORDER BY b.battle_at DESC,b.id DESC", (*family_players, start, at),
+            ):
+                hits[row["tag"]].append((row["stars"], row["army"]))
+
+        # Typed lineups are in map order. The stored leaf dictionary retains
+        # the order in which the source first showed the lineup members.
+        order = []
+        record = connection.execute(
+            "SELECT state_z FROM api_records WHERE source_kind='cwl_war' AND scope_id=?", (war_tag,),
+        ).fetchone()
+        if record is not None:
+            paths, leaves = unpack(record[0])
+            state = {path: leaves[str(index)][0] for index, path in enumerate(paths)
+                     if str(index) in leaves and path.endswith("/tag")}
+            side = "clan" if state.get("/clan/tag") == opponent else "opponent"
+            prefix = f"/{side}/members/"
+            order = [tag for path, tag in state.items() if path.startswith(prefix) and tag in players]
+        return order, hits
 
     async def standing_scores(self, season_id):
         """Group participants and saved scores for every scheduled pairing."""

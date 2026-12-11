@@ -29,6 +29,7 @@ from elbow_helper.infrastructure.discord.war_emojis import WarEmojiSet
 
 from .bonus.draft import guaranteed_bonus_slots
 from .config import CWL_CLAN_TAGS
+from .record import complete_lineup
 from .stats.report import LEAGUES, RANKING_EMOJIS, ROUND_EMOJIS, League, Ranking, build_ranking
 from .stats.report import private_stats_embeds, ranking_embed, ranking_title
 from .views import CC_EMOJI_NAMES, CC_STATUS_OPTIONS, CwlBoardView, cc_status_line
@@ -167,6 +168,18 @@ def _preparation_war(wars: list[dict[str, Any]]) -> dict[str, Any] | None:
 def _preparation_is_current(war: dict[str, Any], now: datetime) -> bool:
     start = coc_time_to_datetime(war.get("startTime"))
     return start is None or start > now
+
+
+def _scouting_war(wars: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+    preparation = _preparation_war(wars)
+    if preparation is not None and _preparation_is_current(preparation, now):
+        return preparation
+    battle = next((war for war in wars if _war_state(war) == "inwar"), None)
+    if battle is not None:
+        end = coc_time_to_datetime(battle.get("endTime"))
+        if end is None or end > now:
+            return battle
+    return None
 
 
 def _still_to_attack(war: dict[str, Any], emojis: WarEmojiSet, now: datetime) -> str | None:
@@ -341,6 +354,21 @@ class CwlWarBoardMixin:
         catalog = await self.cwl_cc_emojis.get(required_names=ROUND_EMOJIS)
         return private_stats_embeds(season, CWL_CLAN_TAGS[clan_code], wars, catalog)
 
+    async def cwl_board_scout(self, clan_code: str) -> list[discord.Embed] | None:
+        now = self._utc_now()
+        wars = _board_wars(clan_code, await self._get_league_wars(clan_code) or [])
+        war = _scouting_war(wars, now)
+        if war is None:
+            return []
+        opponent = war["opponent"]
+        lineup = complete_lineup(war, opponent["tag"])
+        if lineup is None or not all(member.get("name") for member in lineup.values()):
+            return []
+        prior = await self.cwl_groups.prior_group_wars(war["_season_id"], opponent["tag"], war["_round"])
+        if prior is None:
+            return []
+        return await self.cwl_scout.report(war, lineup, prior, int(now.timestamp() * 1_000_000))
+
     async def _cwl_board_ranking(
         self, wars: list[dict[str, Any]], league: League, now: datetime,
     ) -> Ranking | None:
@@ -483,11 +511,14 @@ class CwlWarBoardMixin:
         season = wars[0].get("_season")
         season_id = wars[0].get("_season_id")
         stats = bool(season)
+        scout = _scouting_war(wars, now) is not None
         league = LEAGUES.get(wars[0].get("_league")) if stats else None
         ranking = await self._cwl_board_ranking(wars, league, now) if league and season_id else None
         required_names = CC_EMOJI_NAMES if preparation is not None else ()
         if league:
             required_names += (league.emoji,)
+        if scout:
+            required_names += ("scout",)
         if ranking:
             required_names += RANKING_EMOJIS
         catalog = await self.cwl_cc_emojis.get(required_names=required_names) if required_names else None
@@ -497,11 +528,13 @@ class CwlWarBoardMixin:
             status = self._cwl_cc_record(clan_code, war_tag).get("status", "empty")
             line = cc_status_line(catalog, status, CC_STATUS_OPTIONS[status][0])
             cc_block = f"**Clan Castles**\n{line}"
-        if has_preparation or stats:
+        if has_preparation or stats or scout:
             view = CwlBoardView(
                 self, clan_code, preparation=has_preparation, stats=stats,
+                scout=scout,
                 cc_emoji=catalog.get("CC") if catalog else None,
                 league_emoji=catalog.get(league.emoji) if catalog and league else None,
+                scout_emoji=catalog.get("scout") if scout and catalog else None,
             )
         embeds = [
             build_war_board_embed(

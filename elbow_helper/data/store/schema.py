@@ -11,6 +11,7 @@ from .link_reviews import create_schema as create_review_schema
 from .saved_payloads import create_schema as create_saved_payload_schema
 from .link_schema import create_link_schema, create_current_link_schema, remove_unchanged_refreshes
 from .battle_coverage import create_watch_schema
+from .battles import create_cwl_scout_battle_schema
 from .profile_schema import create_profile_history_schema
 from .raids import create_raid_schema
 from .imported_history_schema import create_imported_history_schema
@@ -18,7 +19,7 @@ from .war_completeness import fill_blank_war_facts, fill_cwl_allowance, upgrade_
 
 
 # Later subjects add migrations; they must not rewrite this baseline.
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 STATEMENTS = (
     """CREATE TABLE collection_runs (
         id INTEGER PRIMARY KEY, collector TEXT NOT NULL, scope_kind TEXT NOT NULL,
@@ -286,6 +287,7 @@ def create_schema(connection: sqlite3.Connection) -> None:
     create_saved_payload_schema(connection)
     merge_drifted_log_copies(connection)
     fill_blank_war_facts(connection)
+    create_cwl_scout_battle_schema(connection)
 
 
 MIGRATIONS = (
@@ -315,4 +317,5 @@ MIGRATIONS = (
     SQLiteMigration(22, "account-link refreshes that changed nothing removed", remove_unchanged_refreshes,
                     enforce_foreign_keys=False),
     SQLiteMigration(23, "blank war results, family clan names and league-week opponent zeros filled", fill_blank_war_facts),
+    SQLiteMigration(24, "separate CWL scout battle history", create_cwl_scout_battle_schema),
 )

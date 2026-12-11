@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from elbow_helper.domain.player_tags import encode_clash_tag
 from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 from elbow_helper.data.store import now_us
-from elbow_helper.data.store.sources import due_sources, record_source
+from elbow_helper.data.store.sources import BATTLE_LOG_KINDS, due_sources, record_source
 from elbow_helper.data.store import source_state
 
 
@@ -18,8 +18,8 @@ def path_for(job):
     if kind == "ranked_group":
         player, group, season = json.loads(scope)
         return f"/leaguegroup/{encode_clash_tag(group)}/{season}?{urlencode({'playerTag': player})}"
-    if kind in {"battle_log", "league_history"}:
-        suffix = "battlelog" if kind == "battle_log" else "leaguehistory"
+    if kind in (*BATTLE_LOG_KINDS, "league_history"):
+        suffix = "leaguehistory" if kind == "league_history" else "battlelog"
         return f"/players/{encode_clash_tag(scope)}/{suffix}"
     if kind == "capital_raids":
         path = f"/clans/{encode_clash_tag(scope)}/capitalraidseasons"

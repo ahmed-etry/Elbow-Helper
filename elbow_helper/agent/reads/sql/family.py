@@ -129,6 +129,10 @@ SOURCES = (
              "One account on a season's clan roster, NOT a battle-day lineup. Join on season_id "
              "AND clan_tag; player_tag joins accounts or links.links, account_id may be NULL. "
              "Filter via cwl_seasons.season_key; use war_members for actual participation."),
+            ("cwl_scout_battles", "none",
+             "One ranked attack by a player of another clan in one of our CWL groups, collected while that group's CWL runs. "
+             "These players are not our members or accounts: never count them in member, account or clan history. "
+             "player_tag joins cwl_players.player_tag for their clan and season; battle_at is UTC microseconds."),
             ("cwl_attacks", "none",
              "One CWL attack per (season_id,round_no,war_id,attack_order), with war_attacks columns. "
              "Filter season_id via cwl_seasons.season_key or join wars.id=war_id for end_at "
