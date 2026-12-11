@@ -46,7 +46,7 @@ def _war_state(war: dict[str, Any]) -> str:
 
 
 def cwl_board_snapshot_is_complete(wars: list[dict[str, Any]]) -> bool:
-    """Reject partial snapshots that would temporarily drop an overlapping day."""
+    """Accept battle before the next prep appears and reject gaps in earlier rounds."""
     total_rounds = max(
         (
             non_negative_int(war.get("_total_rounds"))
@@ -69,10 +69,6 @@ def cwl_board_snapshot_is_complete(wars: list[dict[str, Any]]) -> bool:
         if normalize_war_state(war.get("_state") or war.get("state"))
         == "preparation"
     }
-    if battle_rounds:
-        battle_round = max(battle_rounds)
-        if battle_round < total_rounds and battle_round + 1 not in preparation_rounds:
-            return False
     if preparation_rounds:
         preparation_round = min(preparation_rounds)
         ended_rounds = {_war_round(war) for war in wars
@@ -305,6 +301,7 @@ class CwlWarBoardMixin:
         message: discord.Message,
         preparation_war_tag: str | None,
         ranking_key: str | None,
+        season_id: int | None,
     ) -> None:
         entry: dict[str, int | str] = {
             "channel": message.channel.id,
@@ -314,6 +311,8 @@ class CwlWarBoardMixin:
             entry["preparation_war_tag"] = preparation_war_tag
         if ranking_key:
             entry["ranking_key"] = ranking_key
+        if season_id:
+            entry["season_id"] = season_id
         pending = self.state["cwl_board_pending"]
         previous = self.cwl_board_registry.get(clan_code)
         queued = pending.pop(clan_code, None)
@@ -333,9 +332,10 @@ class CwlWarBoardMixin:
             raise
 
     async def cwl_board_stats(self, clan_code: str) -> list[discord.Embed]:
-        wars = await self._get_league_wars(clan_code)
-        season = self._utc_now().strftime("%Y-%m")
-        if not wars or wars[0].get("_season") != season:
+        async with self._cwl_board_locks.setdefault(clan_code, asyncio.Lock()):
+            season_id = self.cwl_board_registry.get(clan_code, {}).get("season_id")
+            wars = await self.cwl_groups.board_wars(clan_code, season_id=season_id)
+        if not wars or not (season := wars[0].get("_season")):
             return []
         catalog = await self.cwl_cc_emojis.get(required_names=ROUND_EMOJIS)
         return private_stats_embeds(season, CWL_CLAN_TAGS[clan_code], wars, catalog)
@@ -463,25 +463,12 @@ class CwlWarBoardMixin:
         message, _ = await self._registered_cwl_board_message(clan_code, channel)
         if message is None:
             return
-        ranking_key = self.cwl_board_registry.get(clan_code, {}).get("ranking_key")
-        fields = {}
-        current_ranking = ranking_title(self._utc_now().strftime("%Y-%m"))
-        title = message.embeds[-1].title if message.embeds else None
-        if title and title.startswith("Clan War League Ranking (") and title != current_ranking:
-            attachments = {item.filename: item for item in message.attachments}
-            boards = [embed.copy() for embed in message.embeds[:-1]]
-            for embed in boards:
-                if _board_embed_payload(embed, attachments).get("image", {}).get("url") == f"attachment://{WIDTH_STRIP}":
-                    embed.set_image(url=None)
-            fields["embeds"] = boards
-            fields["attachments"] = [item for name, item in attachments.items()
-                                     if name not in {WIDTH_STRIP, "ranking.png"}]
-            ranking_key = None
-        if message.components or fields:
-            result = await self.bot.publishing.edit_message(message, view=None, **fields)
+        entry = self.cwl_board_registry.get(clan_code, {})
+        if message.components:
+            result = await self.bot.publishing.edit_message(message, view=None)
             if not result:
                 return
-        await self._save_cwl_board_message(clan_code, message, None, ranking_key)
+        await self._save_cwl_board_message(clan_code, message, None, entry.get("ranking_key"), entry.get("season_id"))
 
     async def _publish_cwl_board(
         self, clan_code: str, channel: discord.TextChannel, wars: list[dict[str, Any]],
@@ -492,10 +479,11 @@ class CwlWarBoardMixin:
         has_preparation = preparation is not None and _preparation_is_current(preparation, now)
         war_tag = preparation.get("_warTag") if preparation is not None else None
         prep_control_tag = war_tag if has_preparation else None
-        season = now.strftime("%Y-%m")
-        stats = wars[0].get("_season") == season
+        season = wars[0].get("_season")
+        season_id = wars[0].get("_season_id")
+        stats = bool(season)
         league = LEAGUES.get(wars[0].get("_league")) if stats else None
-        ranking = await self._cwl_board_ranking(wars, league, now) if league and wars[0].get("_season_id") else None
+        ranking = await self._cwl_board_ranking(wars, league, now) if league and season_id else None
         required_names = CC_EMOJI_NAMES if preparation is not None else ()
         if league:
             required_names += (league.emoji,)
@@ -572,7 +560,7 @@ class CwlWarBoardMixin:
             except discord.HTTPException as error:
                 LOGGER.warning("CWL war board could not be posted for %s: %s", clan_code, error)
                 return False
-            await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key)
+            await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key, season_id)
             return True
 
         content_changed = len(message.embeds) != len(embeds) or any(
@@ -597,7 +585,7 @@ class CwlWarBoardMixin:
                     self.cwl_board_registry.pop(clan_code, None)
                     await self._save_state()
                 return False
-        await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key)
+        await self._save_cwl_board_message(clan_code, message, prep_control_tag, ranking_key, season_id)
         return True
 
     async def _sync_cwl_channel(

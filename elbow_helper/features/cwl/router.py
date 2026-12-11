@@ -63,6 +63,9 @@ class CwlRouterMixin(CwlMissedAttacksMixin, CwlRotationsMixin):
                             ranking_key = entry.get("ranking_key")
                             if isinstance(ranking_key, str) and ranking_key:
                                 board_messages[clan_code]["ranking_key"] = ranking_key
+                            season_id = entry.get("season_id")
+                            if type(season_id) is int and season_id > 0:
+                                board_messages[clan_code]["season_id"] = season_id
                 data["cwl_board_messages"] = board_messages
                 return data
         except (OSError, json.JSONDecodeError, TypeError) as e:
@@ -118,10 +121,10 @@ class CwlRouterMixin(CwlMissedAttacksMixin, CwlRotationsMixin):
         await self._sync_missed_attacks(now)
         for clan, tag in CWL_CLAN_TAGS.items():
             try:
+                board_wars = await self.cwl_groups.board_wars(clan)
+                if board_wars is not None:
+                    await self._sync_cwl_channel(clan, board_wars)
                 wars = await self._get_league_wars(clan)
-                if wars is None:
-                    continue
-                await self._sync_cwl_channel(clan, wars)
                 if not wars:
                     continue
                 season = wars[0]["_season"]

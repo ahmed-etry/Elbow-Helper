@@ -336,6 +336,24 @@ class CwlReads(RecordReads):
             season = connection.execute("SELECT * FROM cwl_seasons WHERE id=?", (observed["season_id"],)).fetchone()
         return self._group_wars(connection, clan, at, signal, season, observed.get("state"))
 
+    async def board_group(self, clan, *, season_id=None):
+        """A board's published season, or the newest one with a recorded war."""
+        return await self._read(self._board_group, clan_tags([clan])[0], timestamp(), season_id)
+
+    def _board_group(self, connection, clan, at, season_id):
+        season = connection.execute(
+            "SELECT s.* FROM cwl_seasons s JOIN cwl_season_sources src ON src.season_id=s.id "
+            "WHERE src.clan_tag=? AND s.first_seen_at<=? AND (? IS NULL OR s.id=?) AND EXISTS ("
+            "SELECT 1 FROM cwl_rounds r JOIN wars w ON w.war_tag=r.war_tag "
+            "JOIN war_sides side ON side.war_id=w.id AND side.clan_tag=src.clan_tag "
+            "WHERE r.season_id=s.id AND w.type='CWL' AND w.first_seen_at<=? "
+            "AND w.state IN ('preparation','inWar','warEnded')) "
+            "ORDER BY s.season_key DESC,s.first_seen_at DESC,s.id DESC LIMIT 1",
+            (clan, at, season_id, season_id, at),
+        ).fetchone()
+        signal = war_signal(connection, "cwl_group", clan, at)
+        return self._group_wars(connection, clan, at, signal, season, season["state"] if season else None)
+
     async def recorded_war_group(self, clan, war_tag):
         """Find a saved war's group even after the live league lookup loses it."""
         return await self._read(self._recorded_war_group, clan_tags([clan])[0], war_tag, timestamp())

@@ -156,6 +156,16 @@ class CwlGroups:
         group = await self.group(clan_code)
         return league_wars(group) if group is not None else []
 
+    async def board_wars(self, clan_code: str, *, season_id: int | None = None) -> list[dict[str, Any]] | None:
+        tag = self.tags.get(clan_code)
+        if tag is None or self.reads is None:
+            return None
+        try:
+            return league_wars(await self.reads.board_group(tag, season_id=season_id))
+        except FAILURES as error:
+            LOGGER.warning("League board read failed for %s: %s", clan_code, error)
+            return None
+
     async def standing_scores(self, season_id: int) -> dict[str, Any] | None:
         try:
             return await self.reads.standing_scores(season_id)
