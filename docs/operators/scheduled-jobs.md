@@ -19,7 +19,7 @@ due. A check that fails is saved as a failure, never as an empty result.
 | Achievements | Check time achievements, Elder bonuses, and members who left daily; refresh the raffle hub hourly |
 | Clan reports | Check for the previous month's war reports every 30 minutes, due from day 1 at 08:00 UTC |
 | Clan transfers | Check who got in and remove expired requests every 2 minutes |
-| CWL | Check reminders and war results every minute; refresh dashboards every 20 minutes; open helper discussion threads when CWL starts and archive them at least 3 days after each clan's last battle |
+| CWL | Check reminders and war results every minute; open helper discussion threads when CWL starts and archive them at least 3 days after each clan's last battle |
 | Events | Refresh every 5 minutes, or every minute when an event starts or ends within a day |
 | Examinations | Sort tickets every 15 minutes, delete outdated posts in the examination room every 30 minutes, and check follow-ups every 10 minutes |
 | Recruitment reports | Check daily for weekly recruitment reports and overdue applicants |

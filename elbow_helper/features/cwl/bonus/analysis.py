@@ -7,18 +7,13 @@ import sqlite3
 from typing import Any
 from typing import Dict
 from typing import List
-from typing import Optional
 from typing import Set
-from typing import Tuple
 from typing import Protocol
 
-from elbow_helper.data.collectors import ProfileDemand
 from elbow_helper.configuration.clans import CLAN_NAMES
 from ..config import CLAN_DELTA_STAR_MULTIPLIERS
 
 LOGGER = logging.getLogger(__name__)
-# On a dashboard cache miss, a family profile from the collectors' hourly pass is recent enough.
-PROFILE_MAX_AGE_SECONDS = 60 * 60
 
 
 def bonus_ranking_key(row):
@@ -44,56 +39,11 @@ class BonusWarSource(Protocol):
     ) -> list[dict[str, Any]]: ...
 
 
-class LeagueGroupSource(Protocol):
-    async def current_wars(
-        self,
-        clan_code: str,
-    ) -> Tuple[List[Dict[str, Any]], List[str]]: ...
-
-
 class BonusAnalysisService:
     """Load CWL war data and calculate bonus scoring results."""
 
-    def __init__(
-        self,
-        profiles: ProfileDemand,
-        repository: BonusWarSource,
-        groups: LeagueGroupSource | None = None,
-    ):
-        # The collectors serve the dashboards' player and clan profiles; league data comes from the record.
-        self._profiles = profiles
+    def __init__(self, repository: BonusWarSource):
         self._repository = repository
-        self._groups = groups
-
-    async def fetch_profile(
-        self,
-        kind: str,
-        tag: str,
-        *,
-        retries: int = 4,
-    ) -> Optional[Dict[str, Any]]:
-        """A player or clan profile from the last hour, or None when it can't be had."""
-        ask = self._profiles.player if kind == "player" else self._profiles.clan
-        result = await ask(
-            tag,
-            max_age=PROFILE_MAX_AGE_SECONDS,
-            attempts=retries,
-            timeout_seconds=20,
-            backoff_seconds=1.0,
-            maximum_backoff_seconds=10.0,
-        )
-        return result.payload
-
-
-    async def current_wars(
-        self,
-        clan_code: str,
-    ) -> Tuple[List[Dict[str, Any]], List[str]]:
-        """The clan's league wars for live dashboard views, as the family record holds them."""
-        if self._groups is None:
-            return [], [f"{clan_code}: failed to fetch league group."]
-        return await self._groups.current_wars(clan_code)
-
 
     def seasons(
         self,

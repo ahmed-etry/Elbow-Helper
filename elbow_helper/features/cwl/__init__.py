@@ -6,11 +6,9 @@ from elbow_helper.core.lifecycle import ElbowHelperBot
 from .bonus.draft_views import BonusDraftView
 from .config import BONUS_THREADS
 from .config import CWL_CLAN_CODES
-from .config import DASHBOARD_THREADS
 from .cog import CwlManagement
 from .queries import CwlQueries
 from .views import CwlBoardView
-from .views import CwlPrepRefreshView
 from .views import CwlTransferHubView
 
 __all__ = ["CwlQueries", "setup"]
@@ -60,6 +58,3 @@ async def setup(bot: ElbowHelperBot) -> None:
     bot.add_view(CwlTransferHubView(cog, placements_released=False))
     for clan_code in CWL_CLAN_CODES:
         bot.add_view(CwlBoardView(cog, clan_code, preparation=True, stats=True))
-
-    for clan_code in DASHBOARD_THREADS:
-        bot.add_view(CwlPrepRefreshView(cog, clan_code))

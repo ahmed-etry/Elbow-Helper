@@ -16,6 +16,42 @@ POST_INTRO = ("CWL bonuses have been distributed based on the player's performan
 FULL_DAYS = 5
 
 
+def guaranteed_bonus_slots(league_name: str | None, war_size: int | None) -> int:
+    slots_by_size = {
+        5: {"master": 1},
+        15: {
+            "bronze": 1, "silver": 1,
+            "gold": 2, "crystal": 2,
+            "master": 3, "champion": 4, "titan": 5, "legend": 6,
+        },
+        30: {"bronze": 2, "silver": 2, "gold": 4, "crystal": 4, "master": 6},
+    }
+    normalized = (league_name or "").lower()
+    slots_by_league = slots_by_size.get(war_size, slots_by_size[15])
+    return next((slots for league, slots in slots_by_league.items() if league in normalized), 0)
+
+
+def _did_clan_win_war(war, clan_tag):
+    own = war.get("clan", {}) or {}
+    opponent = war.get("opponent", {}) or {}
+    if own.get("tag") != clan_tag and opponent.get("tag") == clan_tag:
+        own, opponent = opponent, own
+    own_stars = int(own.get("stars") or 0)
+    opponent_stars = int(opponent.get("stars") or 0)
+    if own_stars != opponent_stars:
+        return own_stars > opponent_stars
+    own_destruction = float(own.get("destructionPercentage") or 0.0)
+    opponent_destruction = float(opponent.get("destructionPercentage") or 0.0)
+    return own_destruction > opponent_destruction
+
+
+def bonus_count(wars, clan_tag, league_name):
+    war_size = next((war["teamSize"] for war in wars if war.get("teamSize")), None)
+    return guaranteed_bonus_slots(league_name, war_size) + sum(
+        _did_clan_win_war(war, clan_tag) for war in wars
+    )
+
+
 def _missed(account):
     return account["expected"] - account["used"]
 

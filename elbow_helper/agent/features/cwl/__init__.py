@@ -3,7 +3,6 @@
 from elbow_helper.agent.features.cwl.reads import cwl_tools
 from elbow_helper.agent.features.cwl.bonus_scoring import cwl_bonus_scoring_tools
 from elbow_helper.agent.features.cwl.cc_status import cwl_cc_status_tools
-from elbow_helper.agent.features.cwl.prep_board import cwl_prep_refresh_tools
 from elbow_helper.agent.features.cwl.member_hub import cwl_member_hub_tools
 from elbow_helper.agent.features.cwl.bonus_export import cwl_bonus_adapters
 from elbow_helper.agent.features.cwl.roster_export import cwl_roster_adapters
@@ -18,7 +17,6 @@ TOOLS = (
     *cwl_tools(),
     *cwl_bonus_scoring_tools(),
     *cwl_cc_status_tools(),
-    *cwl_prep_refresh_tools(),
     *cwl_member_hub_tools(),
 )
 

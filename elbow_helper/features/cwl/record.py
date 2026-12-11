@@ -4,7 +4,7 @@ The collectors check every family clan's league group and wars; the CWL
 features ask Clash for no league data of their own. History reads return the
 shapes the roster, bonus and scoring code always used, so that code is
 unchanged. A league group as it stands becomes the Clash-shaped war payloads
-the boards, router, dashboards and transfer check use, with the same routing
+the boards, router and transfer check use, with the same routing
 fields. A war whose latest check failed or is overdue is marked stale, as a
 failed fetch of a known war was; a war the collector has not saved is left out.
 
@@ -172,32 +172,6 @@ class CwlGroups:
         except FAILURES as error:
             LOGGER.warning("League standings read failed for season %s: %s", season_id, error)
             return None
-
-    async def current_wars(self, clan_code: str) -> tuple[list[dict[str, Any]], list[str]]:
-        """The league wars the dashboards show, with the warnings they always gave."""
-        if clan_code not in self.tags:
-            return [], [f"{clan_code}: clan tag not configured."]
-        group = await self.group(clan_code)
-        if group is None or group["season_id"] is None:
-            return [], [f"{clan_code}: failed to fetch league group."]
-        if not group["wars"] and not group["round_count"]:
-            return [], [f"{clan_code}: no league wars found."]
-        wars = league_wars(group)
-        usable = [war for war in wars if not war["_snapshot_stale"] and (
-            war["state"] != "warEnded" or (
-                war["_coverage"]["own"]["lineup_complete"] and war["_coverage"]["own"]["attacks_complete"]
-                and all(war.get(side, {}).get(field) is not None for side in ("clan", "opponent")
-                        for field in ("stars", "destructionPercentage"))))]
-        warnings = []
-        failed = len(wars) - len(usable) + len(group["coverage"].get("missing_rounds", []))
-        if failed == 1:
-            warnings.append(f"{clan_code}: 1 CWL war couldn't be loaded.")
-        elif failed:
-            warnings.append(f"{clan_code}: {failed} CWL wars couldn't be loaded.")
-        if not usable:
-            warnings.append(f"No CWL wars were found for {clan_code}.")
-        usable.sort(key=lambda war: (war.get("_round") or 0, war.get("_warTag") or ""))
-        return usable, warnings
 
     async def spin_status(self, clan_code: str, now: datetime) -> str:
         """started, not_started or unavailable, as the transfer reminder checks a clan's league.

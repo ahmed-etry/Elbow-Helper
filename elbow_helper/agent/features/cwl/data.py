@@ -1,7 +1,7 @@
 """Queryable feature state files."""
 
 from elbow_helper.features.cwl.config import (
-    BONUS_CONFIG_FILE, DASHBOARD_STATE_FILE, ROUTER_STATE_FILE, SCHEDULER_STATE_FILE, TRANSFER_STATE_FILE,
+    BONUS_CONFIG_FILE, ROUTER_STATE_FILE, SCHEDULER_STATE_FILE, TRANSFER_STATE_FILE,
 )
 from elbow_helper.features.cwl.bonus.config import BONUS_CONFIG_AUDIT_FILE
 
@@ -39,15 +39,6 @@ SOURCES = (
             "delete_at ISO UTC."
         ),
         config_constant="elbow_helper.features.cwl.config.TRANSFER_STATE_FILE",
-    ),
-    DataSource(
-        "state", DASHBOARD_STATE_FILE,
-        state_name="cwl_dashboard", level="none",
-        note=(
-            "Dashboard posts: {prep_message_ids:{<clan_code>:message_id},"
-            "stars_message_ids:{<clan_code>:message_id}}."
-        ),
-        config_constant="elbow_helper.features.cwl.config.DASHBOARD_STATE_FILE",
     ),
     DataSource(
         "state", BONUS_CONFIG_FILE,

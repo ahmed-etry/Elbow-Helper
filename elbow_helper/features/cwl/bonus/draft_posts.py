@@ -16,7 +16,7 @@ from elbow_helper.infrastructure.discord.thread_discovery import fetch_thread
 from ..config import BONUS_THREADS, CWL_CLAN_TAGS
 from ..record import league_wars
 from ..stats.report import season_date
-from .draft import draft_embed, draft_picks, draft_title, member_post, rank_accounts
+from .draft import bonus_count, draft_embed, draft_picks, draft_title, member_post, rank_accounts
 from .draft_views import BonusDraftView
 
 
@@ -127,7 +127,7 @@ class CwlBonusDraftMixin:
                 return None
         accounts = rank_accounts(wars, group["roster"])
         owners = await self._bonus_owners([account["tag"] for account in accounts])
-        count = self._cwl_bonus_count(wars, tag, group["league"])
+        count = bonus_count(wars, tag, group["league"])
         clan = {key: value for key, value in wars[-1]["clan"].items() if key in ("tag", "name", "badgeUrls")}
         helpers = self._season_state["seasons"][season].get("helpers_at_start", {}).get(code, ())
         return {"season": season, "ended_at": ended_at, "clan": clan, "thread_id": thread_id,

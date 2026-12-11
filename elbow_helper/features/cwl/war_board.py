@@ -27,6 +27,7 @@ from elbow_helper.infrastructure.discord.embeds import stable_embed_payload
 from elbow_helper.infrastructure.discord.war_boards import build_war_board_embed, coc_time_to_datetime
 from elbow_helper.infrastructure.discord.war_emojis import WarEmojiSet
 
+from .bonus.draft import guaranteed_bonus_slots
 from .config import CWL_CLAN_TAGS
 from .stats.report import LEAGUES, RANKING_EMOJIS, ROUND_EMOJIS, League, Ranking, build_ranking
 from .stats.report import private_stats_embeds, ranking_embed, ranking_title
@@ -530,7 +531,7 @@ class CwlWarBoardMixin:
             except (OSError, aiohttp.ClientError, TimeoutError, discord.HTTPException) as error:
                 LOGGER.warning("CWL ranking image could not be prepared for %s: %s", clan_code, error)
             else:
-                guaranteed = self._cwl_guaranteed_bonus_slots(ranking.league.name, wars[0].get("teamSize"))
+                guaranteed = guaranteed_bonus_slots(ranking.league.name, wars[0].get("teamSize"))
                 ranking_card = ranking_embed(ranking, guaranteed, catalog)
 
         # Keep the last published standings if a newer complete image is temporarily unavailable.

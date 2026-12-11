@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 from typing import Dict
 from typing import Optional
 from typing import TYPE_CHECKING
@@ -31,7 +30,6 @@ from .config import THREAD_STATE_FILE
 from .queries import CwlQueries
 from .record import CwlGroups
 from .record import CwlHistory
-from .dashboard import CwlDashboardMixin
 from .helper_picks.posts import CwlHelperPicksMixin
 from .stats.ranking_art import RankingArt
 from .roster import CwlRosterAnalysisMixin
@@ -58,7 +56,6 @@ class CwlManagement(
     CwlAnnouncementMixin,
     CwlTransferHubMixin,
     CwlTransferMixin,
-    CwlDashboardMixin,
     CwlBonusDraftMixin,
     CwlBonusMixin,
     CwlRosterAnalysisMixin,
@@ -102,17 +99,12 @@ class CwlManagement(
 
         self.init_thread_feature(load=False)
         self._sent_keys = set()
-        self.dashboard_state = {}
         self.bonus_config = BonusConfigRepository()
         self.cwl_exports = bot.local_exports
         # League history and groups come from the family record; the collectors keep them.
         self.cwl_history = CwlHistory(cwl_reads, clan_health_repository)
         self.cwl_groups = CwlGroups(cwl_reads)
-        self.bonus_analysis = BonusAnalysisService(
-            profiles,
-            self.cwl_history,
-            self.cwl_groups,
-        )
+        self.bonus_analysis = BonusAnalysisService(self.cwl_history)
         self.queries = CwlQueries(
             self.cwl_history,
             lambda: self.data.get("threads", {}),
@@ -138,12 +130,6 @@ class CwlManagement(
         self.transfer_state = {}
         self._transfer_reminder_lock = asyncio.Lock()
         self._transfer_hub_lock = asyncio.Lock()
-        self._hero_sum_cache: Dict[str, Dict[str, Any]] = {}
-        self._first_war_check = asyncio.Event()
-        self._manual_dashboard_refresh_locks: Dict[str, asyncio.Lock] = {}
-        self._manual_dashboard_refresh_last_ts: Dict[str, float] = {}
-        self._dashboard_refresh_warning_state: Dict[str, Dict[str, Any]] = {}
-
         self.state = {}
         self.cwl_board_registry = self.state.setdefault("cwl_board_messages", {})
         self._cwl_board_locks: Dict[str, asyncio.Lock] = {}
@@ -158,7 +144,6 @@ class CwlManagement(
     def _load_storage(self):
         self.load_data()
         self._sent_keys = set(self._load_sent_keys())
-        self.dashboard_state = self._load_dashboard_state()
         self.transfer_state = self._load_transfer_state()
         if getattr(self, "_transfer_state_needs_save", False):
             self._save_transfer_state()
@@ -173,7 +158,6 @@ class CwlManagement(
         self._init_helper_picks()
         self._season_task = asyncio.create_task(self._run_season_clock())
         start_resilient_loop(self.reminder_loop)
-        start_resilient_loop(self.dashboard_loop)
         self._transfer_hub_task = asyncio.create_task(
             self._bootstrap_transfer_hub()
         )
@@ -182,7 +166,6 @@ class CwlManagement(
         if self._helper_view is not None:
             self._helper_view.stop()
         self.reminder_loop.cancel()
-        self.dashboard_loop.cancel()
         if self._transfer_hub_task and not self._transfer_hub_task.done():
             self._transfer_hub_task.cancel()
         if self._poll_task and not self._poll_task.done():
