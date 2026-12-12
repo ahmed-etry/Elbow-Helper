@@ -25,7 +25,7 @@ from elbow_helper.features.rosters.models import LinkedAccount
 from elbow_helper.features.rosters.models import RosterMember
 from elbow_helper.features.rosters.services.profiles import fetch_account_profiles
 
-from elbow_helper.configuration.channels import CLAN_TRANSFERS
+from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.roles import CWL_HELPERS
 from elbow_helper.configuration.roles import LEAD_PLUS
@@ -189,7 +189,7 @@ class CwlTransferMixin:
                 result_lines.insert(0, "No players are on the checked rosters.")
         else:
             content = self.transfer_reminder_content(mismatches)
-            target_channel = await self._resolve_clan_transfers_channel()
+            target_channel = await self._resolve_cwl_transfers_channel()
             if target_channel is None:
                 result_lines.append(
                     "The CWL transfer channel hasn't been set up, so no reminder was posted. Check the CWL setup."
@@ -496,11 +496,11 @@ class CwlTransferMixin:
                 await asyncio.to_thread(self._save_transfer_state)
 
 
-    async def _resolve_clan_transfers_channel(self) -> Optional[discord.abc.Messageable]:
-        channel = self.bot.get_channel(CLAN_TRANSFERS)
+    async def _resolve_cwl_transfers_channel(self) -> Optional[discord.abc.Messageable]:
+        channel = self.bot.get_channel(CWL_TRANSFERS)
         if channel is None:
             try:
-                channel = await self.bot.fetch_channel(CLAN_TRANSFERS)
+                channel = await self.bot.fetch_channel(CWL_TRANSFERS)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 return None
         if not hasattr(channel, "send"):

@@ -6,7 +6,7 @@ import logging
 import discord
 from discord.ext import commands
 
-from elbow_helper.configuration.channels import CLAN_TRANSFERS, CWL_FULL_ROSTERS_THREAD, CWL_SIGNUP
+from elbow_helper.configuration.channels import CWL_TRANSFERS, CWL_FULL_ROSTERS_THREAD, CWL_SIGNUP
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.domain.cwl_season import SECOND
 from elbow_helper.features.rosters.config import CWL_CLAN_ROSTER_IDS, CWL_SIGNUP_ROSTER_ID
@@ -51,7 +51,7 @@ class CwlSeasonCleanupMixin:
 
     async def _clear_season_transfer_channel(self, season, before):
         async with self._transfer_hub_lock:
-            channel = await self._season_channel(CLAN_TRANSFERS)
+            channel = await self._season_channel(CWL_TRANSFERS)
             if channel is None:
                 return False
             archived = await self._archive_season_roster_threads(channel, season, before)

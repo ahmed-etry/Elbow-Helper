@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from elbow_helper.configuration.channels import ANNOUNCEMENT
-from elbow_helper.configuration.channels import CLAN_TRANSFERS
+from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
 
 REACT_ALLOWED_CHANNEL_IDS = frozenset(
     {
         ANNOUNCEMENT,
         CWL_SIGNUP,
-        CLAN_TRANSFERS,
+        CWL_TRANSFERS,
     }
 )
 

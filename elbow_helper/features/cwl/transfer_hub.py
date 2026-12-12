@@ -20,7 +20,7 @@ from elbow_helper.features.rosters.models import RosterMember
 from elbow_helper.features.rosters.services.profiles import fetch_account_profiles
 from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
 from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
-from elbow_helper.configuration.channels import CLAN_TRANSFERS
+from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.channels import CWL_FULL_ROSTERS_THREAD
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
@@ -83,7 +83,7 @@ class CwlTransferHubMixin:
         message_id = self.transfer_state.get("hub_message_id")
         if not isinstance(message_id, int) or message_id <= 0:
             return None
-        return f"https://discord.com/channels/{GUILD_ID}/{CLAN_TRANSFERS}/{message_id}"
+        return f"https://discord.com/channels/{GUILD_ID}/{CWL_TRANSFERS}/{message_id}"
 
     @staticmethod
     def _build_transfer_hub_embed(
@@ -171,15 +171,15 @@ class CwlTransferHubMixin:
 
     async def ensure_transfer_hub(self) -> bool:
         async with self._transfer_hub_lock:
-            channel = self.bot.get_channel(CLAN_TRANSFERS)
+            channel = self.bot.get_channel(CWL_TRANSFERS)
             if channel is None:
                 try:
-                    channel = await self.bot.fetch_channel(CLAN_TRANSFERS)
+                    channel = await self.bot.fetch_channel(CWL_TRANSFERS)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException) as error:
                     LOGGER.warning("Could not resolve the CWL transfer hub channel: %s", error)
                     return False
             if not isinstance(channel, discord.TextChannel):
-                LOGGER.warning("CWL transfer hub channel is not a text channel: %s", CLAN_TRANSFERS)
+                LOGGER.warning("CWL transfer hub channel is not a text channel: %s", CWL_TRANSFERS)
                 return False
 
             release_status = await self._cwl_placements_release_status(channel.guild.id)

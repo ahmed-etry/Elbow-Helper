@@ -25,7 +25,7 @@ from elbow_helper.infrastructure.discord.timezones import build_timezone_choices
 
 from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
 from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
-from elbow_helper.configuration.channels import CLAN_TRANSFERS
+from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_NAMES
@@ -88,7 +88,7 @@ def render_cwl_brief(season, code, board_url, roster_url, rotations, helper_acco
         lead_role=f"<@&{LEAD_CWL_ROLE_ID}>",
         helpers=helper_section,
         assistance=assistance.format(discussion=discussion),
-        transfers=f"<#{CLAN_TRANSFERS}>",
+        transfers=f"<#{CWL_TRANSFERS}>",
     )
     return war_plan, details
 
@@ -276,10 +276,10 @@ class CwlAnnouncementMixin:
 
     async def resolve_roster_announcement_channel(self, client=None):
         client = client or self.bot
-        channel = client.get_channel(CLAN_TRANSFERS)
+        channel = client.get_channel(CWL_TRANSFERS)
         if channel is None:
             try:
-                channel = await client.fetch_channel(CLAN_TRANSFERS)
+                channel = await client.fetch_channel(CWL_TRANSFERS)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 return None
         return channel
