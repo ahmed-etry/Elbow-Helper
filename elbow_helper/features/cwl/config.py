@@ -8,7 +8,6 @@ from elbow_helper.infrastructure.persistence.documents import Document
 from discord import app_commands
 
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
-from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.clans import CLAN_ORDER
 from elbow_helper.configuration.clans import CLAN_TAGS
@@ -38,7 +37,6 @@ ROSTER_DEADLINE_MODES = [
 ]
 
 CLAN_LINKS = {code: f"http://cprk.us/c/{CLAN_TAGS[code].lstrip('#')}" for code in CWL_CLAN_CODES}
-WAR_SPECIALIST_ROLE_MENTION = f"<@&{CLAN_MEMBER_ROLE_IDS['BEX']}>"
 
 BONUS_THREADS: dict[str, int] = {
     "BEH": 1323748083179196529,

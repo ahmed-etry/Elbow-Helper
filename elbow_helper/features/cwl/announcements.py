@@ -28,6 +28,7 @@ from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
 from elbow_helper.configuration.channels import CLAN_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
+from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.roles import LEAD_CWL_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
 from elbow_helper.domain.cwl_season import scheduled_start
@@ -37,7 +38,6 @@ from .helpers import wait_for_boot_complete
 from .config import CWL_CLAN_TAGS
 from .config import ROSTER_DEADLINE_MODES
 from .config import SCHEDULER_STATE_FILE
-from .config import WAR_SPECIALIST_ROLE_MENTION
 from .helper_picks.selection import _pick_order
 from .templates import CWL_BRIEF_ASSISTANCE
 from .templates import CWL_BRIEF_DETAILS
@@ -343,7 +343,7 @@ class CwlAnnouncementMixin:
             intro_text=intro_text,
             deadline_section=deadline_section,
             hub_message_url=PENDING_ROSTER_HUB_LINK,
-            war_specialist_role=WAR_SPECIALIST_ROLE_MENTION,
+            war_clan_name=CLAN_NAMES["BEX"],
         )
         return {"issue": None, "content_template": content_template,
                 "content_preview": content_template.replace(

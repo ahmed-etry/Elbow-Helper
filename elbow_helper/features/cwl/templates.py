@@ -19,8 +19,7 @@ Extra hands in CWL are always needed and can get reserved bonus medals if you do
 
 # Loot Boost
 ## Extra Wars are regular wars run during CWL, offering more **loot **and **ores** for participants <:letsgoooooo:1209861534080311386> 
-If you're interested, then get the <@&1202327291477373028> role (*skip if you already have done this*)  by going to <#1368168775546830929>  and reacting to the "War specialist" embed by clicking the 🗡️ emoji. 
-You will then gain access to the **Sign up** and  all the **details ** here: https://discord.com/channels/1063032179011096597/1215398437504294932
+If you're interested, **sign up** and find all the **details** in <#1215398437504294932>.
 """
 
 FIRST_REMINDER = """# <@&1453392663222161532> Last few days to sign up for CWL <:giga:1207390487284027502> 
@@ -82,8 +81,9 @@ Your CWL role also gives you access to the #war-discussion and #clan-cwl channel
 There will be additional reminders sent out for those who are yet to transfer. Please note that sometimes clans can be full due to uneven transfers, so don't be afraid to ping your clans CWL helpers if needed, namely one of these <:pray:1209861423963045928> 
 <@&1251809893690638396>  <@&1251810411314020423>  <@&1356447591952552077>  <@&1290637470093934644>  <@&1278824489316122765>  <@&1251810035554582578>  <@&1356441275309494464>  
 
-**Note**: You can join normal wars in addition to CWL! These wars will be run in a specific clan where there is no CWL going on, namely {war_specialist_role}. 
-Check out up to date information about these extra wars in <#1215398437504294932> (if you don't have access, you should get this self role by clicking the reaction on the message https://discord.com/channels/1063032179011096597/1368168775546830929/1368217288188366882 )
+**Note:** You can join normal wars in **{war_clan_name}** alongside CWL!
+
+Sign up and find all the details in <#1215398437504294932>.
 
 ### Let's get CWL rolling smoothly everyone <:letsgoooooo:1209861534080311386> <:hehe:1310735618367684751> <a:judoGigaLook:1310355325332754552>
 """

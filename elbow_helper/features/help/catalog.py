@@ -309,7 +309,7 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
         summary="Start the recruitment conversation with an applicant and include any remaining setup steps.",
         details=(
             "Starts the recruitment conversation in the applicant's ticket, asks them to read the rules, "
-            "and includes any steps for linking their accounts or choosing their age and region roles."
+            "and reminds them to link their accounts if needed."
         ),
         category=CAT_RECRUITMENT,
         visible_to=RECRUITERS | CORE,

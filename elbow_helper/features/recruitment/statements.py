@@ -43,7 +43,6 @@ CHECKUP_TEMPLATE = (
     "members <:giga:1207390487284027502>\n\n"
     "Before we continue, please make sure you have read <#{server_rules}>.\n\n"
     "{account_link_line}"
-    "{self_roles_line}"
     "{followup_question}\n\n"
     "After that, we'll have a few questions for you."
     "{additional_notes}"

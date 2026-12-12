@@ -17,17 +17,14 @@ from elbow_helper.infrastructure.discord.interactions import fail
 from elbow_helper.infrastructure.discord.interactions import warn
 from elbow_helper.configuration.channels import GET_STARTED_CHANNEL
 from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
-from elbow_helper.configuration.channels import SELF_ROLES
 from elbow_helper.configuration.channels import SERVER_RULES
 from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.clans import CLAN_INFO_BOARDS
-from elbow_helper.configuration.roles import AGE_ROLE_IDS
 from elbow_helper.configuration.roles import ALLIANCE_MEMBER_ROLE_ID
 from elbow_helper.configuration.roles import APPLICANT_ROLE_ID
 from elbow_helper.configuration.roles import CORE
 from elbow_helper.configuration.roles import LEAD
 from elbow_helper.configuration.roles import MEMBER_ROLE_ID
-from elbow_helper.configuration.roles import REGION_ROLE_IDS
 from elbow_helper.configuration.roles import RECRUITERS
 from elbow_helper.configuration.roles import TRIAL_ROLE_ID
 
@@ -250,22 +247,11 @@ class RecruitmentCommandMixin:
     def prepare_checkup(self, applicant: discord.Member, account_linked: bool,
                         channel: discord.TextChannel | None,
                         additional_notes: str | None = None) -> dict[str, object]:
-        has_age_role = self._member_has_any_role(applicant, AGE_ROLE_IDS)
-        has_region_role = self._member_has_any_role(applicant, REGION_ROLE_IDS)
-        has_required_self_roles = has_age_role and has_region_role
         account_link_line = ""
-        self_roles_line = ""
-        if not account_linked and not has_required_self_roles:
-            account_link_line = (
-                f"Also, please link all of your accounts in <#{GET_STARTED_CHANNEL}> "
-                f"and choose all of the relevant roles for you in <#{SELF_ROLES}>.\n"
-            )
-        elif not account_linked:
+        if not account_linked:
             account_link_line = f"Also, please link all of your accounts in <#{GET_STARTED_CHANNEL}>.\n"
-        elif not has_required_self_roles:
-            self_roles_line = f"Also, please choose all of the relevant roles for you in <#{SELF_ROLES}>.\n"
 
-        if account_linked and has_required_self_roles:
+        if account_linked:
             followup_question = "Once you've read them, what questions do you have about the rules or expectations?"
         else:
             followup_question = (
@@ -277,7 +263,6 @@ class RecruitmentCommandMixin:
             user_mention=applicant.mention,
             server_rules=SERVER_RULES,
             account_link_line=account_link_line,
-            self_roles_line=self_roles_line,
             followup_question=followup_question,
             additional_notes=additional_notes_block,
         )
@@ -285,8 +270,7 @@ class RecruitmentCommandMixin:
             return {"issue": "Run this command in a server text channel."}
         confirmation = (
             f"Recruitment conversation started with {applicant.display_name} in {channel.mention}.\n"
-            f"All Clash accounts linked: {'Yes' if account_linked else 'No'} • "
-            f"Age and region roles selected: {'Yes' if has_required_self_roles else 'No'}"
+            f"All Clash accounts linked: {'Yes' if account_linked else 'No'}"
         )
         return {"issue": None, "channel": channel, "message": message,
                 "confirmation": confirmation, "applicant_id": applicant.id}
