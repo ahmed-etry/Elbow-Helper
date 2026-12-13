@@ -361,7 +361,8 @@ def _role_category_levels(channel, guild, level):
 
 def source_access_levels(channel, guild, *, examination_queries=None):
     """Role-classified sources use semantic access; None means per-person."""
-    if getattr(channel, "id", None) == channel_ids.EXAMINATION_PANEL_THREAD:
+    # The board channel keeps the promotion level the old private panel had, whatever its overwrites.
+    if getattr(channel, "id", None) == channel_ids.EXAMINATION_AVAILABILITY_CHANNEL:
         return frozenset({"promotion"})
     original_id = getattr(channel, "id", None)
     verify_case = getattr(examination_queries, "is_promotion_case", None)
@@ -418,7 +419,7 @@ def source_access_levels(channel, guild, *, examination_queries=None):
     classified = {
         channel_ids.REC_ROOM: "recruitment", channel_ids.TRIAL_LIST: "recruitment",
         channel_ids.EXAMINATION_ROOM: "promotion",
-        channel_ids.EXAMINATION_PANEL_THREAD: "promotion",
+        channel_ids.EXAMINATION_AVAILABILITY_CHANNEL: "promotion",
         channel_ids.OVERSEEING_TERRACE: "lead_plus_or_core",
         **dict.fromkeys(channel_ids.CLAN_LEADERSHIP_CHANNELS.values(), "lead_plus_or_core"),
     }

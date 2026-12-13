@@ -23,6 +23,7 @@ WORKFLOW = "examination"
 RETRY_SECONDS = 60
 META_DEFAULTS = {
     "examiner_roster": dict, "panel_message_id": lambda: None,
+    "board_message_id": lambda: None,
     "deprecated_routing_messages": list, "timezone_preferences": dict,
 }
 # Kinds that happen once per case; the others repeat and are keyed by their time.

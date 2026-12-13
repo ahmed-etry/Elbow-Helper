@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from elbow_helper.configuration.channels import EXAMINATION_PANEL_THREAD
+from elbow_helper.configuration.channels import EXAMINATION_AVAILABILITY_CHANNEL
 from elbow_helper.domain.timezones import format_timezone_display
 from elbow_helper.features.examination.config import TH_COVERAGE_OPTIONS, TIMEZONE_SELECT_OPTIONS
 from elbow_helper.features.examination.panel import ExaminerProfileInputError
@@ -55,7 +55,7 @@ def examiner_profile_tools() -> tuple[RegisteredAgentTool, ...]:
         ),
         RegisteredAgentTool(AgentToolDefinition(
             name="read_examiner_roster",
-            description="Read a page of examiner profiles shown by the examiner panel.",
+            description="Read a page of examiner profiles behind the Examiner Availability board's View Roster button.",
             parameters={"type": "object", "properties": {
                 "offset": {"type": "integer", "minimum": 0},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 25},
@@ -71,7 +71,7 @@ def examiner_profile_tools() -> tuple[RegisteredAgentTool, ...]:
         ),
         RegisteredAgentTool(AgentToolDefinition(
             name="set_examiner_profile",
-            description="Use the Examiner Availability panel's controls to set the requester's Town Hall coverage, status, timezone or availability.",
+            description="Use the Examiner Availability board's My Profile controls to set the requester's Town Hall coverage, status, timezone or availability.",
             parameters=schema,
         ), prepare_examiner_profile, AgentCapabilityEffect.COMMAND, ActionClass.CHANGE,
             contract=CapabilityContract(
@@ -82,7 +82,7 @@ def examiner_profile_tools() -> tuple[RegisteredAgentTool, ...]:
         ),
         RegisteredAgentTool(AgentToolDefinition(
             name="leave_examiner_roster",
-            description="Use the Examiner Availability panel's Leave Roster action to remove the requester from the examiner roster.",
+            description="Use the Examiner Availability board's Leave Roster action to remove the requester from the examiner roster.",
             parameters={"type": "object", "properties": {}, "additionalProperties": False},
         ), prepare_examiner_leave, AgentCapabilityEffect.COMMAND, ActionClass.IRREVERSIBLE,
             contract=CapabilityContract(entity_fields=(), source_scope="request_context"),
@@ -119,12 +119,12 @@ async def _workflow(context: AgentRequestContext, *, post: bool = True):
     if workflow is None or (post and not workflow.can_edit_examiner_profile(context.member)):
         raise ActionRefused("That examiner profile isn't available.")
     if post:
-        channel = await resolve_channel(context, EXAMINATION_PANEL_THREAD)
+        channel = await resolve_channel(context, EXAMINATION_AVAILABILITY_CHANNEL)
         check_bot_post_access(channel, context.guild.me)
     else:
-        channel = await accessible_message_channel(context, EXAMINATION_PANEL_THREAD)
+        channel = await accessible_message_channel(context, EXAMINATION_AVAILABILITY_CHANNEL)
         if channel is None:
-            raise ActionRefused("That examiner panel is not accessible here.", cause="access_denied")
+            raise ActionRefused("That examiner availability board is not accessible here.", cause="access_denied")
         context.state.source_channels.add(channel.id)
     return workflow, channel
 

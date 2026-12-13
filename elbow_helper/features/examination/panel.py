@@ -1,10 +1,10 @@
-"""Examiner panel, roster, and matching logic."""
+"""Examiner availability board, profiles, roster, and matching logic."""
 
 from __future__ import annotations
 
 import copy
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import discord
 from elbow_helper.infrastructure.discord.pagination import ADAPTIVE_JUMP_THRESHOLD
@@ -13,13 +13,13 @@ from elbow_helper.infrastructure.discord.pagination import format_page_footer
 from elbow_helper.infrastructure.discord.pagination import LAST_PAGE_LABEL
 from elbow_helper.infrastructure.discord.pagination import NEXT_PAGE_LABEL
 from elbow_helper.infrastructure.discord.pagination import PREV_PAGE_LABEL
-from elbow_helper.infrastructure.discord.thread_discovery import fetch_thread
 from elbow_helper.infrastructure.discord.views import BaseErrorModal
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
 
-from elbow_helper.configuration.channels import EXAMINATION_PANEL_THREAD
+from elbow_helper.configuration.channels import EXAMINATION_AVAILABILITY_CHANNEL
 from elbow_helper.configuration.clans import CLAN_LEADERSHIP_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
+from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import EXAMINERS, LEAD
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX, DEFAULT_THUMBNAIL_URL
 from elbow_helper.domain.timezones import format_timezone_display
@@ -37,6 +37,37 @@ from .config import TH_COVERAGE_OPTIONS
 if TYPE_CHECKING:
     from .cog import Examination
 
+
+BOARD_AUTHOR = "Brown Elbow Clan Family"
+BOARD_TITLE = "Examiner Availability"
+BOARD_HINT = "Press **My Profile** to set your Town Halls and hours."
+HOURS_ERROR = ("Enter availability like `Daily 10:00-22:00`, `Mon-Fri 07:00-17:00`, "
+               "or `Sat-Sun 12:00-18:00`.")
+FIELD_LIMIT = 1024
+
+
+def format_town_halls(levels: Iterable[int]) -> str:
+    """Show Town Hall levels as ranges, such as `TH11-14, TH16`."""
+    values = sorted({int(level) for level in levels})
+    parts: List[str] = []
+    index = 0
+    while index < len(values):
+        end = index
+        while end + 1 < len(values) and values[end + 1] == values[end] + 1:
+            end += 1
+        if end - index >= 1:
+            parts.append(f"TH{values[index]}-{values[end]}")
+        else:
+            parts.append(f"TH{values[index]}")
+        index = end + 1
+    return ", ".join(parts)
+
+
+def local_hours(profile: Dict[str, Any]) -> List[str]:
+    """Each saved window without its timezone label, which the profile shows once."""
+    zone = str(profile.get("timezone") or "UTC")
+    windows = [part.strip() for part in str(profile.get("availability") or "").split("|") if part.strip()]
+    return [window[: -len(zone)].rstrip() if window.endswith(f" {zone}") else window for window in windows]
 
 
 class ExaminerProfileInputError(ValueError):
@@ -65,8 +96,13 @@ class ExaminationPanelMixin:
         }
 
     def examiner_roster_snapshot(self) -> tuple[Dict[str, Any], ...]:
-        """Read the roster shown by the panel's View Roster control."""
+        """Read the roster shown by the board's View Roster control: the board's examiners."""
         return tuple(copy.deepcopy(entry) for entry in self._get_roster_entries())
+
+    def _eligible_examiner_ids(self) -> Set[str]:
+        """Saved profiles of people who hold an examiner role in the server now."""
+        guild = self.bot.get_guild(GUILD_ID)
+        return {str(member.id) for member in self._collect_examiners(guild)} if guild else set()
 
     def prepare_examiner_profile_change(self, member: discord.Member,
                                         changes: Dict[str, Any]) -> Dict[str, Any]:
@@ -74,7 +110,7 @@ class ExaminationPanelMixin:
         allowed = {"th_levels", "status", "timezone", "availability"}
         if not changes or any(key not in allowed for key in changes):
             raise ValueError("Choose examiner profile settings to change.")
-        if "th_levels" in changes:
+        if "th_levels" in changes and changes["th_levels"] != self.examiner_profile_snapshot(member).get("th_levels"):
             levels = changes["th_levels"]
             valid_levels = {int(option.value) for option in TH_COVERAGE_OPTIONS}
             if (not isinstance(levels, list) or len(levels) > len(valid_levels)
@@ -88,14 +124,15 @@ class ExaminationPanelMixin:
         if "status" in changes and changes["status"] not in {"Active", "Away"}:
             raise ExaminerProfileInputError("Choose Active or Away.", field="status",
                                             choices=("Active", "Away"))
-        if "timezone" in changes and changes["timezone"] not in {
+        profile = self.examiner_profile_snapshot(member)
+        # A value that matches what is saved needs no check, so a saved fixed offset can be kept.
+        if "timezone" in changes and changes["timezone"] != profile.get("timezone") and changes["timezone"] not in {
                 option.value for option in TIMEZONE_SELECT_OPTIONS}:
             choices = tuple(option.value for option in TIMEZONE_SELECT_OPTIONS)
             raise ExaminerProfileInputError(
                 "Timezone is invalid. Choose one of: " + ", ".join(choices) + ".",
                 field="timezone", choices=choices,
             )
-        profile = self.examiner_profile_snapshot(member)
         if "availability" in changes:
             raw_availability = str(changes["availability"]).strip()
             canonical = _canonicalize_availability_text(
@@ -104,9 +141,7 @@ class ExaminationPanelMixin:
                 allow_input_timezone=False,
             ) if raw_availability else ""
             if raw_availability and not canonical:
-                raise ValueError(
-                    "Enter availability like `Daily 10:00-22:00`, "
-                    "`Mon-Fri 07:00-17:00`, or `Sat-Sun 12:00-18:00`.")
+                raise ValueError(HOURS_ERROR)
             changes = {**changes, "availability": canonical}
         profile.update(changes)
         self._refresh_examiner_profile(profile)
@@ -120,7 +155,7 @@ class ExaminationPanelMixin:
         profile.update({key: prepared[key] for key in ("name", "th_levels", "status", "timezone", "availability")})
         self._refresh_examiner_profile(profile, touched=True)
         self._save()
-        await self._post_panel()
+        await self.refresh_availability_board()
         return copy.deepcopy(profile)
 
     async def leave_examiner_roster(self, member: discord.Member) -> bool:
@@ -129,7 +164,7 @@ class ExaminationPanelMixin:
         if roster.pop(str(member.id), None) is None:
             return False
         self._save()
-        await self._post_panel()
+        await self.refresh_availability_board()
         return True
 
     def _collect_examiners(self, guild: discord.Guild) -> List[discord.Member]:
@@ -254,96 +289,92 @@ class ExaminationPanelMixin:
                 used_fallback = True
         return selected, used_fallback
 
-    async def _post_panel(self) -> None:
-        # Update or create the examiner panel message.
-        thread = await fetch_thread(self.bot, EXAMINATION_PANEL_THREAD)
-        if not thread:
+    async def refresh_availability_board(self) -> None:
+        """Bring the board up to date; a request made mid-refresh is folded into the running one."""
+        self._board_dirty = True
+        if self._board_lock.locked():
             return
-        if thread.archived:
-            if not await self.bot.publishing.edit_channel(thread, archived=False, reason="Update the examiner panel"):
-                return
-        entries = self._get_roster_entries()
-        total = len(entries)
-        active = sum(1 for entry in entries if entry.get("status") == "Active")
-        away = sum(1 for entry in entries if entry.get("status") == "Away")
-        complete = sum(1 for entry in entries if entry.get("profile_complete"))
-        missing_th_coverage = sum(1 for entry in entries if not entry.get("has_th_levels"))
-        missing_availability = sum(
-            1 for entry in entries if not entry.get("availability_raw")
-        )
-        invalid_availability = sum(
-            1
-            for entry in entries
-            if entry.get("availability_raw") and not entry.get("availability_valid")
-        )
-        latest_profile_update_ts: Optional[int] = None
-        for entry in entries:
-            updated_raw = entry.get("updated_at")
-            if not updated_raw:
-                continue
+        async with self._board_lock:
+            while self._board_dirty:
+                self._board_dirty = False
+                try:
+                    await self._publish_board()
+                except (discord.Forbidden, discord.HTTPException):
+                    self.logger.exception("Examiner availability board update failed")
+
+    async def _board_channel(self) -> Optional[discord.TextChannel]:
+        channel = self.bot.get_channel(EXAMINATION_AVAILABILITY_CHANNEL)
+        if channel is None:
             try:
-                updated_dt = datetime.fromisoformat(str(updated_raw).replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            ts = int(updated_dt.timestamp())
-            if latest_profile_update_ts is None or ts > latest_profile_update_ts:
-                latest_profile_update_ts = ts
-        embed = discord.Embed(
-            title="Examiner Panel",
-            description="Set your availability and status with the controls below.",
-            color=discord.Color(DEFAULT_EMBED_COLOR_HEX),
-            timestamp=datetime.now(timezone.utc),
-        )
-        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
-        examiner_count = "1 examiner" if total == 1 else f"{total} examiners"
-        embed.add_field(
-            name="Examiner Summary",
-            value=(
-                f"**{examiner_count}**\n"
-                f"Active: **{active}** • Away: **{away}**"
-            ),
-            inline=False,
-        )
-        incomplete = total - complete
-        if incomplete:
-            issue_lines = [f"Profiles needing updates: **{incomplete}**/{total if total else 0}"]
-            if missing_th_coverage:
-                issue_lines.append(f"Town Hall coverage missing: **{missing_th_coverage}**")
-            if missing_availability:
-                issue_lines.append(f"Availability missing: **{missing_availability}**")
-            if invalid_availability:
-                issue_lines.append(
-                    f"This availability couldn't be read: {invalid_availability}. "
-                    "Use a format like `Daily 10:00-22:00` or `Mon-Fri 07:00-17:00`."
-                )
-            embed.add_field(
-                name="Profiles Needing Updates",
-                value="\n".join(issue_lines),
-                inline=False,
-            )
-        msg_id = self.state.get("panel_message_id")
-        if msg_id:
+                channel = await self.bot.fetch_channel(EXAMINATION_AVAILABILITY_CHANNEL)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                self.logger.warning("Examiner availability channel unavailable: channel_id=%s",
+                                    EXAMINATION_AVAILABILITY_CHANNEL)
+                return None
+        return channel if isinstance(channel, discord.TextChannel) else None
+
+    async def _find_board_message(self, channel: discord.TextChannel) -> Optional[discord.Message]:
+        """The board already in the channel, or None when there is none. Other failures raise."""
+        message_id = self.state.get("board_message_id")
+        if message_id:
             try:
-                msg = await thread.fetch_message(msg_id)
-                result = await self.bot.publishing.edit_message(msg, embed=embed, view=self.panel_view)
-                if result:
-                    return
+                return await channel.fetch_message(message_id)
             except discord.NotFound:
-                self.logger.debug(
-                    "Examiner panel message missing; posting replacement: thread_id=%s message_id=%s",
-                    thread.id,
-                    msg_id,
-                )
-            except discord.Forbidden:
-                self.logger.warning(
-                    "Missing permissions updating examiner panel: thread_id=%s message_id=%s",
-                    thread.id,
-                    msg_id,
-                )
-            except discord.HTTPException:
-                self.logger.exception("Examiner panel message update failed: thread_id=%s", thread.id)
-        msg = await thread.send(embed=embed, view=self.panel_view)
-        self.state["panel_message_id"] = msg.id
+                pass
+        # Adopt a board whose saved id was lost, so a second one is never posted.
+        async for message in channel.history(limit=50):
+            if (message.author.id == self.bot.user.id
+                    and any(embed.title == BOARD_TITLE and embed.author.name == BOARD_AUTHOR
+                            for embed in message.embeds)):
+                self.state["board_message_id"] = message.id
+                self._save()
+                return message
+        return None
+
+    def _board_lines(self, guild: discord.Guild) -> Tuple[List[str], List[str]]:
+        roster = self._get_examiner_roster()
+        active: List[str] = []
+        away: List[str] = []
+        for member in sorted(self._collect_examiners(guild), key=lambda item: item.display_name.lower()):
+            profile = roster.get(str(member.id)) or {}
+            levels = format_town_halls(profile.get("th_levels") or []) or "No Town Halls"
+            line = f"{member.mention} `{levels}`"
+            target = away if self._normalize_examiner_status(profile.get("status")) == "Away" else active
+            target.append(line)
+        return active, away
+
+    @staticmethod
+    def _add_board_field(embed: discord.Embed, name: str, lines: List[str], empty: str) -> None:
+        chunks: List[str] = []
+        current = ""
+        for line in lines or [empty]:
+            if current and len(current) + len(line) + 1 > FIELD_LIMIT:
+                chunks.append(current)
+                current = ""
+            current = f"{current}\n{line}" if current else line
+        chunks.append(current)
+        for index, chunk in enumerate(chunks):
+            embed.add_field(name=name if index == 0 else "​", value=chunk, inline=False)
+
+    async def _publish_board(self) -> None:
+        channel = await self._board_channel()
+        if channel is None:
+            return
+        active, away = self._board_lines(channel.guild)
+        embed = discord.Embed(title=BOARD_TITLE, description=BOARD_HINT,
+                              color=discord.Color(DEFAULT_EMBED_COLOR_HEX))
+        embed.set_author(name=BOARD_AUTHOR, icon_url=DEFAULT_THUMBNAIL_URL)
+        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
+        self._add_board_field(embed, "🟢 Active", active, "No active examiners.")
+        if away:
+            self._add_board_field(embed, "💤 Away", away, "")
+        message = await self._find_board_message(channel)
+        if message is not None:
+            result = await self.bot.publishing.edit_message(message, embed=embed, view=self.panel_view)
+            if result or not isinstance(result.error, discord.NotFound):
+                return
+        message = await channel.send(embed=embed, view=self.panel_view)
+        self.state["board_message_id"] = message.id
         self._save()
 
     def _ensure_examiner_profile(self, member: discord.Member) -> Dict[str, Any]:
@@ -417,8 +448,13 @@ class ExaminationPanelMixin:
     def _get_roster_entries(self) -> List[Dict[str, Any]]:
         # Build a sorted roster list for pagination.
         roster = self._get_examiner_roster()
+        eligible = self._eligible_examiner_ids()
         entries: List[Dict[str, Any]] = []
-        for user_id, profile in roster.items():
+        for user_id, saved in roster.items():
+            if user_id not in eligible:
+                continue
+            # Reading never changes a saved profile.
+            profile = copy.deepcopy(saved)
             self._refresh_examiner_profile(profile)
             name = profile.get("name") or f"<@{user_id}>"
             ths = ", ".join(map(str, profile.get("th_levels") or [])) or "None"
@@ -468,15 +504,10 @@ class ExaminationPanelMixin:
         )
         embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
         for entry in page_entries:
+            # Every saved window is shown, not only the first.
             availability_text = entry.get("availability") or "Not set"
-            if availability_text != "Not set":
-                windows = [part.strip() for part in availability_text.split("|") if part.strip()]
-                if windows:
-                    availability_text = windows[0]
-                    if len(windows) > 1:
-                        availability_text = f"{availability_text} (+{len(windows) - 1} more)"
-            if len(availability_text) > 64:
-                availability_text = f"{availability_text[:61]}..."
+            if len(availability_text) > 600:
+                availability_text = f"{availability_text[:597]}..."
             embed.add_field(
                 name=entry["name"],
                 value=(
@@ -489,60 +520,232 @@ class ExaminationPanelMixin:
             )
         embed.set_footer(text=format_page_footer(safe_index + 1, total_pages))
         return embed
+
     def _has_exam_permissions(self, member: discord.Member) -> bool:
         return self._has_panel_permissions(member)
 
 
-class ExaminerAvailabilityModal(BaseErrorModal):
-    def __init__(self, cog: Examination):
-        super().__init__(title="Set Examiner Availability")
+class ExaminerHoursModal(BaseErrorModal):
+    """Local hours in the member's saved timezone, prefilled with what they have."""
+
+    def __init__(self, cog: Examination, profile_view: "ExaminerProfileView"):
+        super().__init__(title="Set Your Hours")
         self.cog = cog
-        self.availability = discord.ui.TextInput(
-            label="Availability",
-            placeholder="Examples: Daily 10:00-22:00 | Mon-Fri 07:00-17:00",
+        self.profile_view = profile_view
+        self.hours = discord.ui.TextInput(
+            label="Hours in your timezone",
+            style=discord.TextStyle.paragraph,
+            placeholder="Daily 10:00-22:00 | Sat-Sun 12:00-18:00",
+            default=" | ".join(profile_view.shown()[2]) or None,
             required=True,
-            max_length=120,
+            max_length=400,
         )
-        self.add_item(self.availability)
+        self.add_item(self.hours)
 
     async def on_submit(self, interaction: discord.Interaction):
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        if not self.cog._has_panel_permissions(interaction.user):
+        member = interaction.user
+        if not isinstance(member, discord.Member) or not self.cog._has_panel_permissions(member):
             await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
             return
-        if not self.availability.value.strip():
-            await interaction.response.send_message(
-                "Enter availability like "
-                "`Daily 10:00-22:00`, `Mon-Fri 07:00-17:00`, or `Sat-Sun 12:00-18:00`.",
-                ephemeral=True,
-            )
-            return
-        timezone_text = self.cog.examiner_profile_snapshot(interaction.user).get("timezone") or "UTC"
+        text = self.hours.value.strip()
+        zone = self.profile_view.shown()[1]
         try:
-            profile = await self.cog.change_examiner_profile(
-                interaction.user, {"availability": self.availability.value.strip()})
+            prepared = self.cog.prepare_examiner_profile_change(member, {"availability": text, "timezone": zone})
         except ValueError:
-            await interaction.response.send_message(
-                "Enter availability like "
-                "`Daily 10:00-22:00`, `Mon-Fri 07:00-17:00`, or `Sat-Sun 12:00-18:00`.",
-                ephemeral=True,
-            )
+            await interaction.response.send_message(HOURS_ERROR, ephemeral=True)
             return
-        canonical = profile["availability"]
-        await interaction.response.send_message(
-            "Your availability has been saved.\n"
-            f"Timezone: {format_timezone_display(str(timezone_text))}\n"
-            f"Availability: `{canonical}`",
-            ephemeral=True,
+        if not prepared.get("availability_valid"):
+            await interaction.response.send_message(HOURS_ERROR, ephemeral=True)
+            return
+        await interaction.response.defer()
+        await self.profile_view.commit(interaction, {"availability": text})
+
+
+class ExaminerProfileView(BaseTimeoutView):
+    """A member's own profile: shows it without saving, and each control saves one change."""
+
+    def __init__(self, cog: Examination, member: discord.Member):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.member = member
+        self.leaving = False
+        self.left = False
+        # First setup stays here until every choice is made, then saves once.
+        self.draft: Dict[str, Any] = {"th_levels": [], "timezone": None, "availability": ""}
+        self.reload()
+
+    def shown(self) -> Tuple[List[int], Optional[str], List[str]]:
+        """Town Halls, timezone (None until chosen) and local hours, saved or drafted."""
+        source = self.profile if self.exists else self.draft
+        levels = [int(value) for value in source.get("th_levels") or []]
+        zone = (str(source.get("timezone") or "UTC") if self.exists else source.get("timezone"))
+        return levels, zone, local_hours({"timezone": zone or "UTC", "availability": source.get("availability")})
+
+    def reload(self) -> None:
+        self.exists = self.cog.has_examiner_profile(self.member)
+        self.profile = self.cog.examiner_profile_snapshot(self.member)
+        levels, zone_choice, _ = self.shown()
+        zone = zone_choice or "UTC"
+        self.zone_chosen = zone_choice is not None
+        self.clear_items()
+        if self.left:
+            return
+        if self.leaving:
+            keep = discord.ui.Button(label="Keep Profile", style=discord.ButtonStyle.secondary)
+            keep.callback = self._keep
+            leave = discord.ui.Button(label="Leave Roster", style=discord.ButtonStyle.danger)
+            leave.callback = self._confirm_leave
+            self.add_item(keep)
+            self.add_item(leave)
+            return
+        chosen = set(levels)
+        th_select = discord.ui.Select(
+            placeholder="Town Halls you can examine", min_values=1, max_values=len(TH_COVERAGE_OPTIONS),
+            options=[discord.SelectOption(label=option.label, value=option.value,
+                                          default=int(option.value) in chosen)
+                     for option in TH_COVERAGE_OPTIONS],
+            row=0,
         )
+        th_select.callback = self._pick_town_halls
+        options = [discord.SelectOption(label=option.label, value=option.value, description=option.description,
+                                        default=self.zone_chosen and option.value == zone)
+                   for option in TIMEZONE_SELECT_OPTIONS]
+        if self.zone_chosen and zone not in {option.value for option in options}:
+            # A saved timezone outside the menu, such as a fixed UTC offset, stays selected.
+            options = [discord.SelectOption(label=format_timezone_display(zone)[:100], value=zone,
+                                            default=True), *options[:24]]
+        zone_select = discord.ui.Select(placeholder="Your timezone", min_values=1, max_values=1,
+                                        options=options, row=1)
+        zone_select.callback = self._pick_timezone
+        self.add_item(th_select)
+        self.add_item(zone_select)
+        hours = discord.ui.Button(label="Set Hours", style=discord.ButtonStyle.primary,
+                                  disabled=not self.zone_chosen, row=2)
+        hours.callback = self._open_hours
+        self.add_item(hours)
+        if self.exists:
+            away = self.cog._normalize_examiner_status(self.profile.get("status")) == "Away"
+            status = discord.ui.Button(label="Set Active" if away else "Set Away",
+                                       style=discord.ButtonStyle.secondary, row=2)
+            status.callback = self._toggle_status
+            self.add_item(status)
+            leave = discord.ui.Button(label="Leave Roster", style=discord.ButtonStyle.secondary, row=2)
+            leave.callback = self._ask_leave
+            self.add_item(leave)
+
+    def embed(self) -> discord.Embed:
+        embed = discord.Embed(title="Your Examiner Profile", color=discord.Color(DEFAULT_EMBED_COLOR_HEX))
+        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
+        if self.left:
+            embed.description = "You left the examiner roster."
+            return embed
+        if self.leaving:
+            embed.description = "Leave the examiner roster? Your Town Halls and hours are deleted."
+            return embed
+        levels, zone, hours = self.shown()
+        if self.exists:
+            embed.add_field(name="Status", value=self.cog._normalize_examiner_status(self.profile.get("status")),
+                            inline=False)
+        embed.add_field(name="Town Halls", value=format_town_halls(levels) or "Not set", inline=False)
+        embed.add_field(name="Timezone", value=format_timezone_display(zone) if zone else "Not set", inline=False)
+        embed.add_field(name="Hours", value="\n".join(hours) or "Not set", inline=False)
+        hours_ok = bool(hours) and (self.profile.get("availability_valid") if self.exists else True)
+        if not levels:
+            step = "Pick the Town Halls you can examine."
+        elif zone is None:
+            step = "Pick your timezone."
+        elif not hours_ok:
+            step = ("Press Set Hours. Your saved hours couldn't be read." if hours
+                    else "Press Set Hours to enter when you're free.")
+        else:
+            step = ""
+        if step:
+            embed.add_field(name="Next Step", value=step, inline=False)
+            if not self.exists:
+                embed.description = "Your profile saves once all three are set."
+        else:
+            embed.description = "Your profile is saved."
+        return embed
+
+    async def _guard(self, interaction: discord.Interaction) -> Optional[discord.Member]:
+        member = interaction.user
+        if not isinstance(member, discord.Member):
+            await interaction.response.send_message(
+                "I couldn't load your member details. Please try again.", ephemeral=True)
+            return None
+        if not self.cog._has_panel_permissions(member):
+            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
+            return None
+        self.member = member
+        return member
+
+    async def _show(self, interaction: discord.Interaction) -> None:
+        self.reload()
+        await interaction.edit_original_response(embed=self.embed(), view=self)
+
+    async def commit(self, interaction: discord.Interaction, changes: Dict[str, Any]) -> None:
+        """Save a change at once for a saved profile; keep it in the draft until a first setup is complete."""
+        try:
+            if self.exists:
+                await self.cog.change_examiner_profile(self.member, changes)
+            else:
+                self.draft.update(changes)
+                levels, zone, _ = self.shown()
+                if levels and zone is not None and str(self.draft.get("availability") or "").strip():
+                    await self.cog.change_examiner_profile(self.member, {
+                        "th_levels": levels, "timezone": zone, "availability": self.draft["availability"]})
+        except ValueError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+        await self._show(interaction)
+
+    async def _change(self, interaction: discord.Interaction, changes: Dict[str, Any]) -> None:
+        if await self._guard(interaction) is None:
+            return
+        await interaction.response.defer()
+        await self.commit(interaction, changes)
+
+    async def _pick_town_halls(self, interaction: discord.Interaction) -> None:
+        values = interaction.data.get("values") or []
+        await self._change(interaction, {"th_levels": sorted({int(value) for value in values})})
+
+    async def _pick_timezone(self, interaction: discord.Interaction) -> None:
+        values = interaction.data.get("values") or []
+        await self._change(interaction, {"timezone": values[0]})
+
+    async def _toggle_status(self, interaction: discord.Interaction) -> None:
+        away = self.cog._normalize_examiner_status(self.profile.get("status")) == "Away"
+        await self._change(interaction, {"status": "Active" if away else "Away"})
+
+    async def _open_hours(self, interaction: discord.Interaction) -> None:
+        if await self._guard(interaction) is None:
+            return
+        await interaction.response.send_modal(ExaminerHoursModal(self.cog, self))
+
+    async def _ask_leave(self, interaction: discord.Interaction) -> None:
+        if await self._guard(interaction) is None:
+            return
+        self.leaving = True
+        self.reload()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    async def _keep(self, interaction: discord.Interaction) -> None:
+        self.leaving = False
+        self.reload()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    async def _confirm_leave(self, interaction: discord.Interaction) -> None:
+        if await self._guard(interaction) is None:
+            return
+        await interaction.response.defer()
+        await self.cog.leave_examiner_roster(self.member)
+        self.leaving = False
+        self.left = True
+        await self._show(interaction)
 
 
 class ExaminerPanelView(BaseTimeoutView):
+    """The board's two buttons: a personal profile and the private roster."""
+
     def __init__(self, cog: Examination):
         super().__init__(timeout=None)
         self.cog = cog
@@ -552,142 +755,23 @@ class ExaminerPanelView(BaseTimeoutView):
             return False
         return self.cog._has_panel_permissions(interaction.user)
 
-    @discord.ui.select(
-        placeholder="Set Town Hall coverage",
-        custom_id="exam_panel_th_select",
-        min_values=1,
-        max_values=len(TH_COVERAGE_OPTIONS),
-        row=0,
-        options=TH_COVERAGE_OPTIONS,
-    )
-    async def th_select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        if not self._check(interaction):
-            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
-            return
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        levels = sorted({int(value) for value in select.values})
-        await self.cog.change_examiner_profile(interaction.user, {"th_levels": levels})
-        await interaction.response.send_message("Your Town Hall coverage has been updated.", ephemeral=True)
-
-    @discord.ui.select(
-        placeholder="Set status",
-        custom_id="exam_panel_status_select",
-        min_values=1,
-        max_values=1,
-        row=1,
-        options=[
-            discord.SelectOption(label="Active", value="Active"),
-            discord.SelectOption(label="Away", value="Away"),
-        ],
-    )
-    async def status_select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        if not self._check(interaction):
-            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
-            return
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        await self.cog.change_examiner_profile(interaction.user, {"status": select.values[0]})
-        await interaction.response.send_message("Your examiner status has been updated.", ephemeral=True)
-
-    @discord.ui.select(
-        placeholder="Set timezone",
-        custom_id="exam_panel_timezone_select",
-        min_values=1,
-        max_values=1,
-        row=2,
-        options=TIMEZONE_SELECT_OPTIONS,
-    )
-    async def timezone_select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        if not self._check(interaction):
-            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
-            return
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        await self.cog.change_examiner_profile(interaction.user, {"timezone": select.values[0]})
-        await interaction.response.send_message("Your timezone has been updated.", ephemeral=True)
-
-    @discord.ui.button(
-        label="Set Availability",
-        style=discord.ButtonStyle.secondary,
-        custom_id="exam_panel_set_availability",
-        row=3,
-    )
-    async def set_availability(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not self._check(interaction):
-            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
-            return
-        await interaction.response.send_modal(ExaminerAvailabilityModal(self.cog))
-
     @discord.ui.button(
         label="My Profile",
-        style=discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.primary,
         custom_id="exam_panel_view_profile",
-        row=3,
     )
     async def view_profile(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._check(interaction):
             await interaction.response.send_message("You don't have permission to view this.", ephemeral=True)
             return
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        profile = self.cog._ensure_examiner_profile(interaction.user)
-        levels = ", ".join(map(str, profile.get("th_levels") or [])) or "Not set"
-        availability = profile.get("availability") or "Not set"
-        status = self.cog._normalize_examiner_status(profile.get("status"))
-        timezone_text = profile.get("timezone") or "UTC"
-        embed = discord.Embed(
-            title="Your Examiner Profile",
-            color=discord.Color(DEFAULT_EMBED_COLOR_HEX),
-            timestamp=datetime.now(timezone.utc),
-        )
-        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
-        embed.add_field(name="Town Hall Coverage", value=levels, inline=False)
-        embed.add_field(name="Timezone", value=format_timezone_display(str(timezone_text)), inline=False)
-        embed.add_field(name="Availability", value=_format_availability_display(availability), inline=False)
-        embed.add_field(name="Status", value=status, inline=False)
-        missing_fields: list[str] = []
-        if not profile.get("th_levels"):
-            missing_fields.append("TH coverage")
-        if not timezone_text:
-            missing_fields.append("timezone")
-        if not profile.get("availability_valid"):
-            missing_fields.append("availability")
-        readiness_lines = [
-            f"Availability: {'Valid' if profile.get('availability_valid') else 'Needs update'}",
-            f"Profile: {'Complete' if profile.get('profile_complete') else 'Incomplete'}",
-        ]
-        if missing_fields:
-            readiness_lines.append("")
-            readiness_lines.append(f"Missing: {', '.join(missing_fields)}.")
-        embed.add_field(
-            name="Profile Status",
-            value="\n".join(readiness_lines),
-            inline=False,
-        )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        view = ExaminerProfileView(self.cog, interaction.user)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        view.bind_message(await interaction.original_response())
 
     @discord.ui.button(
         label="View Roster",
         style=discord.ButtonStyle.secondary,
         custom_id="exam_panel_roster",
-        row=3,
     )
     async def roster(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._check(interaction):
@@ -715,27 +799,6 @@ class ExaminerPanelView(BaseTimeoutView):
         except discord.NotFound:
             # Expired interaction token / stale button click.
             return
-
-    @discord.ui.button(
-        label="Leave Roster",
-        style=discord.ButtonStyle.secondary,
-        custom_id="exam_panel_remove_self",
-        row=4,
-    )
-    async def remove_self(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not self._check(interaction):
-            await interaction.response.send_message("You don't have permission to edit this.", ephemeral=True)
-            return
-        if not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message(
-                "I couldn't load your member details. Please try again.",
-                ephemeral=True,
-            )
-            return
-        if await self.cog.leave_examiner_roster(interaction.user):
-            await interaction.response.send_message("You have been removed from the examiner roster.", ephemeral=True)
-            return
-        await interaction.response.send_message("You aren't on the examiner roster.", ephemeral=True)
 
 
 class ExaminerRosterView(BaseTimeoutView):

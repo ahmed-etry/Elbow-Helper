@@ -15,6 +15,7 @@ from elbow_helper.core.background import start_resilient_loop, start_tracked_tas
 from elbow_helper.infrastructure.discord.channel_ordering import reorder_ticket_channels
 
 from elbow_helper.configuration.channels import EXAMINATION_TICKET_CATEGORY
+from elbow_helper.configuration.roles import EXAMINERS
 
 from .availability import AvailabilityPromptView
 from .availability import ExaminationAvailabilityMixin
@@ -55,6 +56,8 @@ class Examination(
         self._followup_task: Optional[asyncio.Task] = None
         self._scan_task: Optional[asyncio.Task] = None
         self.panel_view = ExaminerPanelView(self)
+        self._board_lock = asyncio.Lock()
+        self._board_dirty = False
         self._promo_intake_view_registered = False
         self._availability_view_registered = False
         self._availability_prompt_inflight: Set[int] = set()
@@ -403,6 +406,22 @@ class Examination(
         except (discord.Forbidden, discord.HTTPException, RuntimeError, TypeError, ValueError):
             self.logger.exception("Promotion route control reconciliation failed during on_ready")
         try:
-            await self._post_panel()
-        except (discord.Forbidden, discord.HTTPException, RuntimeError):
-            self.logger.exception("Examiner panel initialization failed during on_ready")
+            await self.refresh_availability_board()
+        except RuntimeError:
+            self.logger.exception("Examiner availability board initialization failed during on_ready")
+
+    def _refresh_board_in_background(self) -> None:
+        self._start_background_task(self.refresh_availability_board(), name="examiner-availability-board")
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        # Gaining or losing an examiner role adds or removes a saved profile from the board.
+        if not self.has_examiner_profile(after):
+            return
+        if bool(EXAMINERS & {role.id for role in before.roles}) != bool(EXAMINERS & {role.id for role in after.roles}):
+            self._refresh_board_in_background()
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member) -> None:
+        if self.has_examiner_profile(member):
+            self._refresh_board_in_background()
