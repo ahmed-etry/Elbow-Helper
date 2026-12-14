@@ -19,6 +19,8 @@ KINDS = {
     "cwl_season": frozenset(),
     "transfers": frozenset({"transfer_requested", "transfer_cancelled", "transfer_expired", "transfer_completed",
                             "queue_cleared", "voided"}),
+    # Saved state for leadership and internship follow-ups; records no events.
+    "development": frozenset(),
     "support": frozenset({"ticket_opened", "ticket_closed", "ticket_reopened", "ticket_deleted", "voided"}),
     "hibernation": frozenset({"hibernated", "reactivated", "voided"}),
     "recruitment": frozenset({"trial_started", "trial_ended", "trial_followup_resolved", "accepted",

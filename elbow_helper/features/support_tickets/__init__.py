@@ -2,6 +2,7 @@ from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 
 from .ai import SupportWelcomeService
 from .cog import SupportActions
+from .guidance import ApplicationNoticeButton, IntroView, OpenApplicationButton
 from .queries import SupportTicketQueries
 
 __all__ = ["SupportTicketQueries", "setup"]
@@ -12,4 +13,7 @@ async def setup(bot):
     await bot.add_cog(cog)
     bot.add_view(cog.build_close_view())
     bot.add_view(cog.build_confirm_view())
+    bot.add_view(IntroView(cog))
+    bot.add_dynamic_items(OpenApplicationButton)
+    bot.add_dynamic_items(ApplicationNoticeButton)
     bot.add_view(TranscriptLinkPromptView("support_transcript_link"))

@@ -130,6 +130,19 @@ class EventsStore:
                     state = {key: row for key, row in state.items()
                              if row.get("owner") != discord_id
                              and str(row.get("created_by")) != str(discord_id)}
+                elif workflow == "development":
+                    state = {key: row for key, row in state.items() if row.get("applicant") != discord_id}
+                    for row in state.values():
+                        handled = row.get("handler") == discord_id
+                        proposed = row.get("proposed_by") == discord_id
+                        if handled or proposed:
+                            row["rev"] = row.get("rev", 0) + 1
+                        if handled:
+                            row.update(handler=0, due=0, reminded=0, release_at=0, assessment="", reason="")
+                            if row.get("stage") == "claimed":
+                                row["stage"] = "open"
+                        if proposed:
+                            row["proposed_by"] = 0
                 elif workflow == "hibernation":
                     state.pop(str(discord_id), None)
                     state.get("_fallback_threads", {}).pop(str(discord_id), None)
