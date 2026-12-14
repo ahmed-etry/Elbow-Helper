@@ -123,7 +123,7 @@ def _co_room_invitation_text(rows: list[dict], waiting: str, mention_prefix: str
             continue
         if kind == LEADERSHIP and stage == "open":
             sentence = f"<@{row['applicant']}> applied to join leadership."
-            guidance = "What do we think? Who can talk to them?"
+            guidance = "Who can follow up?"
         elif kind == CWL and stage == "open":
             sentence = f"<@{row['applicant']}> applied to become a CWL Helper."
             guidance = "Who can follow up?"
