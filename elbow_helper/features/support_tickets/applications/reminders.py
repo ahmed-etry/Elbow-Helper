@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 
@@ -31,6 +32,7 @@ from .access import (
     _needs_ticket,
     _owner_can_write,
 )
+from .invitations import invitation_ids, save_invitation_ids, waiting_summaries
 from .presentation import BRAND, NO_MENTIONS, _embed, _field, _long, _notice, _wrap
 from .roles import APPROVERS, CWL, _ids, helpers
 from .views import IntroView, ListView, _application_dm_view, _application_notice_view
@@ -41,6 +43,7 @@ DAY = 86400
 ESCALATE_AFTER = 2 * DAY
 ALERT_GAP = 5 * DAY
 TICK_SECONDS = 300
+INVITATION_FIELD = "Waiting for help"
 
 
 class ApplicationReminderMixin:
@@ -81,42 +84,38 @@ class ApplicationReminderMixin:
     async def _sync_notice(self, row: dict, repost: bool = False) -> dict:
         spec = _notice(row)
         changed = False
-        sent = None
         if row["notice"] and (spec is None or repost):
             await self._delete_notice(row["notice"])
             row, changed = {**row, "notice": 0}, True
-        if spec is not None and not row["notice"]:
+        if spec is not None:
             room, text, roles, label = spec
             channel = self.bot.get_channel(room)
             if isinstance(channel, discord.TextChannel) and channel.guild.me and _can_post(channel, channel.guild.me):
-                users = self._day7_targets(channel.guild, row) if (
+                users = self._day7_targets(channel.guild, row) if repost and (
                     row["kind"] in CASE_KINDS and room == CO_ROOM_CHANNEL
                     and row["stage"] in ("open", "intern", "candidate") and row["reminded"]
                 ) else []
-                mentions = " ".join([*(f"<@&{role}>" for role in roles), *(f"<@{user}>" for user in users)])
-                allowed = discord.AllowedMentions(
-                    roles=[discord.Object(id=role) for role in roles],
-                    users=[discord.Object(id=user) for user in users],
-                )
-                try:
-                    sent = await channel.send(
-                        f"{mentions} {text}".strip(), view=ListView(self, label), allowed_mentions=allowed,
-                    )
-                    row, changed = {**row, "notice": sent.id}, True
-                except discord.HTTPException:
-                    LOGGER.warning("Could not post a notice in %s", room, exc_info=True)
+                if repost and (roles or users):
+                    queue = getattr(self, "_pending_invitation_pings", None)
+                    if queue is None:
+                        queue = self._pending_invitation_pings = {}
+                    entry = queue.setdefault(room, {"roles": set(), "users": set()})
+                    entry["roles"].update(roles)
+                    entry["users"].update(users)
+                if row["notice"]:
+                    await self._delete_notice(row["notice"])
+                    row, changed = {**row, "notice": 0}, True
         if changed:
-            try:
-                await self.development.save(row, expected_rev=row["rev"])
-            except ValueError:
-                if sent is not None:
-                    await self._delete_notice(sent.id)
-                raise
+            await self.development.save(row, expected_rev=row["rev"])
+        await self._invitation_changed()
         return row
 
     async def _ensure_intro(
         self, room: int, embed: discord.Embed, view: discord.ui.View, old_titles: tuple[str, ...] = (),
     ) -> None:
+        waiting = getattr(self, "_waiting_summaries", {}).get(room)
+        if waiting:
+            _field(embed, INVITATION_FIELD, waiting)
         channel = self.bot.get_channel(room)
         me = channel.guild.me if isinstance(channel, discord.TextChannel) else None
         if me is None or not _can_post(channel, me):
@@ -131,11 +130,15 @@ class ApplicationReminderMixin:
 
         def shape(item):
             return item.title, item.description, [(field.name, field.value) for field in item.fields]
-        found, pinned = None, False
-        async for message in channel.pins(limit=50):
-            if ours(message):
-                found, pinned = message, True
-                break
+        cache = getattr(self, "_intro_posts", None)
+        if cache is None:
+            cache = self._intro_posts = {}
+        found, pinned = cache.get(room), room in cache
+        if found is None:
+            async for message in channel.pins(limit=50):
+                if ours(message):
+                    found, pinned = message, True
+                    break
         if found is None:
             async for message in channel.history(limit=50):
                 if ours(message):
@@ -144,7 +147,7 @@ class ApplicationReminderMixin:
         if found is None:
             found = await channel.send(embed=embed, view=view, allowed_mentions=NO_MENTIONS)
         elif shape(found.embeds[0]) != shape(embed):
-            await found.edit(embed=embed, view=view)
+            found = await found.edit(embed=embed, view=view)
         if not pinned:
             try:
                 await found.pin()
@@ -158,6 +161,113 @@ class ApplicationReminderMixin:
             urls[room] = found.jump_url
         else:
             urls.pop(room, None)
+        cache = getattr(self, "_intro_posts", None)
+        if cache is None:
+            cache = self._intro_posts = {}
+        cache[room] = found
+
+    async def _reconcile_invitations(self, *, refresh: bool = False) -> None:
+        rows = await self.development.list()
+        if not getattr(self, "_invitation_migrated", False):
+            for row in rows:
+                if not row.get("notice") or _notice(row) is None:
+                    continue
+                await self._delete_notice(row["notice"])
+                updated = {**row, "notice": 0, "rev": row["rev"] + 1}
+                await self.development.save(updated, expected_rev=row["rev"])
+            self._invitation_migrated = True
+            rows = await self.development.list()
+        self._waiting_summaries = waiting_summaries(rows)
+        room_messages = await invitation_ids(self.bot.workflow_events)
+        original_room_messages = dict(room_messages)
+        pings = getattr(self, "_pending_invitation_pings", {})
+        cache = getattr(self, "_room_invitation_posts", None)
+        if cache is None:
+            cache = self._room_invitation_posts = {}
+        labels = {
+            TOWN_SQUARE_CHANNEL: "Internships",
+            CO_ROOM_CHANNEL: "Applications",
+            SENATE_CHANNEL: "Reviews",
+        }
+        for room, waiting in self._waiting_summaries.items():
+            try:
+                channel = self.bot.get_channel(room)
+                if not isinstance(channel, discord.TextChannel):
+                    continue
+                message_id = room_messages.get(str(room))
+                message = cache.get(room)
+                if message is None and message_id:
+                    try:
+                        message = await channel.fetch_message(message_id)
+                    except discord.NotFound:
+                        room_messages.pop(str(room), None)
+                if not waiting:
+                    if message is not None:
+                        try:
+                            await message.delete()
+                        except discord.NotFound:
+                            pass
+                    room_messages.pop(str(room), None)
+                    cache.pop(room, None)
+                    pings.pop(room, None)
+                    continue
+
+                entry = pings.get(room, {"roles": set(), "users": set()})
+                has_pings = bool(entry["roles"] or entry["users"])
+                replace = message is None or has_pings
+                if not replace and refresh and time.time() - discord.utils.snowflake_time(message.id).timestamp() >= DAY:
+                    newer = [item async for item in channel.history(
+                        limit=20, after=discord.Object(id=message.id), oldest_first=False,
+                    )]
+                    replace = replace or len(newer) >= 20
+
+                if replace:
+                    mentions = " ".join([*(f"<@&{role}>" for role in sorted(entry["roles"])),
+                                         *(f"<@{user}>" for user in sorted(entry["users"]))])
+                    allowed = discord.AllowedMentions(
+                        roles=[discord.Object(id=role) for role in entry["roles"]],
+                        users=[discord.Object(id=user) for user in entry["users"]],
+                    ) if has_pings else NO_MENTIONS
+                    replacement = await channel.send(
+                        (mentions + "\n" + waiting).strip(), view=ListView(self, labels[room]),
+                        allowed_mentions=allowed,
+                    )
+                    pings.pop(room, None)
+                    room_messages[str(room)] = replacement.id
+                    cache[room] = replacement
+                    if message is not None:
+                        try:
+                            await message.delete()
+                        except discord.NotFound:
+                            pass
+                else:
+                    content = message.content
+                    stale_summary = content != waiting and not content.endswith("\n" + waiting)
+                    if stale_summary:
+                        message = await message.edit(
+                            content=waiting, view=ListView(self, labels[room]), allowed_mentions=NO_MENTIONS,
+                        )
+                    cache[room] = message
+                    if room_messages.get(str(room)) != message.id:
+                        room_messages[str(room)] = message.id
+            except discord.HTTPException:
+                LOGGER.warning("Could not update application invitations in %s", room, exc_info=True)
+        if room_messages != original_room_messages:
+            await save_invitation_ids(self.bot.workflow_events, room_messages)
+        specs = getattr(self, "_intro_specs", {})
+        for room, (embed, view, titles) in specs.items():
+            try:
+                await self._ensure_intro(room, copy.deepcopy(embed), view, titles)
+            except discord.HTTPException:
+                LOGGER.warning("Could not refresh the intro in %s", room, exc_info=True)
+
+    async def _invitation_changed(self) -> None:
+        if getattr(self, "_invitation_batch", False) or not getattr(self, "_intro_specs", None):
+            return
+        try:
+            await self._reconcile_invitations()
+        except discord.HTTPException:
+            LOGGER.warning("Could not update application invitations", exc_info=True)
 
     async def dev_run(self) -> None:
         await self.bot.wait_until_ready()
@@ -182,29 +292,36 @@ class ApplicationReminderMixin:
         senate = _embed("Leadership Reviews", "Press **Reviews** to see who’s waiting for a decision.", crest=False)
         _field(senate, "Candidacy", _long("📋", "Check the responsibilities, roles and first check-in.", blank))
         _field(senate, "Appointment", _long("🔑", "Read the assessment and check the roles before confirming.", blank))
-        for room, embed, view, old_titles in (
-            (TOWN_SQUARE_CHANNEL, town, IntroView(self), ("Internships",)),
-            (CO_ROOM_CHANNEL, reviews, ListView(self, "Applications"), ("Leadership Applications", "Co Room")),
-            (SENATE_CHANNEL, senate, ListView(self, "Reviews"), ()),
-        ):
-            try:
-                await self._ensure_intro(room, embed, view, old_titles)
-            except discord.HTTPException:
-                LOGGER.warning("Could not set up the intro message in %s", room, exc_info=True)
+        self._intro_specs = {
+            TOWN_SQUARE_CHANNEL: (town, IntroView(self), ("Internships",)),
+            CO_ROOM_CHANNEL: (reviews, ListView(self, "Applications"), ("Leadership Applications", "Co Room")),
+            SENATE_CHANNEL: (senate, ListView(self, "Reviews"), ()),
+        }
         while True:
             try:
                 rows = await self.development.list()
             except Exception:
                 LOGGER.warning("Could not load follow-ups", exc_info=True)
                 rows = []
-            for row in rows:
-                try:
-                    async with self._dev_lock:
-                        current = await self._row(row["key"])
-                        if current is not None:
-                            await self._tick(current, int(time.time()))
-                except Exception:
-                    LOGGER.warning("Follow-up check failed for %s", row["key"], exc_info=True)
+            try:
+                async with self._dev_lock:
+                    self._invitation_batch = True
+                    try:
+                        for row in rows:
+                            try:
+                                current = await self._row(row["key"])
+                                if current is not None:
+                                    await self._tick(current, int(time.time()))
+                            except Exception:
+                                LOGGER.warning("Follow-up check failed for %s", row["key"], exc_info=True)
+                    finally:
+                        self._invitation_batch = False
+                    try:
+                        await self._reconcile_invitations(refresh=True)
+                    except discord.HTTPException:
+                        LOGGER.warning("Could not update application invitations", exc_info=True)
+            except Exception:
+                LOGGER.warning("Follow-up batch failed", exc_info=True)
             await asyncio.sleep(TICK_SECONDS)
 
     async def _member(self, guild: discord.Guild, user_id: int) -> discord.Member | None:
@@ -366,8 +483,6 @@ class ApplicationReminderMixin:
                     due=now + ALERT_GAP if row["reminded"] == 0 else 0,
                 )
                 return
-        if not row["notice"]:
-            await self._sync_notice(row)
 
     async def _dm(self, user_id: int, text: str, application: dict | None = None) -> bool:
         user = self.bot.get_user(user_id)

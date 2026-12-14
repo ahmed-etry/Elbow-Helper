@@ -143,6 +143,9 @@ class EventsStore:
                                 row["stage"] = "open"
                         if proposed:
                             row["proposed_by"] = 0
+                elif workflow == "application_invitations":
+                    # State contains only room and message identifiers.
+                    pass
                 elif workflow == "hibernation":
                     state.pop(str(discord_id), None)
                     state.get("_fallback_threads", {}).pop(str(discord_id), None)

@@ -79,7 +79,8 @@ class ApplicationIntakeMixin:
             "notice": 0, "reminded": 0, "rev": 0,
         }
         await self.development.save(row)
-        return await self._sync_notice(row)
+        row = await self._sync_notice(row)
+        return row
 
     async def _row(self, key: str) -> dict | None:
         return next((row for row in await self.development.list() if row["key"] == key), None)
@@ -87,9 +88,11 @@ class ApplicationIntakeMixin:
     async def _commit(self, row: dict, repost: bool = False, **changes) -> dict:
         new = {**row, **changes, "rev": row["rev"] + 1}
         await self.development.save(new, expected_rev=row["rev"])
-        return await self._sync_notice(new, repost)
+        new = await self._sync_notice(new, repost)
+        return new
 
     async def _close(self, row: dict) -> None:
         await self.development.drop(row["key"])
         if row["notice"]:
             await self._delete_notice(row["notice"])
+        await self._invitation_changed()
