@@ -32,7 +32,7 @@ from .access import (
     _needs_ticket,
     _owner_can_write,
 )
-from .invitations import invitation_ids, save_invitation_ids, waiting_summaries
+from .invitations import invitation_ids, invitation_text, save_invitation_ids, waiting_summaries
 from .presentation import BRAND, NO_MENTIONS, _embed, _field, _long, _notice, _wrap
 from .roles import APPROVERS, CWL, _ids, helpers
 from .views import IntroView, ListView, _application_dm_view, _application_notice_view
@@ -211,6 +211,8 @@ class ApplicationReminderMixin:
                     cache.pop(room, None)
                     pings.pop(room, None)
                     continue
+
+                waiting = invitation_text(rows, room, waiting)
 
                 entry = pings.get(room, {"roles": set(), "users": set()})
                 has_pings = bool(entry["roles"] or entry["users"])
