@@ -8,17 +8,17 @@ from discord.ext import commands
 from elbow_helper.configuration.channels import SUPPORT_TICKET_CATEGORY
 
 from .ai import SupportWelcomeService
+from .applications import ApplicationsMixin
+from .applications.records import Development
 from .commands import SupportCommandMixin
 from .config import TICKET_TOOL_ID
-from .development import Development
-from .guidance import GuidanceMixin
-from .routing import RoutingMixin
-from .views import SupportTicketCloseView, SupportTicketConfirmView
 from .queries import SupportTicketQueries
+from .routing import RoutingMixin
 from .state import TicketState
+from .views import SupportTicketCloseView, SupportTicketConfirmView
 
 
-class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, GuidanceMixin):
+class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, ApplicationsMixin):
     """Support ticket open/close flow and ticket rename automation."""
 
     def __init__(

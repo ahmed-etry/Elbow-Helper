@@ -1,4 +1,4 @@
-"""Private panels for leadership applications and CWL Helper follow-up."""
+"""Leadership proposals and CWL Helper decision panels."""
 
 from __future__ import annotations
 
@@ -9,20 +9,25 @@ from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.features.cwl.config import CWL_HQ_CHANNEL_ID
 from elbow_helper.infrastructure.discord.interactions import warn
 
-from . import guidance
-from .development import AREAS, CLANS, CWL, MAINS, NOTE_LIMIT, TRACKS
+from . import presentation, views
+from .access import Refuse
+from .model import NOTE_LIMIT
+from .roles import AREAS, CLANS, CWL, MAINS, TRACKS
 
 RANK_LABELS = {"co": "Co-Leader", "cross": "Cross-Leader", "": "Let Core decide"}
+
 AREA_HINTS = {
     "War": "War plans, attacks and trial reviews",
     "HR": "Member support, events and announcements",
     "Hybrid": "Recruitment, diplomacy and other cross-clan work",
 }
+
 CASE_TITLES = {
     "proposal": "Candidacy Proposal",
     "candidate": "Leadership Candidacy",
     "appointment": "Final Leadership Proposal",
 }
+
 CASE_BUTTONS = {
     "propose": ("Propose candidacy", discord.ButtonStyle.primary),
     "take_candidate": ("Follow up", discord.ButtonStyle.primary),
@@ -32,6 +37,7 @@ CASE_BUTTONS = {
     "return_proposal": ("Discuss further", discord.ButtonStyle.secondary),
     "accept_helper": ("Accept as CWL Helper", discord.ButtonStyle.success),
 }
+
 CASE_ROWS = {
     "open": (("ticket", "claim"),),
     "claimed": (("ticket", "roles", "propose", "accept_helper"), ("remind", "handback", "decline")),
@@ -47,40 +53,27 @@ def _main_label(key: str) -> str:
 
 def _add_applicant(embed: discord.Embed, row: dict, member) -> None:
     if member is None:
-        guidance._field(embed, "Applicant", f"👤 <@{row['applicant']}>\n\u200b")
+        presentation._field(embed, "Applicant", f"👤 <@{row['applicant']}>\n\u200b")
 
 
 def _plan_fields(embed: discord.Embed, row: dict, blank: str | None, clock: str | None, *,
                  final: bool, show_notes: bool = False, show_days: bool = False) -> None:
     clan = row.get("clan")
     if clan in CLANS:
-        guidance._field(embed, "Clan", f"🏠 {CLAN_NAMES[clan]}")
+        presentation._field(embed, "Clan", f"🏠 {CLAN_NAMES[clan]}")
     if row.get("areas"):
-        guidance._field(embed, "Areas", f"🧭 {', '.join(row['areas'])}")
+        presentation._field(embed, "Areas", f"🧭 {', '.join(row['areas'])}")
     if final:
-        guidance._field(embed, "Rank", f"🔑 {RANK_LABELS[row.get('rank', '')]}")
+        presentation._field(embed, "Rank", f"🔑 {RANK_LABELS[row.get('rank', '')]}")
         if row.get("mains"):
-            guidance._field(embed, "Main Specialisations", "\n".join(f"🔹 {_main_label(key)}" for key in row["mains"]))
+            presentation._field(embed, "Main Specialisations", "\n".join(f"🔹 {_main_label(key)}" for key in row["mains"]))
     if show_notes:
         key, label = ("assessment", "Assessment") if final else ("responsibilities", "Agreed Responsibilities")
         if row.get(key):
-            guidance._field(embed, label, guidance._note("📝", row[key], blank))
+            presentation._field(embed, label, presentation._note("📝", row[key], blank))
     if show_days and (days := row.get("review_days")):
         word = "day" if days == 1 else "days"
-        guidance._field(embed, "First Check-In", guidance._timed(clock, f"`{days}` {word} after approval"))
-
-
-def case_lines(row: dict) -> list[str]:
-    stage, handler, due = row["stage"], row["handler"], row["due"]
-    if stage == "open":
-        return [f"Unclaimed · <t:{row['created']}:R>"]
-    if stage == "claimed":
-        return [f"<@{handler}> is following up."] + ([f"Reminder <t:{due}:D>."] if due else [])
-    if stage == "candidate":
-        lines = [f"<@{handler}> is following up." if handler else "Looking for someone to follow up."]
-        return lines + ([f"Check-in <t:{due}:D>."] if due else [])
-    label = "Candidacy proposal" if stage == "proposal" else "Final proposal"
-    return [f"{label} waiting for Core."]
+        presentation._field(embed, "First Check-In", presentation._timed(clock, f"`{days}` {word} after approval"))
 
 
 def case_embed(row: dict, member=None, blank: str | None = None, clock: str | None = None, *,
@@ -88,53 +81,53 @@ def case_embed(row: dict, member=None, blank: str | None = None, clock: str | No
     stage, handler, due = row["stage"], row["handler"], row["due"]
     helper = row["kind"] == CWL
     title = "CWL Helper Application" if helper else CASE_TITLES.get(stage, "Leadership Application")
-    embed = guidance._embed(title, member=member)
+    embed = presentation._embed(title, member=member)
     _add_applicant(embed, row, member)
     if stage == "open":
-        guidance._field(embed, "Status", "🆕 Unclaimed")
-        guidance._field(embed, "Opened", guidance._timed(clock, f"<t:{row['created']}:R>"))
+        presentation._field(embed, "Status", "🆕 Unclaimed")
+        presentation._field(embed, "Opened", presentation._timed(clock, f"<t:{row['created']}:R>"))
     elif stage in ("proposal", "appointment"):
-        guidance._field(embed, "Status", guidance._timed(clock, "Waiting for Core"))
+        presentation._field(embed, "Status", presentation._timed(clock, "Waiting for Core"))
     elif not handler:
-        guidance._field(embed, "Status", "🤝 Looking for someone to follow up")
+        presentation._field(embed, "Status", "🤝 Looking for someone to follow up")
     if handler:
-        guidance._field(embed, "Following Up", f"🙋 <@{handler}>")
+        presentation._field(embed, "Following Up", f"🙋 <@{handler}>")
     if due and stage in ("claimed", "candidate"):
         label = "Reminder" if stage == "claimed" else "Check-In"
-        guidance._field(embed, label, guidance._timed(clock, f"<t:{due}:R>"))
+        presentation._field(embed, label, presentation._timed(clock, f"<t:{due}:R>"))
     if member is not None:
         last = embed.fields[-1]
         embed.set_field_at(len(embed.fields) - 1, name=last.name, value=f"{last.value}\n\u200b", inline=False)
 
     if helper:
-        guidance._field(embed, "Discuss", guidance._long(
+        presentation._field(embed, "Discuss", presentation._long(
             "💬", "Availability, transfers, defensive CCs and rotations.", blank,
         ))
-        guidance._field(embed, "Getting Started", guidance._long(
+        presentation._field(embed, "Getting Started", presentation._long(
             "🤝", "Decide who they’ll work with for their first CWL."
             + (" After you talk, come back here to choose the next step." if stage == "claimed" and private else ""), blank,
         ))
     elif stage in ("open", "claimed"):
-        guidance._field(embed, "Getting Started", guidance._long(
+        presentation._field(embed, "Getting Started", presentation._long(
             "💬", "Talk through which clan they’d help and what they’d take on. "
             + ("After you talk, come back here to choose the next step." if private else ""), blank,
         ))
         if stage == "claimed":
-            guidance._field(embed, "Internship", guidance._long(
+            presentation._field(embed, "Internship", presentation._long(
                 "🧭", "Use **Explore roles** if they’d like to try a specialisation first.", blank,
             ))
     elif private:
         _plan_fields(embed, row, blank, clock, final=stage == "appointment", show_notes=True,
                      show_days=stage == "proposal")
         if stage == "candidate":
-            guidance._field(embed, "Check-In Conversation", guidance._long(
+            presentation._field(embed, "Check-In Conversation", presentation._long(
                 "💬", "Ask what they’ve learned, what’s been difficult and whether they feel ready. "
                 "Talk through which roles they’d like to take on.", blank,
             ))
     if private and row.get("reason") and stage in ("claimed", "candidate"):
-        guidance._field(embed, "More to discuss", guidance._note("💬", row["reason"], blank))
+        presentation._field(embed, "More to discuss", presentation._note("💬", row["reason"], blank))
     if row.get("release_at"):
-        guidance._field(embed, "Open to others", guidance._timed(clock, f"<t:{row['release_at']}:R>"))
+        presentation._field(embed, "Open to others", presentation._timed(clock, f"<t:{row['release_at']}:R>"))
     return embed
 
 
@@ -147,7 +140,7 @@ class CaseView(discord.ui.View):
             label = "Ticket" if helper else "View application"
             items["ticket"] = discord.ui.Button(label=label, url=ticket_url)
         if not helper and row["stage"] in ("claimed", "candidate"):
-            items["roles"] = discord.ui.Button(label="Explore roles", url=guidance._link_url(SPECIALISATIONS_CHANNEL))
+            items["roles"] = discord.ui.Button(label="Explore roles", url=presentation._link_url(SPECIALISATIONS_CHANNEL))
         for action in actions:
             if action in CASE_BUTTONS:
                 label, style = CASE_BUTTONS[action]
@@ -158,7 +151,7 @@ class CaseView(discord.ui.View):
 
                 button.callback = pressed
             else:
-                button = guidance.ActionButton(cog, row["key"], row["rev"], action)
+                button = views.ActionButton(cog, row["key"], row["rev"], action)
             items[action] = button
         for index, line in enumerate(CASE_ROWS[row["stage"]]):
             for name in line:
@@ -168,7 +161,7 @@ class CaseView(discord.ui.View):
 
 
 def helper_welcome() -> str:
-    url = guidance._link_url(CWL_HQ_CHANNEL_ID)
+    url = presentation._link_url(CWL_HQ_CHANNEL_ID)
     return (
         f"Welcome to the CWL team! Head to [CWL HQ]({url}) to meet the helpers and see how a season runs. "
         "You can team up with a helper for your first CWL. When monthly picks open, use **Pick My Clans** to choose "
@@ -179,16 +172,16 @@ def helper_welcome() -> str:
 def _role_fields(embed: discord.Embed, add, remove, keep=()) -> None:
     for label, roles in (("Adds", add), ("Removes", remove), ("Keeps", keep)):
         if roles:
-            guidance._field(embed, label, "\n".join(role.mention for role in roles))
+            presentation._field(embed, label, "\n".join(role.mention for role in roles))
     if not add and not remove:
-        guidance._field(embed, "Roles", "🔑 No roles change.")
+        presentation._field(embed, "Roles", "🔑 No roles change.")
 
 
 def accept_embed(row, member, blank, clock, roles) -> discord.Embed:
-    embed = guidance._embed("Accept as CWL Helper?", member=member, crest=False)
+    embed = presentation._embed("Accept as CWL Helper?", member=member, crest=False)
     _add_applicant(embed, row, member)
     _role_fields(embed, roles, ())
-    guidance._field(embed, "First CWL", guidance._long(
+    presentation._field(embed, "First CWL", presentation._long(
         "🤝", "Decide who they’ll work with for their first CWL.", blank,
     ))
     return embed
@@ -241,35 +234,35 @@ class ProposalFlow:
     async def _show(self, interaction: discord.Interaction, embed: discord.Embed, view: PlanView) -> None:
         if interaction.message is not None and interaction.message.flags.ephemeral:
             edit = interaction.edit_original_response if interaction.response.is_done() else interaction.response.edit_message
-            await edit(content=None, embed=embed, view=view, allowed_mentions=guidance.NO_MENTIONS)
+            await edit(content=None, embed=embed, view=view, allowed_mentions=presentation.NO_MENTIONS)
         elif interaction.response.is_done():
-            await guidance._show(interaction, embed, view)
+            await presentation._show(interaction, embed, view)
         else:
-            await interaction.response.send_message(embed=embed, view=view, ephemeral=True, allowed_mentions=guidance.NO_MENTIONS)
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True, allowed_mentions=presentation.NO_MENTIONS)
 
     async def choose(self, interaction: discord.Interaction, index: int, draft: dict, *, rank_only=False) -> None:
         step = self.steps[index]
         view = PlanView(self.actor_id)
         option_for_core = "core"
         if step == "clan":
-            embed = guidance._embed("Leadership Clan", "Which clan will they help lead?", self.member, crest=False)
+            embed = presentation._embed("Leadership Clan", "Which clan will they help lead?", self.member, crest=False)
             items = [(key, CLAN_NAMES[key], key) for key in CLANS]
             selected = {draft["clan"]}
         elif step == "areas":
-            embed = guidance._embed("Areas of Responsibility", "Which areas will they help with?", self.member, crest=False)
+            embed = presentation._embed("Areas of Responsibility", "Which areas will they help with?", self.member, crest=False)
             items = [(key, key, AREA_HINTS[key]) for key in AREAS]
             selected = set(draft["areas"])
         elif step == "mains":
-            embed = guidance._embed("Main Specialisations", "Choose any specialisations they’ll lead.", self.member, crest=False)
+            embed = presentation._embed("Main Specialisations", "Choose any specialisations they’ll lead.", self.member, crest=False)
             items = [(key, _main_label(key), area) for key, (area, _) in MAINS.items() if area in draft["areas"]]
             selected = set(draft["mains"])
         else:
-            embed = guidance._embed("Leadership Rank", member=self.member, crest=False)
+            embed = presentation._embed("Leadership Rank", member=self.member, crest=False)
             _add_applicant(embed, self.row, self.member)
-            guidance._field(embed, "Co-Leader", guidance._long(
+            presentation._field(embed, "Co-Leader", presentation._long(
                 "👑", "Leads a clan with wider Discord permissions and a role in family planning.", self.blank,
             ))
-            guidance._field(embed, "Cross-Leader", guidance._long(
+            presentation._field(embed, "Cross-Leader", presentation._long(
                 "🛡️", "Shares the same clan responsibilities with narrower Discord access.", self.blank,
             ))
             items = [(key, RANK_LABELS[key], None) for key in ("co", "cross")]
@@ -336,7 +329,7 @@ class ProposalFlow:
         view.button("Back", back)
         if step == "rank":
             view.add_item(discord.ui.Button(
-                label="Leadership structure", url=guidance._link_url(LEADERSHIP_STRUCTURE_CHANNEL), row=1,
+                label="Leadership structure", url=presentation._link_url(LEADERSHIP_STRUCTURE_CHANNEL), row=1,
             ))
         await self._show(interaction, embed, view)
 
@@ -347,14 +340,14 @@ class ProposalFlow:
             try:
                 row = await self.cog._row(self.row["key"])
                 _, _, member = await self.cog._guard(interaction, row, self.row["rev"], self.action)
-            except guidance.Refuse as error:
+            except Refuse as error:
                 await warn(interaction, str(error))
                 return
             except discord.HTTPException:
                 await warn(interaction, "Couldn't check the application right now. Try again.")
                 return
         label = "Final Leadership Proposal" if self.final else "Candidacy Proposal"
-        embed = guidance._embed(label, member=member)
+        embed = presentation._embed(label, member=member)
         _add_applicant(embed, self.row, member)
         _plan_fields(embed, draft, self.blank, self.clock, final=self.final, show_notes=True, show_days=not self.final)
         can_submit = True
@@ -372,7 +365,7 @@ class ProposalFlow:
                     _role_fields(embed, add, remove, kept)
                     reviewed = (tuple(role.id for role in add), tuple(role.id for role in remove))
                 except ValueError as error:
-                    guidance._field(embed, "Approval Blocked", str(error))
+                    presentation._field(embed, "Approval Blocked", str(error))
                     can_submit = False
         else:
             embed.description = "Check the details before sending this to Core."

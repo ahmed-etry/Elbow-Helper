@@ -1,8 +1,8 @@
 from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 
 from .ai import SupportWelcomeService
+from .applications.views import ApplicationNoticeButton, IntroView, OpenApplicationButton
 from .cog import SupportActions
-from .guidance import ApplicationNoticeButton, IntroView, OpenApplicationButton
 from .queries import SupportTicketQueries
 
 __all__ = ["SupportTicketQueries", "setup"]

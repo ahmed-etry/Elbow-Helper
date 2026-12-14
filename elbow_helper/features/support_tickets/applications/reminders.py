@@ -1,0 +1,381 @@
+"""Application invitations, reminders and follow-up lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+import discord
+
+from elbow_helper.configuration.channels import (
+    CO_ROOM_CHANNEL,
+    SENATE_CHANNEL,
+    SUPPORT_TICKET_CATEGORY,
+    TOWN_SQUARE_CHANNEL,
+)
+from elbow_helper.configuration.guild import GUILD_ID
+from elbow_helper.configuration.roles import CO_LEADER_ROLE_ID, CORE
+from elbow_helper.data.events import finish_on_cancel
+
+from .access import (
+    CASE_KINDS,
+    DONE_STAGES,
+    REVIEW_STAGES,
+    SCOPES,
+    _already_in_role,
+    _can_post,
+    _candidacy_ended,
+    _home,
+    _label,
+    _needs_ticket,
+    _owner_can_write,
+)
+from .presentation import BRAND, NO_MENTIONS, _embed, _field, _long, _notice, _wrap
+from .roles import APPROVERS, CWL, _ids, helpers
+from .views import IntroView, ListView, _application_dm_view, _application_notice_view
+
+LOGGER = logging.getLogger(__name__)
+
+DAY = 86400
+ESCALATE_AFTER = 2 * DAY
+ALERT_GAP = 5 * DAY
+TICK_SECONDS = 300
+
+
+class ApplicationReminderMixin:
+    async def _delete_notice(self, message_id: int) -> None:
+        for room in SCOPES:
+            channel = self.bot.get_channel(room)
+            if channel is None:
+                continue
+            try:
+                await channel.get_partial_message(message_id).delete()
+                return
+            except discord.NotFound:
+                continue
+            except discord.HTTPException:
+                LOGGER.warning("Could not remove a notice in %s", room, exc_info=True)
+
+    def _day7_targets(self, guild: discord.Guild, row: dict) -> list[int]:
+        """Reach eligible Co-Leaders or Core, checking ticket access only for an open application."""
+        room = guild.get_channel(CO_ROOM_CHANNEL)
+
+        def eligible(role_ids):
+            found = {
+                member.id for role_id in role_ids if (role := guild.get_role(role_id)) is not None
+                for member in role.members
+                if not member.bot and member.id != row["applicant"] and _ids(member) & helpers(row["kind"])
+                and room is not None and room.permissions_for(member).view_channel
+                and self._seen(guild, member, row, "co")
+            }
+            return sorted(found)
+        return eligible((CO_LEADER_ROLE_ID,)) or eligible(CORE)
+
+    async def _sync_notice(self, row: dict, repost: bool = False) -> dict:
+        spec = _notice(row)
+        changed = False
+        sent = None
+        if row["notice"] and (spec is None or repost):
+            await self._delete_notice(row["notice"])
+            row, changed = {**row, "notice": 0}, True
+        if spec is not None and not row["notice"]:
+            room, text, roles, label = spec
+            channel = self.bot.get_channel(room)
+            if isinstance(channel, discord.TextChannel) and channel.guild.me and _can_post(channel, channel.guild.me):
+                users = self._day7_targets(channel.guild, row) if (
+                    row["kind"] in CASE_KINDS and room == CO_ROOM_CHANNEL
+                    and row["stage"] in ("open", "intern", "candidate") and row["reminded"]
+                ) else []
+                mentions = " ".join([*(f"<@&{role}>" for role in roles), *(f"<@{user}>" for user in users)])
+                allowed = discord.AllowedMentions(
+                    roles=[discord.Object(id=role) for role in roles],
+                    users=[discord.Object(id=user) for user in users],
+                )
+                try:
+                    sent = await channel.send(
+                        f"{mentions} {text}".strip(), view=ListView(self, label), allowed_mentions=allowed,
+                    )
+                    row, changed = {**row, "notice": sent.id}, True
+                except discord.HTTPException:
+                    LOGGER.warning("Could not post a notice in %s", room, exc_info=True)
+        if changed:
+            try:
+                await self.development.save(row, expected_rev=row["rev"])
+            except ValueError:
+                if sent is not None:
+                    await self._delete_notice(sent.id)
+                raise
+        return row
+
+    async def _ensure_intro(
+        self, room: int, embed: discord.Embed, view: discord.ui.View, old_titles: tuple[str, ...] = (),
+    ) -> None:
+        channel = self.bot.get_channel(room)
+        me = channel.guild.me if isinstance(channel, discord.TextChannel) else None
+        if me is None or not _can_post(channel, me):
+            return
+
+        titles = {embed.title, *old_titles}
+
+        def ours(message):
+            return message.author.id == me.id and any(
+                old.title in titles and old.author.name == BRAND for old in message.embeds
+            )
+
+        def shape(item):
+            return item.title, item.description, [(field.name, field.value) for field in item.fields]
+        found, pinned = None, False
+        async for message in channel.pins(limit=50):
+            if ours(message):
+                found, pinned = message, True
+                break
+        if found is None:
+            async for message in channel.history(limit=50):
+                if ours(message):
+                    found = message
+                    break
+        if found is None:
+            found = await channel.send(embed=embed, view=view, allowed_mentions=NO_MENTIONS)
+        elif shape(found.embeds[0]) != shape(embed):
+            await found.edit(embed=embed, view=view)
+        if not pinned:
+            try:
+                await found.pin()
+            except discord.HTTPException:
+                LOGGER.warning("Could not pin the intro in %s", room, exc_info=True)
+
+    async def dev_run(self) -> None:
+        await self.bot.wait_until_ready()
+        try:
+            blank, clock = await self._icons()
+        except discord.HTTPException:
+            LOGGER.warning("Could not read the intro emojis", exc_info=True)
+            blank, clock = None, None
+        town = _embed("Town Square", "Share ideas and ask questions here.")
+        _field(town, "Internships", _long(
+            "🎓", "Already an Intern or Senior? Press **Internships** to check your progress or help with your specialisation.", blank,
+        ))
+        _field(town, "Roles", "💼 See what each specialisation does.")
+        _field(town, "Structure", "🧬 See how leadership is organised.")
+        reviews = _embed("Applications & Reviews", "Press **Applications** to see who needs help.")
+        intro = _long("💬", "Talk to applicants about what they’d like to take on.", blank)
+        _field(reviews, "Leadership", f"{intro}\n​")
+        _field(reviews, "CWL Helpers", "🏅 Talk to applicants and help them get started.")
+        _field(reviews, "Internship Reviews", "🎓 Approval requests for interns.")
+        waiting = "Internship applications appear here after a week unclaimed."
+        _field(reviews, "Still Waiting", _long(clock, waiting, blank) if clock else "\n".join(_wrap(waiting)))
+        senate = _embed("Leadership Reviews", "Press **Reviews** to see who’s waiting for a decision.", crest=False)
+        _field(senate, "Candidacy", _long("📋", "Check the responsibilities, roles and first check-in.", blank))
+        _field(senate, "Appointment", _long("🔑", "Read the assessment and check the roles before confirming.", blank))
+        for room, embed, view, old_titles in (
+            (TOWN_SQUARE_CHANNEL, town, IntroView(self), ("Internships",)),
+            (CO_ROOM_CHANNEL, reviews, ListView(self, "Applications"), ("Leadership Applications", "Co Room")),
+            (SENATE_CHANNEL, senate, ListView(self, "Reviews"), ()),
+        ):
+            try:
+                await self._ensure_intro(room, embed, view, old_titles)
+            except discord.HTTPException:
+                LOGGER.warning("Could not set up the intro message in %s", room, exc_info=True)
+        while True:
+            try:
+                rows = await self.development.list()
+            except Exception:
+                LOGGER.warning("Could not load follow-ups", exc_info=True)
+                rows = []
+            for row in rows:
+                try:
+                    async with self._dev_lock:
+                        current = await self._row(row["key"])
+                        if current is not None:
+                            await self._tick(current, int(time.time()))
+                except Exception:
+                    LOGGER.warning("Follow-up check failed for %s", row["key"], exc_info=True)
+            await asyncio.sleep(TICK_SECONDS)
+
+    async def _member(self, guild: discord.Guild, user_id: int) -> discord.Member | None:
+        member = guild.get_member(user_id)
+        if member is not None:
+            return member
+        try:
+            return await guild.fetch_member(user_id)
+        except discord.NotFound:
+            return None
+
+    async def _handler_lost(self, guild: discord.Guild, row: dict) -> bool:
+        """The handler left, lost the role, or can no longer read the ticket they were following."""
+        handler = await self._member(guild, row["handler"])
+        if handler is None or not _ids(handler) & (helpers(row["kind"]) | APPROVERS):
+            return True
+        return _needs_ticket(row) and self._open_ticket(guild, row, handler) is None
+
+    async def _hand_back(self, row: dict, now: int) -> dict:
+        """Relist the work, keeping an intern's role and agreed task for the next mentor."""
+        if row["kind"] in CASE_KINDS:
+            stage = "open" if row["stage"] == "claimed" else row["stage"]
+            return await self._commit(
+                row, True, stage=stage, handler=0, due=now + ESCALATE_AFTER, release_at=0, reminded=0,
+            )
+        stage = "open" if row["stage"] == "claimed" else "intern"
+        return await self._commit(
+            row, True, stage=stage, handler=0, due=now + ESCALATE_AFTER, release_at=0,
+            reminded=0, assessment="", reason="",
+        )
+
+    async def _overdue(self, row: dict, now: int) -> None:
+        # Preserve the date the mentor chose. Start the grace period when a reminder is delivered.
+        release = row.get("release_at", 0)
+        if release and now >= release:
+            await self._hand_back(row, now)
+            return
+        if release and (row["reminded"] == 2 or now < release - DAY):
+            return
+        kind = row["kind"]
+        if row["stage"] == "claimed":
+            action = "If you're still talking, press **Remind me** to set a new date."
+            outcome = "I'll put the application back up for someone else"
+        elif row["stage"] == "candidate":
+            action = "If they need more time, press **Extend candidacy**."
+            outcome = "I'll ask someone else to follow up"
+        else:
+            action = "If you need more time, press **Extend internship**."
+            outcome = "I’ll ask someone else to help"
+        deadline = release or now + ALERT_GAP
+        sent = await self._dm(
+            row["handler"],
+            f"Please check in with <@{row['applicant']}> about their {_label(kind)}. "
+            f"{action} Without an update, {outcome} <t:{deadline}:R>.", row,
+        )
+        used_room_notice = False
+        if not sent:
+            row = await self._post_handler_reminder(
+                row, deadline, 2 if release else 1,
+            )
+            if row is None:
+                return
+            used_room_notice = True
+        # Start the hand-back window only after the handler has received a usable reminder.
+        if not used_room_notice:
+            await self._commit(row, release_at=deadline, reminded=2 if release else 1)
+
+    async def _post_handler_reminder(self, row: dict, deadline: int, reminded: int) -> dict | None:
+        """Post a private-to-the-handler entry point when their DM is closed."""
+        guild = self.bot.get_guild(GUILD_ID)
+        channel = self.bot.get_channel(_home(row["kind"]))
+        if (
+            guild is None or not isinstance(channel, discord.TextChannel) or channel.guild.me is None
+            or not _can_post(channel, channel.guild.me) or _notice(row) is not None
+        ):
+            return None
+        handler = guild.get_member(row["handler"])
+        if handler is None:
+            try:
+                handler = await guild.fetch_member(row["handler"])
+            except discord.NotFound:
+                return None
+        if not self._dm_application_visible(guild, handler, row):
+            return None
+        old_notice = row["notice"]
+        try:
+            message = await channel.send(
+                f"<@{row['handler']}>, you have a check-in due. Press **Open application** to follow up.",
+                allowed_mentions=discord.AllowedMentions(
+                    everyone=False, users=[discord.Object(id=row["handler"])], roles=False, replied_user=False,
+                ),
+                view=_application_notice_view(row["handler"]),
+            )
+            updated = {
+                **row, "notice": message.id, "release_at": deadline, "reminded": reminded,
+                "rev": row["rev"] + 1,
+            }
+            await self.development.save(updated, expected_rev=row["rev"])
+        except (discord.HTTPException, ValueError):
+            if "message" in locals():
+                await self._delete_notice(message.id)
+            LOGGER.info("Could not post a handler reminder in %s", channel.id, exc_info=True)
+            return None
+        if old_notice:
+            await self._delete_notice(old_notice)
+        return updated
+
+    async def _tick(self, row: dict, now: int) -> None:
+        guild = self.bot.get_guild(GUILD_ID)
+        if guild is None:
+            return
+        stage = row["stage"]
+        if stage == "accepted":
+            member = await self._member(guild, row["applicant"])
+            if _already_in_role(CWL, member):
+                await finish_on_cancel(self._notify_helper(row))
+            else:
+                await self._commit(row, stage="finished")
+            return
+        if stage in DONE_STAGES:
+            if row["notice"]:
+                await self._sync_notice(row)
+            return
+        ticket_required = _needs_ticket(row)
+        channel = guild.get_channel(row["channel"]) if ticket_required else None
+        if ticket_required and (
+            not isinstance(channel, discord.TextChannel) or channel.category_id != SUPPORT_TICKET_CATEGORY
+        ):
+            await self._close(row)
+            return
+        member = await self._member(guild, row["applicant"])
+        if member is None:
+            await self._close(row)
+            return
+        if ticket_required and not _owner_can_write(channel, member):
+            await self._close(row)
+            return
+        if row["kind"] in CASE_KINDS and (_already_in_role(row["kind"], member) or _candidacy_ended(row, member)):
+            await self._commit(row, stage="finished", due=0, release_at=0, reminded=0)
+            return
+        if stage in ("claimed", "intern", "candidate") and row["handler"]:
+            if await self._handler_lost(guild, row):
+                await self._hand_back(row, now)
+            elif not row["due"]:
+                await self._commit(row, due=now + ESCALATE_AFTER, reminded=0, release_at=0)
+            elif row["due"] <= now:
+                await self._overdue(row, now)
+            return
+        if stage in REVIEW_STAGES and row["handler"] and await self._handler_lost(guild, row):
+            row = await self._commit(row, handler=0)
+        # Unclaimed applications, mentor searches and pending approvals each get two nudges.
+        if row["reminded"] < 2:
+            if not row["due"]:
+                await self._commit(row, due=now + ESCALATE_AFTER)
+                return
+            if row["due"] <= now:
+                await self._commit(
+                    row, True, reminded=row["reminded"] + 1,
+                    due=now + ALERT_GAP if row["reminded"] == 0 else 0,
+                )
+                return
+        if not row["notice"]:
+            await self._sync_notice(row)
+
+    async def _dm(self, user_id: int, text: str, application: dict | None = None) -> bool:
+        user = self.bot.get_user(user_id)
+        try:
+            user = user or await self.bot.fetch_user(user_id)
+            await user.send(text, allowed_mentions=NO_MENTIONS,
+                            view=_application_dm_view(application, user_id) if application else None)
+            return True
+        except discord.HTTPException:
+            LOGGER.info("Could not message %s", user_id)
+            return False
+
+    async def dev_channel_gone(self, channel_id: int) -> None:
+        async with self._dev_lock:
+            row = await self._row(str(channel_id))
+            if row is not None and _needs_ticket(row):
+                await self._close(row)
+
+    async def dev_member_gone(self, member_id: int) -> None:
+        async with self._dev_lock:
+            for row in await self.development.list():
+                if row["applicant"] == member_id:
+                    await self._close(row)
+                elif row["handler"] == member_id:
+                    await self._hand_back(row, int(time.time()))

@@ -1,205 +1,47 @@
-"""Leadership, Helper CWL and internship follow-up records and role changes.
-
-Records live in the shared workflow database under their own workflow, apart from
-Support registrations.
-"""
+"""Role-changing operations for application records."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
 import discord
 
-from elbow_helper.configuration.clans import CLAN_LEADERSHIP_ROLE_IDS
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import (
-    CLAN_MOM_INTERN_ROLE_ID, CLAN_MOM_ROLE_ID, CO_APPLICANT_ROLE_ID, CO_LEADER_ROLE_ID, COACH_INTERN_ROLE_ID,
-    COACH_ROLE_ID, CORE, CROSS_LEADER_ROLE_ID, DIPLOMAT_INTERN_ROLE_ID,
-    DIPLOMAT_ROLE_ID, ELDER_ROLE_ID, EXAMINER_INTERN_ROLE_ID, EXAMINER_ROLE_ID, GENERAL_INTERN_ROLE_ID,
-    GENERAL_ROLE_ID, HELPER_CWL_BASE_ROLE_ID, HOST_INTERN_ROLE_ID, HOST_ROLE_ID, HR_CO_ROLE_ID, HYBRID_CO_ROLE_ID,
-    INTERN_UMBRELLA_ROLE_ID, LEAD, MAIN_CLAN_MOM_ROLE_ID,
-    MAIN_COACH_ROLE_ID, MAIN_DIPLOMAT_ROLE_ID, MAIN_ENGINEER_ROLE_ID, MAIN_EXAMINER_ROLE_ID, MAIN_GENERAL_ROLE_ID,
-    MAIN_HOST_ROLE_ID,
-    MAIN_ORACLE_ROLE_ID, MAIN_ORATOR_ROLE_ID, MAIN_RECRUITER_ROLE_ID, MEMBER_ROLE_ID, ORACLE_INTERN_ROLE_ID,
-    ORACLE_ROLE_ID, ORATOR_INTERN_ROLE_ID, ORATOR_ROLE_ID, RECRUITER_INTERN_ROLE_ID, RECRUITER_ROLE_ID,
-    SENIOR_UMBRELLA_ROLE_ID, WAR_CO_ROLE_ID,
+    CO_APPLICANT_ROLE_ID,
+    ELDER_ROLE_ID,
+    HELPER_CWL_BASE_ROLE_ID,
+    INTERN_UMBRELLA_ROLE_ID,
+    MEMBER_ROLE_ID,
+    SENIOR_UMBRELLA_ROLE_ID,
 )
-from elbow_helper.data.events import finish_on_cancel, initialize_state, load_state, save_state
+from elbow_helper.data.events import load_state
+
+from .model import WORKFLOW, _clean
+from .roles import (
+    ACTIONS,
+    APPROVERS,
+    AREAS,
+    CLANS,
+    CWL,
+    INTERN_ROLE_IDS,
+    LEADERSHIP,
+    MAINS,
+    RANKS,
+    TRACKS,
+    _ids,
+    _track,
+    can_accept_helper,
+    can_decide,
+    helpers,
+)
 
 LOGGER = logging.getLogger(__name__)
 
-WORKFLOW = "development"
-LEADERSHIP = "leadership"
-CWL = "helper_cwl"
-STAGES = frozenset(("open", "claimed", "intern", "requested"))
-LEADERSHIP_STAGES = frozenset(("open", "claimed", "proposal", "candidate", "appointment", "finished"))
-CWL_STAGES = frozenset(("open", "claimed", "accepted", "finished"))
-ACTIONS = frozenset(("start", "approve", "end"))
-INT_FIELDS = ("channel", "applicant", "handler", "due", "created", "notice", "rev", "release_at")
-NOTE_FIELDS = ("task", "assessment", "reason")
-NOTE_LIMIT = 180
 
-CLANS = CLAN_LEADERSHIP_ROLE_IDS
-AREAS = {"War": WAR_CO_ROLE_ID, "HR": HR_CO_ROLE_ID, "Hybrid": HYBRID_CO_ROLE_ID}
-RANKS = {"co": CO_LEADER_ROLE_ID, "cross": CROSS_LEADER_ROLE_ID}
-
-
-@dataclass(frozen=True, slots=True)
-class Track:
-    label: str
-    intern: int
-    full: int
-    main: int
-    role_post: int
-
-
-HR_POST = 1581336753359421551
-HYBRID_POST = 1581336755075022909
-WAR_POST = 1581336756668727388
-
-TRACKS = {
-    "recruiter": Track("Recruiter", RECRUITER_INTERN_ROLE_ID, RECRUITER_ROLE_ID, MAIN_RECRUITER_ROLE_ID, HYBRID_POST),
-    "clan_mom": Track("Clan Mom", CLAN_MOM_INTERN_ROLE_ID, CLAN_MOM_ROLE_ID, MAIN_CLAN_MOM_ROLE_ID, HR_POST),
-    "general": Track("General", GENERAL_INTERN_ROLE_ID, GENERAL_ROLE_ID, MAIN_GENERAL_ROLE_ID, WAR_POST),
-    "coach": Track("Coach", COACH_INTERN_ROLE_ID, COACH_ROLE_ID, MAIN_COACH_ROLE_ID, WAR_POST),
-    "examiner": Track("Examiner", EXAMINER_INTERN_ROLE_ID, EXAMINER_ROLE_ID, MAIN_EXAMINER_ROLE_ID, WAR_POST),
-    "diplomat": Track("Diplomat", DIPLOMAT_INTERN_ROLE_ID, DIPLOMAT_ROLE_ID, MAIN_DIPLOMAT_ROLE_ID, HYBRID_POST),
-    "oracle": Track("Oracle", ORACLE_INTERN_ROLE_ID, ORACLE_ROLE_ID, MAIN_ORACLE_ROLE_ID, HYBRID_POST),
-    "host": Track("Host", HOST_INTERN_ROLE_ID, HOST_ROLE_ID, MAIN_HOST_ROLE_ID, HR_POST),
-    "orator": Track("Orator", ORATOR_INTERN_ROLE_ID, ORATOR_ROLE_ID, MAIN_ORATOR_ROLE_ID, HR_POST),
-}
-INTERN_ROLE_IDS = frozenset(track.intern for track in TRACKS.values())
-_POST_AREAS = {WAR_POST: "War", HR_POST: "HR", HYBRID_POST: "Hybrid"}
-MAINS = {key: (_POST_AREAS[track.role_post], track.main) for key, track in TRACKS.items()}
-MAINS["engineer"] = ("Hybrid", MAIN_ENGINEER_ROLE_ID)
-
-
-def _ids(member) -> set[int]:
-    return {role.id for role in member.roles}
-
-
-def _track(kind: str) -> Track:
-    if kind not in TRACKS:
-        raise ValueError("That isn't an internship.")
-    return TRACKS[kind]
-
-
-def helpers(kind: str) -> frozenset[int]:
-    """Who may start or end an internship: the track's Recruiter-level roles and Core."""
-    if kind in (LEADERSHIP, CWL):
-        return APPROVERS
-    track = _track(kind)
-    return frozenset((track.full, track.main)) | CORE
-
-
-APPROVERS = LEAD | CORE
-
-
-def can_decide(actor: discord.Member) -> bool:
-    """Whether this Core member has role authority to decide in the Senate."""
-    return bool(_ids(actor) & CORE) and actor.guild_permissions.manage_roles
-
-
-def can_accept_helper(actor: discord.Member) -> bool:
-    """Whether this leader can grant the base Helper CWL role."""
-    if not (_ids(actor) & APPROVERS and actor.guild_permissions.manage_roles):
-        return False
-    role = actor.guild.get_role(HELPER_CWL_BASE_ROLE_ID)
-    return bool(role and not role.managed and not role.is_default()
-                and (actor.id == actor.guild.owner_id or actor.top_role > role))
-
-
-def _clean(row: dict) -> dict:
-    if not isinstance(row, dict) or not isinstance(row.get("key"), str) or not row["key"]:
-        raise ValueError("A record needs a text key.")
-    kind = row.get("kind")
-    if not isinstance(kind, str) or (kind not in (LEADERSHIP, CWL) and kind not in TRACKS):
-        raise ValueError("Unknown record kind.")
-    stages = {LEADERSHIP: LEADERSHIP_STAGES, CWL: CWL_STAGES}.get(kind, STAGES)
-    stage = row.get("stage")
-    if not isinstance(stage, str) or stage not in stages:
-        raise ValueError("Unknown record stage.")
-    if row.get("reminded") not in (0, 1, 2) or type(row.get("reminded")) is not int:
-        raise ValueError("Reminder count must be 0, 1 or 2.")
-    clean = {"key": row["key"], "kind": kind, "stage": stage, "reminded": row["reminded"]}
-    int_fields = (*INT_FIELDS, "review_days", "proposed_by") if kind == LEADERSHIP else INT_FIELDS
-    for name in int_fields:
-        value = row.get(name, 0)
-        if type(value) is not int or value < 0:
-            raise ValueError(f"{name} must be a whole number.")
-        clean[name] = value
-    note_fields = (*NOTE_FIELDS, "responsibilities") if kind == LEADERSHIP else NOTE_FIELDS
-    for name in note_fields:
-        value = row.get(name, "")
-        if not isinstance(value, str) or len(value) > NOTE_LIMIT:
-            raise ValueError(f"Invalid {name}.")
-        clean[name] = value
-    if kind == LEADERSHIP:
-        _clean_proposal(row, clean)
-    return clean
-
-
-def _clean_proposal(row: dict, clean: dict) -> None:
-    for name, options in (("clan", CLANS), ("previous_clan", CLANS), ("rank", RANKS)):
-        value = row.get(name, "")
-        if not isinstance(value, str) or (value and value not in options):
-            raise ValueError(f"Invalid {name}.")
-        clean[name] = value
-    for name, options in (("areas", AREAS), ("mains", MAINS)):
-        values = row.get(name, [])
-        if not isinstance(values, list) or any(not isinstance(value, str) or value not in options for value in values):
-            raise ValueError(f"Invalid {name}.")
-        if len(set(values)) != len(values):
-            raise ValueError(f"Repeated {name}.")
-        clean[name] = list(values)
-    if any(MAINS[key][0] not in clean["areas"] for key in clean["mains"]):
-        raise ValueError("Choose a responsibility area for each Main role.")
-    if clean["review_days"] > 365:
-        raise ValueError("Enter a whole number of days, 1 to 365.")
-
-
-class Development:
-    """Saved follow-up records and their role changes."""
-
-    def __init__(self, bot):
-        self.bot = bot
-        self._lock = asyncio.Lock()
-
-    @property
-    def events(self):
-        return self.bot.workflow_events
-
-    async def startup(self) -> None:
-        await finish_on_cancel(self.events.call(initialize_state, WORKFLOW, dict))
-
-    async def list(self) -> list[dict]:
-        state = await self.events.call(load_state, WORKFLOW)
-        return [dict(row) for row in (state or {}).values()]
-
-    async def save(self, row: dict, *, expected_rev: int | None = None) -> None:
-        clean = _clean(row)
-
-        def write(connection):
-            state = load_state(connection, WORKFLOW) or {}
-            if expected_rev is not None:
-                previous = state.get(clean["key"])
-                if previous is None or previous["rev"] != expected_rev:
-                    raise ValueError("This application has changed. Open it again.")
-            state[clean["key"]] = clean
-            save_state(connection, WORKFLOW, state)
-        await finish_on_cancel(self.events.call(write))
-
-    async def drop(self, key: str) -> None:
-        def write(connection):
-            state = load_state(connection, WORKFLOW) or {}
-            if state.pop(str(key), None) is not None:
-                save_state(connection, WORKFLOW, state)
-        await finish_on_cancel(self.events.call(write))
-
-    # Role changes
+class DevelopmentRoles:
+    """Role policy and Discord role changes for saved application records."""
 
     def proposal_roles(self, member: discord.Member, row: dict) -> tuple[list[discord.Role], list[discord.Role]]:
         """Roles to add and remove at this review, from the member's roles right now."""
