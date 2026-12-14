@@ -66,7 +66,8 @@ class ApplicationEmojiProvider:
         required_names: Iterable[str] = (),
     ) -> ApplicationEmojiCatalog:
         names = tuple(required_names)
-        if self._refresh_due(time.monotonic(), names):
+        initial_refresh_pending = self._lock.locked() and self._last_success == 0.0
+        if initial_refresh_pending or self._refresh_due(time.monotonic(), names):
             await self.refresh(required_names=names)
         return self._current
 
