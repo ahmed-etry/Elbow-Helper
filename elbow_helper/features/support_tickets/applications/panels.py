@@ -77,9 +77,11 @@ def _plan_fields(embed: discord.Embed, row: dict, blank: str | None, clock: str 
 
 
 def case_embed(row: dict, member=None, blank: str | None = None, clock: str | None = None, *,
-               private: bool = False) -> discord.Embed:
+               private: bool = False, is_handler: bool = False, ticket_url: str | None = None,
+               actions: set[str] | None = None) -> discord.Embed:
     stage, handler, due = row["stage"], row["handler"], row["due"]
     helper = row["kind"] == CWL
+    can_propose = bool(is_handler and ticket_url and actions and "propose" in actions)
     title = "CWL Helper Application" if helper else CASE_TITLES.get(stage, "Leadership Application")
     embed = presentation._embed(title, member=member)
     _add_applicant(embed, row, member)
@@ -108,11 +110,24 @@ def case_embed(row: dict, member=None, blank: str | None = None, clock: str | No
             + (" After you talk, come back here to choose the next step." if stage == "claimed" and private else ""), blank,
         ))
     elif stage in ("open", "claimed"):
+        linked_handler = bool(ticket_url and actions)
+        if stage == "open" and linked_handler and "claim" in actions:
+            guidance = "Press **View application** to read their answers. If you have time to talk with them and check back in, press **Follow up**."
+        elif stage == "claimed" and can_propose:
+            guidance = (
+                "Talk with them in the ticket about what they’d like to help with and what they have time for. "
+                "If a specialisation fits better, use **Explore roles**. If leading a clan makes sense, agree on a clan, "
+                "what they’ll do and when you’ll check in. Then use **Propose candidacy** to send it to Core."
+            )
+        else:
+            guidance = (
+                "Discuss whether leadership is a good fit for them. If so, talk through which clan they’d help and what they’d take on. "
+                + ("After you talk, come back here to choose the next step." if private else "")
+            )
         presentation._field(embed, "Getting Started", presentation._long(
-            "💬", "Discuss whether leadership is a good fit for them. If so, talk through which clan they’d help and what they’d take on. "
-            + ("After you talk, come back here to choose the next step." if private else ""), blank,
+            "💬", guidance, blank,
         ))
-        if stage == "claimed":
+        if stage == "claimed" and not can_propose:
             presentation._field(embed, "Internship", presentation._long(
                 "🧭", "Use **Explore roles** if they’d like to try a specialisation first.", blank,
             ))

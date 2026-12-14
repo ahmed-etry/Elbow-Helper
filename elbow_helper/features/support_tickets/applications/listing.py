@@ -170,7 +170,10 @@ class ApplicationListMixin:
             if include_import and _ids(actor) & CORE:
                 _add_import(view, self)
             private = not own and (row["handler"] == actor.id or can_decide(actor))
-            await _show(interaction, panels.case_embed(row, member, blank, clock, private=private), view)
+            await _show(interaction, panels.case_embed(
+                row, member, blank, clock, private=private, is_handler=row["handler"] == actor.id,
+                ticket_url=ticket_url, actions=actions,
+            ), view)
             return
         links = []
         if row["stage"] in ("open", "claimed"):
