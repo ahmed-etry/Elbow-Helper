@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import re
 import time
 
 import discord
@@ -32,7 +33,13 @@ from .access import (
     _needs_ticket,
     _owner_can_write,
 )
-from .invitations import invitation_ids, invitation_text, save_invitation_ids, waiting_summaries
+from .invitations import (
+    invitation_applicants,
+    invitation_ids,
+    invitation_text,
+    save_invitation_ids,
+    waiting_summaries,
+)
 from .presentation import BRAND, NO_MENTIONS, _embed, _field, _long, _notice, _wrap
 from .roles import APPROVERS, CWL, _ids, helpers
 from .views import IntroView, ListView, _application_dm_view, _application_notice_view
@@ -212,10 +219,16 @@ class ApplicationReminderMixin:
                     pings.pop(room, None)
                     continue
 
-                waiting = invitation_text(rows, room, waiting)
-
                 entry = pings.get(room, {"roles": set(), "users": set()})
-                has_pings = bool(entry["roles"] or entry["users"])
+                applicant_ids = invitation_applicants(rows, room)
+                entry["users"].difference_update(applicant_ids)
+                ping_users = entry["users"]
+                if not entry["roles"] and not ping_users:
+                    pings.pop(room, None)
+                has_pings = bool(entry["roles"] or ping_users)
+                mentions = " ".join([*(f"<@&{role}>" for role in sorted(entry["roles"])),
+                                     *(f"<@{user}>" for user in sorted(ping_users))])
+                waiting = invitation_text(rows, room, waiting, mentions)
                 replace = message is None or has_pings
                 if not replace and refresh and time.time() - discord.utils.snowflake_time(message.id).timestamp() >= DAY:
                     newer = [item async for item in channel.history(
@@ -224,11 +237,9 @@ class ApplicationReminderMixin:
                     replace = replace or len(newer) >= 20
 
                 if replace:
-                    mentions = " ".join([*(f"<@&{role}>" for role in sorted(entry["roles"])),
-                                         *(f"<@{user}>" for user in sorted(entry["users"]))])
                     allowed = discord.AllowedMentions(
                         roles=[discord.Object(id=role) for role in entry["roles"]],
-                        users=[discord.Object(id=user) for user in entry["users"]],
+                        users=[discord.Object(id=user) for user in ping_users],
                     ) if has_pings else NO_MENTIONS
                     replacement = await channel.send(
                         (mentions + "\n" + waiting).strip(), view=ListView(self, labels[room]),
@@ -244,7 +255,10 @@ class ApplicationReminderMixin:
                             pass
                 else:
                     content = message.content
-                    stale_summary = content != waiting and not content.endswith("\n" + waiting)
+                    first_line, separator, body = content.partition("\n")
+                    if separator and re.fullmatch(r"<@&?\d+>(?: <@&?\d+>)*", first_line):
+                        content = body
+                    stale_summary = content != waiting
                     if stale_summary:
                         message = await message.edit(
                             content=waiting, view=ListView(self, labels[room]), allowed_mentions=NO_MENTIONS,

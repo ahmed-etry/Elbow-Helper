@@ -56,10 +56,10 @@ def waiting_summary(rows: list[dict], room: int) -> str | None:
     return opening + ".\n" + "\n".join(lines)
 
 
-def invitation_text(rows: list[dict], room: int, waiting: str) -> str:
+def invitation_text(rows: list[dict], room: int, waiting: str, mention_prefix: str = "") -> str:
     """Explain who needs help in a temporary invitation."""
     if room == CO_ROOM_CHANNEL:
-        return _co_room_invitation_text(rows, waiting)
+        return _co_room_invitation_text(rows, waiting, mention_prefix)
     if room != TOWN_SQUARE_CHANNEL:
         return waiting
 
@@ -107,74 +107,48 @@ def invitation_text(rows: list[dict], room: int, waiting: str) -> str:
     return "\n".join(lines)
 
 
-def _co_room_invitation_text(rows: list[dict], waiting: str) -> str:
-    groups: dict[str, dict[str, int]] = {}
+def invitation_applicants(rows: list[dict], room: int) -> set[int]:
+    return {
+        row["applicant"] for row in rows
+        if (spec := _notice(row)) is not None and spec[0] == room
+    }
+
+
+def _co_room_invitation_text(rows: list[dict], waiting: str, mention_prefix: str) -> str:
+    cases: list[str] = []
     for row in rows:
         kind, stage = row["kind"], row["stage"]
         spec = _notice(row)
         if spec is None or spec[0] != CO_ROOM_CHANNEL:
             continue
         if kind == LEADERSHIP and stage == "open":
-            status = "leadership_application"
+            sentence = f"<@{row['applicant']}> applied to join leadership."
+            guidance = "What do we think? Who can talk to them?"
         elif kind == CWL and stage == "open":
-            status = "cwl_application"
+            sentence = f"<@{row['applicant']}> applied to become a CWL Helper."
+            guidance = "Who can follow up?"
         elif kind == LEADERSHIP and stage == "candidate" and not row["handler"]:
-            status = "candidate"
+            sentence = f"<@{row['applicant']}> is a leadership candidate who needs someone to follow up."
+            guidance = "Who can take it?"
         elif kind in TRACKS and stage == "open" and row["reminded"] == 2:
-            status = "week_old_application"
+            sentence = f"<@{row['applicant']}>’s {TRACKS[kind].label} internship application has been waiting for a week."
+            guidance = "Who can take it?"
         elif kind in TRACKS and stage == "intern" and not row["handler"] and row["reminded"] == 2:
-            status = "intern_help"
+            track = TRACKS[kind].label
+            article = "an" if track[0].lower() in "aeiou" else "a"
+            sentence = f"<@{row['applicant']}> is {article} {track} intern who needs someone to work with."
+            guidance = "Who can help?"
         elif kind in TRACKS and stage == "requested":
-            status = "approval"
+            sentence = f"<@{row['applicant']}> is ready for {TRACKS[kind].label} approval."
+            guidance = "Check their feedback before deciding."
         else:
             continue
-        counts = groups.setdefault(status, {})
-        counts[kind] = counts.get(kind, 0) + 1
+        cases.append(f"**{sentence}** {guidance}")
 
-    if not groups:
+    if not cases:
         return waiting
-
-    lines = []
-    for status, counts in groups.items():
-        total = sum(counts.values())
-        if status == "leadership_application":
-            lines.append("**Someone applied to join leadership.** Who can talk it through with them?"
-                         if total == 1 else f"**{total} people applied to join leadership.** Who can talk it through with them?")
-        elif status == "cwl_application":
-            lines.append("**Someone applied to become a CWL Helper.** Who can follow up?"
-                         if total == 1 else f"**{total} people applied to become CWL Helpers.** Who can follow up?")
-        elif status == "candidate":
-            lines.append("**A leadership candidate needs someone to follow up.** Who can take it?"
-                         if total == 1 else f"**{total} leadership candidates need follow-up.** Who can take them?")
-        else:
-            tracks = ", ".join(
-                f"{TRACKS[kind].label} ({count})" if count > 1 else TRACKS[kind].label
-                for kind, count in counts.items()
-            )
-            if status == "week_old_application":
-                if total == 1:
-                    kind = next(iter(counts))
-                    track = TRACKS[kind].label
-                    article = "An" if track[0].lower() in "aeiou" else "A"
-                    lines.append(f"**{article} {track} internship application has been waiting for a week.** Who can take it?")
-                else:
-                    lines.append(f"**Internship applications waiting a week** · {tracks}. Who can take them?")
-            elif status == "intern_help":
-                if total == 1:
-                    kind = next(iter(counts))
-                    track = TRACKS[kind].label
-                    article = "An" if track[0].lower() in "aeiou" else "A"
-                    lines.append(f"**{article} {track} intern needs someone to work with.** Who can help?")
-                else:
-                    lines.append(f"**Interns who need someone to work with** · {tracks}. Who can help?")
-            elif total == 1:
-                kind = next(iter(counts))
-                track = TRACKS[kind].label
-                article = "An" if track[0].lower() in "aeiou" else "A"
-                lines.append(f"**{article} {track} intern is ready for approval.** Check their feedback before deciding.")
-            else:
-                lines.append(f"**Interns ready for approval** · {tracks}. Check their feedback before deciding.")
-    return "\n".join(lines)
+    content = "\n".join(cases)
+    return content if len(mention_prefix) + len(content) + 1 <= 2000 else waiting
 
 
 def waiting_summaries(rows: list[dict]) -> dict[int, str | None]:

@@ -109,7 +109,7 @@ def case_embed(row: dict, member=None, blank: str | None = None, clock: str | No
         ))
     elif stage in ("open", "claimed"):
         presentation._field(embed, "Getting Started", presentation._long(
-            "💬", "Talk through which clan they’d help and what they’d take on. "
+            "💬", "Discuss whether leadership is a good fit for them. If so, talk through which clan they’d help and what they’d take on. "
             + ("After you talk, come back here to choose the next step." if private else ""), blank,
         ))
         if stage == "claimed":
