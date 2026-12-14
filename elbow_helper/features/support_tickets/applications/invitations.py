@@ -88,9 +88,9 @@ def invitation_text(rows: list[dict], room: int, waiting: str) -> str:
         helper = helpers[kind]
         article = "an" if track[0].lower() in "aeiou" else "a"
         if group["applications"] == 1 and not group["interns"]:
-            return f"**Someone applied for {article} {track} internship.**\n{helper} and leadership can help."
+            return f"**Someone applied for {article} {track} internship.** {helper} and leadership can help."
         if group["interns"] == 1 and not group["applications"]:
-            return f"**{article.capitalize()} {track} intern needs someone to work with.**\n{helper} and leadership can help."
+            return f"**{article.capitalize()} {track} intern needs someone to work with.** {helper} and leadership can help."
 
     lines = []
     for kind, group in counts.items():
@@ -102,13 +102,9 @@ def invitation_text(rows: list[dict], room: int, waiting: str) -> str:
             count = group["interns"]
             details.append(f"{count} intern" + ("s" if count != 1 else "")
                            + (" needs" if count == 1 else " need") + " someone to work with")
-        lines.append(f"**{TRACKS[kind].label}** · " + " · ".join(details))
-    helper_names = list(dict.fromkeys(helpers[kind] for kind in counts))
-    if len(helper_names) == 1:
-        helper_line = f"{helper_names[0]} and leadership can help."
-    else:
-        helper_line = f"{', '.join(helper_names)} and leadership can help."
-    return "\n".join(lines) + "\n" + helper_line
+        lines.append(f"**{TRACKS[kind].label}** · " + " · ".join(details)
+                     + f". {helpers[kind]} and leadership can help.")
+    return "\n".join(lines)
 
 
 def _co_room_invitation_text(rows: list[dict], waiting: str) -> str:
@@ -162,7 +158,7 @@ def _co_room_invitation_text(rows: list[dict], waiting: str) -> str:
                     article = "An" if track[0].lower() in "aeiou" else "A"
                     lines.append(f"**{article} {track} internship application has been waiting for a week.** Who can take it?")
                 else:
-                    lines.append(f"**Internship applications waiting a week** · {tracks}\nWho can take them?")
+                    lines.append(f"**Internship applications waiting a week** · {tracks}. Who can take them?")
             elif status == "intern_help":
                 if total == 1:
                     kind = next(iter(counts))
@@ -170,14 +166,14 @@ def _co_room_invitation_text(rows: list[dict], waiting: str) -> str:
                     article = "An" if track[0].lower() in "aeiou" else "A"
                     lines.append(f"**{article} {track} intern needs someone to work with.** Who can help?")
                 else:
-                    lines.append(f"**Interns who need someone to work with** · {tracks}\nWho can help?")
+                    lines.append(f"**Interns who need someone to work with** · {tracks}. Who can help?")
             elif total == 1:
                 kind = next(iter(counts))
                 track = TRACKS[kind].label
                 article = "An" if track[0].lower() in "aeiou" else "A"
                 lines.append(f"**{article} {track} intern is ready for approval.** Check their feedback before deciding.")
             else:
-                lines.append(f"**Interns ready for approval** · {tracks}\nCheck their feedback before deciding.")
+                lines.append(f"**Interns ready for approval** · {tracks}. Check their feedback before deciding.")
     return "\n".join(lines)
 
 
