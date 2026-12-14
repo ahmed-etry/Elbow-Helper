@@ -222,7 +222,8 @@ def _own_embed(
 async def _show(interaction: discord.Interaction, embed: discord.Embed, view: discord.ui.View | None = None):
     """Replace the private message the button sat on, or send a new private one."""
     message = interaction.message
-    if interaction.type is discord.InteractionType.component and message is not None and message.flags.ephemeral:
+    if interaction.type in (discord.InteractionType.component, discord.InteractionType.modal_submit) and \
+            message is not None and message.flags.ephemeral:
         await interaction.edit_original_response(content=None, embed=embed, view=view, allowed_mentions=NO_MENTIONS)
     else:
         extra = {"view": view} if view is not None else {}
@@ -231,7 +232,8 @@ async def _show(interaction: discord.Interaction, embed: discord.Embed, view: di
 
 async def _show_line(interaction: discord.Interaction, text: str) -> None:
     message = interaction.message
-    if interaction.type is discord.InteractionType.component and message is not None and message.flags.ephemeral:
+    if interaction.type in (discord.InteractionType.component, discord.InteractionType.modal_submit) and \
+            message is not None and message.flags.ephemeral:
         await interaction.edit_original_response(content=text, embed=None, view=None, allowed_mentions=NO_MENTIONS)
     else:
         await interaction.followup.send(content=text, ephemeral=True, allowed_mentions=NO_MENTIONS)

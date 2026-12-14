@@ -23,14 +23,14 @@ BUTTONS = {
     "mentor": ("Help this intern", discord.ButtonStyle.primary),
     "start": ("Start internship", discord.ButtonStyle.success),
     "request": ("Request approval", discord.ButtonStyle.primary),
-    "approve": ("Approve", discord.ButtonStyle.success),
+    "approve": ("Approve", discord.ButtonStyle.secondary),
     "review": ("Request review", discord.ButtonStyle.primary),
     "remind": ("Remind me", discord.ButtonStyle.secondary),
     "extend": ("Extend internship", discord.ButtonStyle.secondary),
     "handback": ("Ask someone else to take over", discord.ButtonStyle.secondary),
     "sendback": ("Discuss further", discord.ButtonStyle.secondary),
     "decline": ("Stop follow-up", discord.ButtonStyle.danger),
-    "end": ("End internship", discord.ButtonStyle.danger),
+    "end": ("End without promotion", discord.ButtonStyle.danger),
 }
 
 ROW_PLANS = {
@@ -187,7 +187,7 @@ class DetailView(discord.ui.View):
         for action in actions:
             label = None
             if action == "approve":
-                label = f"Approve {TRACKS[row['kind']].label}"
+                label = f"Promote to {TRACKS[row['kind']].label}"
             elif action == "extend" and row["due"] > time.time():
                 label = "Change check-in"
             items[action] = ActionButton(cog, row["key"], row["rev"], action, label)
@@ -230,9 +230,14 @@ class ChooseView(discord.ui.View):
 
 
 class ConfirmView(discord.ui.View):
-    def __init__(self, user_id: int, run):
+    def __init__(self, user_id: int, run, *, label: str | None = None,
+                 style: discord.ButtonStyle | None = None):
         super().__init__(timeout=600)
         self.user_id, self.run = user_id, run
+        if label:
+            self.confirm.label = label
+        if style:
+            self.confirm.style = style
 
     @discord.ui.button(label="Confirm", style=discord.ButtonStyle.success)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):

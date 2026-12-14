@@ -66,6 +66,21 @@ class ApplicationActionMixin:
         else:
             await self.dev_do(interaction, key, rev, action, days, note)
 
+    async def _internship_receipt(self, interaction, guild, actor, applicant, row, action: str) -> None:
+        embed = _embed("Internship started", member=applicant)
+        embed.title = "Internship started"
+        if action == "mentor":
+            embed.title = f"You’re helping {applicant.display_name}"
+        ticket = self._open_ticket(guild, row, actor, applicant) if row["channel"] else None
+        talk = f"Talk to <@{applicant.id}> about getting started."
+        if ticket is not None:
+            talk = f"Talk to <@{applicant.id}> in the [ticket]({ticket.jump_url}) about getting started."
+        embed.description = f"{talk} I’ll remind you on <t:{row['due']}:D>."
+        blank, _ = await self._icons()
+        if row.get("task"):
+            _field(embed, "Agreed Task", _note("📝", row["task"], blank))
+        await _show(interaction, embed)
+
     async def _ask(self, interaction, key: str, rev: int, action: str, days: int, note: str = "") -> None:
         try:
             row = await self._row(key)
@@ -81,14 +96,26 @@ class ApplicationActionMixin:
                     await self.dev_do(confirm_interaction, key, rev, action, 0, expected_roles=expected)
 
                 await _show(interaction, panels.accept_embed(row, applicant, blank, clock, add),
-                            ConfirmView(actor.id, accept))
+                            ConfirmView(actor.id, accept, label="Accept as CWL Helper"))
                 return
             title = {
-                "start": "Start internship?", "approve": f"Approve {role}?", "end": "End internship?",
+                "start": "Start internship?", "approve": f"Promote to {role}?", "end": "End without promotion?",
                 "mentor": "Help this intern?",
                 "decline": "Stop follow-up?",
             }[action]
-            embed = _embed(title, member=applicant, crest=action in ("start", "mentor"))
+            role_plan = None
+            if action in ("start", "approve") or (
+                action == "end" and applicant is not None and TRACKS[kind].intern in _ids(applicant)
+            ):
+                role_plan = self.development.role_plan(applicant, kind, action)
+            added_roles = role_plan[0] if role_plan is not None else ()
+            description = (
+                f"This ends the internship and grants {' and '.join(item.name for item in added_roles)}."
+                if action == "approve" else None
+            )
+            embed = _embed(title, description, member=applicant, crest=action in ("start", "mentor"))
+            if action in ("approve", "end"):
+                embed.title = title
             if applicant is None:
                 _field(embed, "Applicant", f"👤 <@{row['applicant']}>\n​")
             deadline = int(time.time()) + days * DAY
@@ -96,10 +123,8 @@ class ApplicationActionMixin:
                 _field(embed, "Helping", f"🎓 <@{actor.id}>")
                 _field(embed, "Agreed Task", _note("📝", note, blank))
                 _field(embed, "First Check-In", _timed(clock, f"<t:{deadline}:D>"))
-            if action in ("start", "approve") or (
-                action == "end" and applicant is not None and TRACKS[kind].intern in _ids(applicant)
-            ):
-                add, remove = self.development.role_plan(applicant, kind, action)
+            if role_plan is not None:
+                add, remove = role_plan
                 for name, roles in (("Adds", add), ("Removes", remove)):
                     if roles:
                         _field(embed, name, " ".join(role.mention for role in roles))
@@ -108,7 +133,10 @@ class ApplicationActionMixin:
 
             async def run(confirm_interaction):
                 await self.dev_do(confirm_interaction, key, rev, action, days, note, deadline)
-            await _show(interaction, embed, ConfirmView(actor.id, run))
+            confirm_label = f"Promote to {role}" if action == "approve" else \
+                "End without promotion" if action == "end" else None
+            confirm_style = discord.ButtonStyle.danger if action == "end" else None
+            await _show(interaction, embed, ConfirmView(actor.id, run, label=confirm_label, style=confirm_style))
         except ValueError as error:
             await warn(interaction, str(error))
         except discord.HTTPException:
@@ -127,12 +155,18 @@ class ApplicationActionMixin:
             if row is None:
                 emoji = {"decline": "🛑", "end": "🏁", "approve": "✅", "accept_helper": "✅"}.get(action, "✅")
                 await _show_line(interaction, f"{emoji} {done}")
-            elif done and action not in ("start", "mentor"):
+            elif action in ("remind", "extend", "extend_candidate"):
+                await _show_line(interaction, f"I’ll remind you on <t:{row['due']}:D>.")
+            elif action == "request":
+                await _show_line(interaction, "Sent to leadership for approval.")
+            elif action in ("start", "mentor"):
+                await self._internship_receipt(interaction, guild, actor, applicant, row, action)
+                if done:
+                    await warn(interaction, done)
+            elif done:
                 await _show_line(interaction, f"✅ {done}")
             else:
                 await self._show_detail(interaction, guild, actor, row)
-                if done:
-                    await warn(interaction, done)
                 if action == "review":
                     await warn(interaction, f"I’ve asked <@{row['handler']}> for feedback.")
         except ValueError as error:
@@ -230,13 +264,14 @@ class ApplicationActionMixin:
                 await self.development.apply(actor, applicant, kind, "start")
             row = await self._commit(row, stage="intern", handler=actor.id, task=note, due=due,
                                      reminded=0, release_at=0, assessment="", reason="")
+            pinned_post = self._pinned_post(TOWN_SQUARE_CHANNEL)
             sent = await self._dm(
                 row["applicant"],
                 f"<@{actor.id}> is helping you with your {_label(kind)}. "
-                f"Press **Internships** in <#{TOWN_SQUARE_CHANNEL}> to see your task and check-in.",
+                f"Press **Internships** on the {pinned_post} in <#{TOWN_SQUARE_CHANNEL}> to see your task and check-in.",
             )
             if not sent:
-                return row, f"I couldn’t DM them. Ask them to press **Internships** in <#{TOWN_SQUARE_CHANNEL}>."
+                return row, f"I couldn’t DM them. Ask them to press **Internships** on the {pinned_post} in <#{TOWN_SQUARE_CHANNEL}>."
             return row, ""
         if action == "approve":
             await self.development.apply(actor, applicant, kind, "approve")
@@ -313,8 +348,8 @@ class ApplicationActionMixin:
                 if handler:
                     handler_sent = await self._dm(
                         handler,
-                        f"Core approved candidacy for <@{applicant.id}>. Talk with them about what comes next. "
-                        f"Check in by <t:{result['due']}:D>. Open **Applications** in <#{CO_ROOM_CHANNEL}> to follow up.", result,
+                        f"Core approved candidacy for <@{applicant.id}>. Talk to them about getting started. "
+                        f"I’ll remind you on <t:{result['due']}:D>.", result,
                     )
                     if not handler_sent:
                         text += f" I couldn't DM <@{handler}>. Please contact them directly."

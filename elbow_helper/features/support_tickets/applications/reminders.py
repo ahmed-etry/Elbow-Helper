@@ -44,6 +44,12 @@ TICK_SECONDS = 300
 
 
 class ApplicationReminderMixin:
+    def _pinned_post(self, room: int) -> str:
+        """Link an intro known to be pinned in this process, otherwise name it plainly."""
+        urls = getattr(self, "_intro_post_urls", {})
+        url = urls.get(room)
+        return f"[pinned post]({url})" if url else "pinned post"
+
     async def _delete_notice(self, message_id: int) -> None:
         for room in SCOPES:
             channel = self.bot.get_channel(room)
@@ -142,8 +148,16 @@ class ApplicationReminderMixin:
         if not pinned:
             try:
                 await found.pin()
+                pinned = True
             except discord.HTTPException:
                 LOGGER.warning("Could not pin the intro in %s", room, exc_info=True)
+        urls = getattr(self, "_intro_post_urls", None)
+        if urls is None:
+            urls = self._intro_post_urls = {}
+        if pinned:
+            urls[room] = found.jump_url
+        else:
+            urls.pop(room, None)
 
     async def dev_run(self) -> None:
         await self.bot.wait_until_ready()
