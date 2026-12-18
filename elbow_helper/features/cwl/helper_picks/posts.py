@@ -22,7 +22,7 @@ from .views import HelperPostView
 
 
 LOGGER = logging.getLogger(__name__)
-EMOJIS = ('war_sword', 'refresh', 'war_shield', 'Clock', 'RedCross', 'GreenTick', 'letsgoooooo')
+EMOJIS = ('war_sword', 'war_shield', 'Clock', 'RedCross', 'GreenTick', 'letsgoooooo')
 BANNER = 'banner.png'
 BOARD = 'helpers-board.png'
 GAP = '\n\u200b'
@@ -46,8 +46,8 @@ def _embeds(season, emojis, sat_out, started):
     if started is not None:
         post.description = 'These are the helpers for each clan this CWL.' + GAP
         post.add_field(name='Changing picks', inline=False, value=(
-            f'{emojis.get("refresh") or ""} <@&{LEAD_CWL_ROLE_ID}> can still move helpers '
-            f'with Change a Clan{GAP}'
+            f'{emojis.get("war_shield") or ""} <@&{LEAD_CWL_ROLE_ID}> can still move helpers '
+            f'with Manage Helpers{GAP}'
         ).lstrip())
         actual_start = datetime.fromtimestamp(started / SECOND, timezone.utc)
         post.add_field(name='CWL started', inline=False,
@@ -57,7 +57,7 @@ def _embeds(season, emojis, sat_out, started):
     post.description = ("Pick the clans you'll help this CWL. You get their helper roles right away, "
                         'and their threads ping you when CWL starts.' + GAP)
     post.add_field(name='Changing picks', inline=False,
-                   value=f'{emojis.get("refresh") or ""} Press Change a Clan any time before CWL starts{GAP}'.lstrip())
+                   value=f'{emojis.get("war_sword") or ""} Press Pick My Clans again before CWL starts{GAP}'.lstrip())
     post.add_field(name='Picks are a preference', inline=False, value=(
         f'{emojis.get("war_shield") or ""} <@&{LEAD_CWL_ROLE_ID}> may work out a move with you '
         f'where help is needed most{GAP}'
@@ -182,9 +182,11 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
         board_changed = message is None or key != state.get('board_key')
         controls_changed = False
         if message is not None:
-            buttons = {button.custom_id: button.disabled for row in message.components for button in row.children}
-            controls_changed = (state.get('message_id') != message.id
-                                or buttons != {'cwl:helpers:pick': not is_open, 'cwl:helpers:change': False})
+            buttons = {button.custom_id: (button.label, button.disabled)
+                       for row in message.components for button in row.children}
+            expected = {button.custom_id: (button.label, button.disabled)
+                        for button in HelperPostView(self, is_open=is_open).children}
+            controls_changed = state.get('message_id') != message.id or buttons != expected
         content_changed = message is not None and not is_open and message.content != started_content
         if (not board_changed and not controls_changed and not content_changed
                 and state.get('showing_sat_out') == list(sat_out)

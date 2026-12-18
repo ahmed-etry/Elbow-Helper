@@ -28,10 +28,6 @@ class _ShownMessage:
         await self.interaction.edit_original_response(**kwargs)
 
 
-def _menu_view(interaction):
-    return BaseTimeoutView(timeout=MENU_TIMEOUT_SECONDS).bind_message(_ShownMessage(interaction))
-
-
 def text_view(text):
     return discord.ui.LayoutView(timeout=None).add_item(discord.ui.TextDisplay(text))
 
@@ -74,13 +70,13 @@ class HelperPostView(BaseTimeoutView):
             self.pick.style = discord.ButtonStyle.secondary
         if emojis is not None:
             self.pick.emoji = _emoji(emojis, 'war_sword')
-            self.change.emoji = _emoji(emojis, 'refresh')
+            self.change.emoji = _emoji(emojis, 'war_shield')
 
     @discord.ui.button(label='Pick My Clans', style=discord.ButtonStyle.success, custom_id='cwl:helpers:pick')
     async def pick(self, interaction, button):
         await self._begin(interaction, change=False)
 
-    @discord.ui.button(label='Change a Clan', style=discord.ButtonStyle.secondary, custom_id='cwl:helpers:change')
+    @discord.ui.button(label='Manage Helpers', style=discord.ButtonStyle.secondary, custom_id='cwl:helpers:change')
     async def change(self, interaction, button):
         await self._begin(interaction, change=True)
 
@@ -88,32 +84,84 @@ class HelperPostView(BaseTimeoutView):
         season = self.cog._latest_helper_signup()
         if season is None or interaction.message.id != self.cog._helper_state(season).get('message_id'):
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
-        lead = change and may_move_helpers(interaction.user)
-        if change and not lead and self.cog._open_helper_season() != season:
+        if change and not may_move_helpers(interaction.user):
             return await deny(interaction)
         if not self.cog._may_edit_helper_picks(interaction.user, season, interaction.user.id, allow_move=change):
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
-        if lead:
-            view = _menu_view(interaction)
-            menu = discord.ui.UserSelect()
-
-            async def select_member(selection):
-                member = menu.values[0]
-                view.stop()
-                if (not isinstance(member, discord.Member) or not (
-                    member.get_role(HELPER_CWL_BASE_ROLE_ID)
-                    or str(member.id) in self.cog._helper_state(season)['members']
-                )):
-                    return await selection.response.edit_message(content=DEFAULT_FAILURE_MESSAGE, view=None)
-                await selection.response.defer()
-                subject = None if member.id == selection.user.id else member.display_name
-                await HelperPickFlow(self.cog, season, member.id, subject=subject).start(selection)
-
-            menu.callback = select_member
-            view.add_item(menu)
+        if change:
+            helpers = _helper_choices(self.cog, interaction.guild, season)
+            if not helpers:
+                return await interaction.response.send_message('No CWL helpers found.', ephemeral=True)
+            view = HelperChooserView(self.cog, season, interaction, helpers)
             return await interaction.response.send_message(view=view, ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await HelperPickFlow(self.cog, season, interaction.user.id, allow_move=change).start(interaction)
+        await HelperPickFlow(self.cog, season, interaction.user.id, allow_move=False).start(interaction)
+
+
+def _is_helper_choice(cog, season, member):
+    return bool(member.get_role(HELPER_CWL_BASE_ROLE_ID)
+                or str(member.id) in cog._helper_state(season)['members'])
+
+
+def _helper_choices(cog, guild, season):
+    return sorted((member for member in guild.members if _is_helper_choice(cog, season, member)),
+                  key=lambda member: (member.display_name.casefold(), member.id))
+
+
+class HelperChooserView(BaseTimeoutView):
+    """Private list of CWL helpers for a lead to open in the editor."""
+
+    def __init__(self, cog, season, interaction, helpers):
+        super().__init__(timeout=MENU_TIMEOUT_SECONDS)
+        self.bind_message(_ShownMessage(interaction))
+        self.cog = cog
+        self.season = season
+        self.helpers = helpers
+        self.page = 0
+        self._build()
+
+    def _build(self):
+        self.clear_items()
+        pages = -(-len(self.helpers) // SELECT_LIMIT)
+        self.page = min(self.page, pages - 1)
+        shown = self.helpers[self.page * SELECT_LIMIT:(self.page + 1) * SELECT_LIMIT]
+        repeated = {name for name, count in Counter(
+            member.display_name.casefold() for member in self.helpers).items() if count > 1}
+        menu = discord.ui.Select(placeholder='Choose a CWL helper', options=[
+            discord.SelectOption(
+                label=member.display_name[:100], value=str(member.id),
+                description=member.name[:100] if member.display_name.casefold() in repeated else None,
+            ) for member in shown
+        ])
+        menu.callback = self._selected
+        self.add_item(menu)
+        for label, destination in ((PREV_PAGE_LABEL, self.page - 1), (NEXT_PAGE_LABEL, self.page + 1)):
+            if 0 <= destination < pages:
+                button = discord.ui.Button(label=label)
+                button.callback = self._turn(destination)
+                self.add_item(button)
+
+    def _turn(self, destination):
+        async def callback(interaction):
+            if not may_move_helpers(interaction.user):
+                self.stop()
+                return await deny(interaction)
+            self.page = destination
+            self._build()
+            await interaction.response.edit_message(view=self)
+        return callback
+
+    async def _selected(self, selection):
+        self.stop()
+        if not may_move_helpers(selection.user):
+            return await deny(selection)
+        member = selection.guild.get_member(int(selection.data['values'][0]))
+        if (member is None or self.cog._latest_helper_signup() != self.season
+                or not _is_helper_choice(self.cog, self.season, member)):
+            return await selection.response.edit_message(content=DEFAULT_FAILURE_MESSAGE, view=None)
+        await selection.response.defer()
+        subject = None if member.id == selection.user.id else member.display_name
+        await HelperPickFlow(self.cog, self.season, member.id, subject=subject).start(selection)
 
 
 class HelperPickFlow:
