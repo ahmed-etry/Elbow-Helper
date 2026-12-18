@@ -210,9 +210,10 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
             if not is_open:
                 fields['allowed_mentions'] = discord.AllowedMentions.none()
             if board_changed:
-                png = await self._helper_board.render(key, self._helper_looks, picks)
-                fields['attachments'] = [item for item in message.attachments if item.filename != BOARD]
-                fields['attachments'].append(discord.File(BytesIO(png), filename=BOARD))
+                banner, png = await asyncio.gather(self._helper_board.banner(),
+                                                   self._helper_board.render(key, self._helper_looks, picks))
+                fields['attachments'] = [discord.File(BytesIO(banner), filename=BANNER),
+                                         discord.File(BytesIO(png), filename=BOARD)]
             result = await self.bot.publishing.edit_message(message, **fields)
             if not result:
                 if isinstance(result.error, discord.NotFound):
