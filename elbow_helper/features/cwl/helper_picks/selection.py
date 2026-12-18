@@ -14,7 +14,7 @@ from elbow_helper.infrastructure.discord.interactions import DEFAULT_FAILURE_MES
 from elbow_helper.infrastructure.discord.war_emojis import cwl_league_emoji_name
 
 from ..config import CWL_CLAN_NAMES
-from .views import _emoji, may_move_helpers
+from .views import _emoji, may_move_helpers, text_view
 
 
 LOGGER = logging.getLogger(__name__)
@@ -146,16 +146,18 @@ class CwlHelperSelectionMixin:
         async with self._helper_picks_lock:
             success = await self._commit_helper_picks(interaction, flow)
         if not success:
-            return await interaction.edit_original_response(content=DEFAULT_FAILURE_MESSAGE, view=None)
-        if not flow.picks:
-            return await interaction.delete_original_response()
-        parts = [f'{self._helper_clan_name(code)} as '
-                 f'{discord.utils.escape_mentions(discord.utils.escape_markdown(name))}'
-                 for code, (_, name) in flow.picks.items()]
-        listing = parts[0] if len(parts) == 1 else f'{", ".join(parts[:-1])} and {parts[-1]}'
-        tick = self._helper_emojis.current.get('GreenTick')
-        await interaction.edit_original_response(content=f"{tick or ''} You're helping {listing}.".lstrip(),
-                                                 view=None, allowed_mentions=discord.AllowedMentions.none())
+            text = DEFAULT_FAILURE_MESSAGE
+        elif not flow.picks:
+            text = flow._say("You're not helping any clan this CWL.", "{name} isn't helping any clan this CWL.")
+        else:
+            parts = [f'{self._helper_clan_name(code)} as '
+                     f'{discord.utils.escape_mentions(discord.utils.escape_markdown(name))}'
+                     for code, (_, name) in flow.picks.items()]
+            listing = parts[0] if len(parts) == 1 else f'{", ".join(parts[:-1])} and {parts[-1]}'
+            tick = self._helper_emojis.current.get('GreenTick')
+            who = "You're helping" if flow.subject is None else f'{flow.subject} is helping'
+            text = f"{tick or ''} {who} {listing}.".lstrip()
+        await interaction.edit_original_response(view=text_view(text), allowed_mentions=discord.AllowedMentions.none())
 
     async def _commit_helper_picks(self, interaction, flow):
         actor = interaction.user
@@ -166,8 +168,9 @@ class CwlHelperSelectionMixin:
         if flow.picks:
             accounts = await asyncio.to_thread(self._helper_accounts.for_member, flow.member_id)
             linked = {account.player_tag: account.player_name for account in accounts}
-            if any(code not in CLAN_CWL_HELPER_ROLE_IDS or tag not in linked
-                   for code, (tag, _) in flow.picks.items()):
+            if (len({tag for tag, _ in flow.picks.values()}) != len(flow.picks)
+                    or any(code not in CLAN_CWL_HELPER_ROLE_IDS or tag not in linked
+                           for code, (tag, _) in flow.picks.items())):
                 return False
             if any((draft := self._bonus_draft(code, flow.season)) and draft.get('post_id')
                    for code in flow.picks.keys() - flow.original.keys()):

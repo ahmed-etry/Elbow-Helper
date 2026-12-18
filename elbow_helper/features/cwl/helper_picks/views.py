@@ -1,14 +1,21 @@
 """Private clan and account selection from the monthly helper post."""
 
+import asyncio
+from collections import Counter
+
 import discord
 
 from elbow_helper.configuration.roles import CORE, HELPER_CWL_BASE_ROLE_ID, LEAD_CWL_ROLE_ID
-from elbow_helper.infrastructure.discord.interactions import DEFAULT_FAILURE_MESSAGE, deny
+from elbow_helper.infrastructure.discord.interactions import (
+    DEFAULT_FAILURE_MESSAGE, deny, fail, is_unknown_interaction_error, log_interaction_error,
+)
 from elbow_helper.infrastructure.discord.pagination import NEXT_PAGE_LABEL, PREV_PAGE_LABEL
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
 
 
 MENU_TIMEOUT_SECONDS = 14 * 60
+MAX_CLANS = 4
+SELECT_LIMIT = 25
 
 
 class _ShownMessage:
@@ -23,6 +30,30 @@ class _ShownMessage:
 
 def _menu_view(interaction):
     return BaseTimeoutView(timeout=MENU_TIMEOUT_SECONDS).bind_message(_ShownMessage(interaction))
+
+
+def text_view(text):
+    return discord.ui.LayoutView(timeout=None).add_item(discord.ui.TextDisplay(text))
+
+
+class _EditorView(discord.ui.LayoutView):
+    def __init__(self, interaction):
+        super().__init__(timeout=MENU_TIMEOUT_SECONDS)
+        self.shown = _ShownMessage(interaction)
+
+    async def on_error(self, interaction, error, item, /):
+        log_interaction_error(interaction, error, source=f'{self.__class__.__name__}.{item.__class__.__name__}')
+        if not is_unknown_interaction_error(error):
+            await fail(interaction)
+
+    async def on_timeout(self):
+        for child in self.walk_children():
+            if hasattr(child, 'disabled'):
+                child.disabled = True
+        try:
+            await self.shown.edit(view=self)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
 
 
 def _emoji(catalog, name):
@@ -74,100 +105,184 @@ class HelperPostView(BaseTimeoutView):
                     or str(member.id) in self.cog._helper_state(season)['members']
                 )):
                     return await selection.response.edit_message(content=DEFAULT_FAILURE_MESSAGE, view=None)
-                await HelperPickFlow(self.cog, season, member.id).show_clans(selection, edit=True)
+                await selection.response.defer()
+                subject = None if member.id == selection.user.id else member.display_name
+                await HelperPickFlow(self.cog, season, member.id, subject=subject).start(selection)
 
             menu.callback = select_member
             view.add_item(menu)
             return await interaction.response.send_message(view=view, ephemeral=True)
-        await HelperPickFlow(self.cog, season, interaction.user.id, allow_move=change).show_clans(interaction)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await HelperPickFlow(self.cog, season, interaction.user.id, allow_move=change).start(interaction)
 
 
 class HelperPickFlow:
-    def __init__(self, cog, season, member_id, *, allow_move=True):
+    """One private editor. Nothing is stored until Save."""
+
+    def __init__(self, cog, season, member_id, *, allow_move=True, subject=None):
         self.cog = cog
         self.season = season
         self.member_id = member_id
         self.allow_move = allow_move
-        self.original = cog._helper_state(season)['members'].get(str(member_id), {})
-        self.clans = ()
+        self.subject_name = subject
+        self.subject = subject and discord.utils.escape_mentions(discord.utils.escape_markdown(subject))
+        self.original = {code: list(pick) for code, pick in cog._helper_state(season)['members'].get(
+            str(member_id), {}).items()}
         self.accounts = []
+        self.clans = ()
+        self.assign = {}
+        self.pages = {}
         self.picks = {}
+        self._order = ()
+        self._view = None
+        self._lock = asyncio.Lock()
 
-    async def show_clans(self, interaction, *, edit=False):
+    async def start(self, interaction):
         options = self.cog._helper_clan_options()
-        if not options or not self.cog._may_edit_helper_picks(
+        if not options or not self._may_edit(interaction):
+            return await self._finish(interaction, DEFAULT_FAILURE_MESSAGE)
+        self.accounts = await self.cog._linked_helper_accounts(self.member_id)
+        self._order = tuple(option.value for option in options)
+        self.clans = tuple(code for code in self._order if code in self.original)
+        linked = {account.player_tag for account in self.accounts}
+        self.assign = {}
+        for code in self.clans:
+            tag = self.original[code][0]
+            self.assign[code] = tag if tag in linked and tag not in self.assign.values() else None
+        await self._render(interaction)
+
+    def _may_edit(self, interaction):
+        return self.cog._may_edit_helper_picks(
             interaction.user, self.season, self.member_id, allow_move=self.allow_move,
-        ):
-            if edit:
-                return await interaction.response.edit_message(content=DEFAULT_FAILURE_MESSAGE, view=None)
-            return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
-        for option in options:
-            option.default = option.value in self.original
-        self.clans = tuple(option.value for option in options if option.default)
-        menu = discord.ui.Select(placeholder='Pick your clans', min_values=0,
-                                 max_values=min(4, len(options)), options=options)
-        view = _menu_view(interaction).add_item(menu)
-
-        async def select_clans(selection):
-            selected = set(menu.values)
-            self.clans = tuple(option.value for option in options if option.value in selected)
-            await selection.response.defer()
-            view.stop()
-            if not self.clans:
-                await self.cog._save_helper_picks(selection, self)
-                return
-            self.accounts = await self.cog._linked_helper_accounts(self.member_id)
-            if len(self.accounts) < len(self.clans):
-                return await selection.edit_original_response(content=DEFAULT_FAILURE_MESSAGE, view=None)
-            await self._show_account(selection, 0)
-
-        menu.callback = select_clans
-        question = 'Where will you help this CWL?'
-        if edit:
-            await interaction.response.edit_message(content=question, view=view)
-        else:
-            await interaction.response.send_message(question, view=view, ephemeral=True)
-
-    async def _show_account(self, interaction, index, page=0):
-        code = self.clans[index]
-        if not self.cog._may_edit_helper_picks(
-            interaction.user, self.season, self.member_id, allow_move=self.allow_move,
-        ):
-            return await interaction.edit_original_response(content=DEFAULT_FAILURE_MESSAGE, view=None)
-        chosen = {tag for tag, _ in self.picks.values()}
-        accounts = [account for account in self.accounts if account.player_tag not in chosen]
-        available = {account.player_tag: account.player_name for account in accounts}
-        view = _menu_view(interaction)
-        menu = discord.ui.Select(placeholder='Choose an account', options=[
-            discord.SelectOption(label=account.player_name, value=account.player_tag,
-                                 description=f'TH{account.townhall}' if account.townhall else None)
-            for account in accounts[page * 25:(page + 1) * 25]
-        ])
-
-        async def select_account(selection):
-            await selection.response.defer()
-            view.stop()
-            tag = menu.values[0]
-            self.picks[code] = (tag, available[tag])
-            if len(self.picks) == len(self.clans):
-                await self.cog._save_helper_picks(selection, self)
-            else:
-                await self._show_account(selection, index + 1)
-
-        menu.callback = select_account
-        view.add_item(menu)
-        for label, destination in ((PREV_PAGE_LABEL, page - 1), (NEXT_PAGE_LABEL, page + 1)):
-            if 0 <= destination < (len(accounts) + 24) // 25:
-                button = discord.ui.Button(label=label)
-
-                async def turn(selection, target=destination):
-                    await selection.response.defer()
-                    view.stop()
-                    await self._show_account(selection, index, target)
-
-                button.callback = turn
-                view.add_item(button)
-        clan = self.cog._helper_clan_name(code)
-        await interaction.edit_original_response(
-            content=f'Which account will be in {clan}? ({index + 1} of {len(self.clans)})', view=view,
         )
+
+    def _say(self, you, other):
+        return you if self.subject is None else other.replace('{name}', self.subject)
+
+    def _ready(self):
+        if not self.clans:
+            return bool(self.original)
+        return all(self.assign.get(code) for code in self.clans)
+
+    def _set_clans(self, values):
+        selected = set(values)
+        self.clans = tuple(code for code in self._order if code in selected)
+        linked = {account.player_tag for account in self.accounts}
+        assign = {code: self.assign[code] for code in self.clans if code in self.assign}
+        for code in self.clans:
+            if code not in assign:
+                tag = self.original.get(code, [None])[0]
+                assign[code] = tag if tag in linked and tag not in assign.values() else None
+        self.assign = assign
+
+    def _set_account(self, code, tag):
+        if tag not in {account.player_tag for account in self.accounts}:
+            return
+        for other, other_tag in self.assign.items():
+            if other != code and other_tag == tag:
+                self.assign[other] = self.assign.get(code)
+        self.assign[code] = tag
+
+    def _handler(self, view, apply):
+        async def callback(interaction):
+            await interaction.response.defer()
+            async with self._lock:
+                if view is not self._view:
+                    return
+                if not self._may_edit(interaction):
+                    return await self._finish(interaction, DEFAULT_FAILURE_MESSAGE)
+                apply()
+                await self._render(interaction)
+        return callback
+
+    async def _finish(self, interaction, text):
+        if self._view is not None:
+            self._view.stop()
+            self._view = None
+        await interaction.edit_original_response(view=text_view(text), allowed_mentions=discord.AllowedMentions.none())
+
+    def _account_options(self, code):
+        assigned = self.assign.get(code)
+        repeated = {name for name, count in Counter(
+            account.player_name.casefold() for account in self.accounts).items() if count > 1}
+        pages = 1
+        accounts = self.accounts
+        page = 0
+        if len(accounts) > SELECT_LIMIT:
+            current = next((account for account in accounts if account.player_tag == assigned), None)
+            others = [account for account in accounts if account is not current]
+            size = SELECT_LIMIT - (current is not None)
+            pages = -(-len(others) // size)
+            page = min(self.pages.get(code, 0), pages - 1)
+            accounts = ([current] if current else []) + others[page * size:(page + 1) * size]
+
+        def option(account):
+            details = [f'TH{account.townhall}'] if account.townhall else []
+            if account.player_name.casefold() in repeated:
+                details.append(account.player_tag)
+            return discord.SelectOption(
+                label=account.player_name[:100], value=account.player_tag,
+                description=' · '.join(details)[:100] or None, default=account.player_tag == assigned,
+            )
+        return [option(account) for account in accounts], page, pages
+
+    async def _render(self, interaction):
+        view = _EditorView(interaction)
+        no_accounts = self._say('You have no linked Clash accounts.', '{name} has no linked Clash accounts.')
+        if not self.accounts and not self.original:
+            view.add_item(discord.ui.TextDisplay(no_accounts))
+        else:
+            view.add_item(discord.ui.TextDisplay(
+                self._say('Where will you help this CWL?', 'Where will {name} help this CWL?')))
+            if not self.accounts:
+                view.add_item(discord.ui.TextDisplay(no_accounts))
+            options = self.cog._helper_clan_options()
+            for option in options:
+                option.default = option.value in self.clans
+            limit = max(1, min(MAX_CLANS, len(options), max(len(self.accounts), len(self.clans))))
+            placeholder = 'Choose your clans' if self.subject is None else f"Choose {self.subject_name}'s clans"
+            menu = discord.ui.Select(placeholder=placeholder[:150], min_values=0, max_values=limit,
+                                     options=options)
+            menu.callback = self._handler(view, lambda: self._set_clans(menu.values))
+            view.add_item(discord.ui.ActionRow(menu))
+            if self.accounts:
+                for code in self.clans:
+                    self._add_account_rows(view, code)
+            if self.clans or self.original:
+                save = discord.ui.Button(label='Save', style=discord.ButtonStyle.success, disabled=not self._ready())
+                save.callback = self._save(view)
+                view.add_item(discord.ui.ActionRow(save))
+        if self._view is not None:
+            self._view.stop()
+        self._view = view
+        await interaction.edit_original_response(view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    def _add_account_rows(self, view, code):
+        options, page, pages = self._account_options(code)
+        view.add_item(discord.ui.TextDisplay(f'**{self.cog._helper_clan_name(code)}**'))
+        menu = discord.ui.Select(placeholder='Choose an account', options=options)
+        menu.callback = self._handler(view, lambda: self._set_account(code, menu.values[0]))
+        view.add_item(discord.ui.ActionRow(menu))
+        buttons = []
+        for label, destination in ((PREV_PAGE_LABEL, page - 1), (NEXT_PAGE_LABEL, page + 1)):
+            if 0 <= destination < pages:
+                button = discord.ui.Button(label=label)
+                button.callback = self._handler(view, lambda target=destination: self.pages.__setitem__(code, target))
+                buttons.append(button)
+        if buttons:
+            view.add_item(discord.ui.ActionRow(*buttons))
+
+    def _save(self, view):
+        async def callback(interaction):
+            await interaction.response.defer()
+            async with self._lock:
+                if view is not self._view or not self._ready():
+                    return
+                if not self._may_edit(interaction):
+                    return await self._finish(interaction, DEFAULT_FAILURE_MESSAGE)
+                names = {account.player_tag: account.player_name for account in self.accounts}
+                self.picks = {code: (self.assign[code], names[self.assign[code]]) for code in self.clans}
+                self._view = None
+                view.stop()
+                await self.cog._save_helper_picks(interaction, self)
+        return callback
