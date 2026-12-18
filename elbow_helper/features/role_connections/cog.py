@@ -26,7 +26,9 @@ from discord.ext import commands
 from elbow_helper.infrastructure.discord.interactions import deny
 from elbow_helper.infrastructure.discord.interactions import send_bound_view
 from elbow_helper.configuration.guild import GUILD_ID
+from elbow_helper.configuration.roles import COMMITMENT_DIVIDER_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
+from elbow_helper.configuration.roles import RESPONSIBILITY_DIVIDER_ROLE_ID
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
 
@@ -66,6 +68,7 @@ class RoleConnections(commands.Cog):
         self._scan_lock = asyncio.Lock()
         self._scan_tasks: set[asyncio.Task] = set()
         self._invalid_connection_signature: tuple[str, ...] = ()
+        self._divider_task: asyncio.Task | None = None
 
     @staticmethod
     def _invalid_connection_indexes(
@@ -107,6 +110,8 @@ class RoleConnections(commands.Cog):
         for task in tuple(self._scan_tasks):
             if not task.done():
                 task.cancel()
+        if self._divider_task and not self._divider_task.done():
+            self._divider_task.cancel()
 
     def new_connection_id(self) -> str:
         return f"rc_{int(time.time() * 1000)}"
@@ -460,7 +465,71 @@ class RoleConnections(commands.Cog):
             return
         member = guild.get_member(member_id)
         if member:
-            await self._apply_connections_to_member(member, reason="Update role connections")
+            added, removed = await self._apply_connections_to_member(member, reason="Update role connections")
+            if not added and not removed:
+                # Role changes made above raise another update, which brings the divider in line.
+                await self._sync_responsibility_divider(member)
+
+    def _divider_markers(self, guild: discord.Guild) -> tuple[discord.Role, discord.Role] | None:
+        """The My responsibility and My commitment roles, only when they can be trusted."""
+        top = guild.get_role(RESPONSIBILITY_DIVIDER_ROLE_ID)
+        bottom = guild.get_role(COMMITMENT_DIVIDER_ROLE_ID)
+        if top is None or bottom is None or top <= bottom:
+            return None
+        return top, bottom
+
+    async def _sync_responsibility_divider(self, member: discord.Member) -> None:
+        markers = self._divider_markers(member.guild)
+        if markers is None:
+            return
+        top, bottom = markers
+        wanted = any(bottom < role < top for role in member.roles)
+        if wanted == (member.get_role(top.id) is not None):
+            return
+        try:
+            if wanted:
+                await member.add_roles(top, reason="Sync responsibility divider")
+            else:
+                await member.remove_roles(top, reason="Sync responsibility divider")
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            _log_role_change_failure(member, top, wanted, exc)
+
+    def _schedule_divider_sweep(self) -> None:
+        if self._divider_task and not self._divider_task.done():
+            self._divider_task.cancel()
+        self._divider_task = asyncio.create_task(self._divider_sweep())
+
+    async def _divider_sweep(self) -> None:
+        # Cached members only, so a burst of role moves costs one pass and no API reads.
+        await asyncio.sleep(ROLE_CHANGE_DELAY_SECONDS)
+        guild = self.bot.get_guild(GUILD_ID)
+        if guild is None:
+            return
+        for member in guild.members:
+            await self._sync_responsibility_divider(member)
+
+    def _in_divider_range(self, role: discord.Role) -> bool:
+        markers = self._divider_markers(role.guild)
+        return markers is not None and (
+            role.id in (RESPONSIBILITY_DIVIDER_ROLE_ID, COMMITMENT_DIVIDER_ROLE_ID)
+            or markers[1] < role < markers[0]
+        )
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        self._schedule_divider_sweep()
+
+    @commands.Cog.listener()
+    async def on_guild_role_update(self, before: discord.Role, after: discord.Role):
+        if before.guild.id == GUILD_ID and before.position != after.position and (
+            self._in_divider_range(before) or self._in_divider_range(after)
+        ):
+            self._schedule_divider_sweep()
+
+    @commands.Cog.listener()
+    async def on_guild_role_delete(self, role: discord.Role):
+        if role.guild.id == GUILD_ID and self._in_divider_range(role):
+            self._schedule_divider_sweep()
 
     @app_commands.command(name="connections", description="Manage rules that add or remove member roles.")
     @app_commands.guilds(discord.Object(id=GUILD_ID))
