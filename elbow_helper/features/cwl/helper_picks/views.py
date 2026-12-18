@@ -8,6 +8,23 @@ from elbow_helper.infrastructure.discord.pagination import NEXT_PAGE_LABEL, PREV
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
 
 
+MENU_TIMEOUT_SECONDS = 14 * 60
+
+
+class _ShownMessage:
+    """Edits the message an interaction showed, for as long as its token lives."""
+
+    def __init__(self, interaction):
+        self.interaction = interaction
+
+    async def edit(self, **kwargs):
+        await self.interaction.edit_original_response(**kwargs)
+
+
+def _menu_view(interaction):
+    return BaseTimeoutView(timeout=MENU_TIMEOUT_SECONDS).bind_message(_ShownMessage(interaction))
+
+
 def _emoji(catalog, name):
     token = catalog.get(name) if name else None
     return discord.PartialEmoji.from_str(token) if token else None
@@ -46,11 +63,12 @@ class HelperPostView(BaseTimeoutView):
         if not self.cog._may_edit_helper_picks(interaction.user, season, interaction.user.id, allow_move=change):
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
         if lead:
-            view = BaseTimeoutView(timeout=180)
+            view = _menu_view(interaction)
             menu = discord.ui.UserSelect()
 
             async def select_member(selection):
                 member = menu.values[0]
+                view.stop()
                 if (not isinstance(member, discord.Member) or not (
                     member.get_role(HELPER_CWL_BASE_ROLE_ID)
                     or str(member.id) in self.cog._helper_state(season)['members']
@@ -83,21 +101,16 @@ class HelperPickFlow:
             if edit:
                 return await interaction.response.edit_message(content=DEFAULT_FAILURE_MESSAGE, view=None)
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
+        for option in options:
+            option.default = option.value in self.original
+        self.clans = tuple(option.value for option in options if option.default)
         menu = discord.ui.Select(placeholder='Pick your clans', min_values=0,
                                  max_values=min(4, len(options)), options=options)
-        button = discord.ui.Button(label='Next', style=discord.ButtonStyle.primary, disabled=True)
-        view = BaseTimeoutView(timeout=180).add_item(menu).add_item(button)
+        view = _menu_view(interaction).add_item(menu)
 
         async def select_clans(selection):
             selected = set(menu.values)
             self.clans = tuple(option.value for option in options if option.value in selected)
-            button.disabled = False
-            await selection.response.edit_message(view=view)
-
-        async def advance(selection):
-            if button.disabled:
-                await selection.response.defer()
-                return
             await selection.response.defer()
             view.stop()
             if not self.clans:
@@ -109,7 +122,6 @@ class HelperPickFlow:
             await self._show_account(selection, 0)
 
         menu.callback = select_clans
-        button.callback = advance
         question = 'Where will you help this CWL?'
         if edit:
             await interaction.response.edit_message(content=question, view=view)
@@ -125,7 +137,7 @@ class HelperPickFlow:
         chosen = {tag for tag, _ in self.picks.values()}
         accounts = [account for account in self.accounts if account.player_tag not in chosen]
         available = {account.player_tag: account.player_name for account in accounts}
-        view = BaseTimeoutView(timeout=180)
+        view = _menu_view(interaction)
         menu = discord.ui.Select(placeholder='Choose an account', options=[
             discord.SelectOption(label=account.player_name, value=account.player_tag,
                                  description=f'TH{account.townhall}' if account.townhall else None)
