@@ -60,6 +60,7 @@ timezone = dt_timezone
 PENDING_ROSTER_HUB_LINK = "{CWL_TRANSFER_HUB_LINK}"
 FIRST_BRIEF_SEASON = "2027-01"
 CWL_RULES_TITLE = "Rules about attacking in CWL"
+SIGNUP_ANNOUNCEMENT_GRACE = timedelta(minutes=10)
 
 
 def render_cwl_brief(season, code, board_url, roster_url, rotations, helper_accounts):
@@ -567,7 +568,7 @@ class CwlAnnouncementMixin:
                 await send_signup_event(
                     "opening",
                     signup_key,
-                    signup_time_utc,
+                    signup_time_utc + SIGNUP_ANNOUNCEMENT_GRACE,
                     SIGNUP_STATEMENT,
                     react=True,
                 )
