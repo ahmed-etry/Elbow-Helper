@@ -195,23 +195,46 @@ class CwlHelperSelectionMixin:
         finally:
             self._season_check_requested.set()
 
+    async def _undo_helper_roles(self, season, member, changed, reason):
+        for code, role, added in reversed(changed):
+            try:
+                async with self._helper_role_locks[code]:
+                    if added:
+                        await member.remove_roles(role, reason=reason)
+                    elif not ((draft := self._bonus_draft(code, season)) and draft.get('post_id')):
+                        await member.add_roles(role, reason=reason)
+            except discord.HTTPException:
+                LOGGER.exception('Could not undo CWL helper role %s for member %s', role.id, member.id)
+
     async def _apply_helper_roles(self, season, guild):
         state = self._helper_state(season)
         pending = state['pending']
         member_id, desired = pending['member'], pending['picks']
         current = dict(state['members'].get(member_id, {}))
+
+        def clear_pending(seasons):
+            picks = seasons[season]['helper_picks']
+            if picks.get('pending') != pending:
+                return False
+            del picks['pending']
+            return True
+
         try:
             member = await guild.fetch_member(int(member_id))
         except discord.NotFound:
-            def clear_departed(seasons):
-                picks = seasons[season]['helper_picks']
-                if picks.get('pending') != pending:
-                    return False
-                del picks['pending']
-                return True
-
-            await self._edit_season_state(clear_departed)
+            await self._edit_season_state(clear_pending)
             return False
+        except discord.HTTPException:
+            LOGGER.exception('Could not read member %s for CWL helper picks', member_id)
+            await self._edit_season_state(clear_pending)
+            return False
+        changed = []
+
+        async def give_up():
+            await self._undo_helper_roles(season, member, changed, reason)
+            await self._edit_season_state(clear_pending)
+            return False
+
         reason = f'CWL helpers for {scheduled_start(season):%B}'
         for code in sorted(current.keys() | desired.keys(), key=lambda key: (key not in desired, key)):
             role_id = CLAN_CWL_HELPER_ROLE_IDS.get(code)
@@ -222,16 +245,18 @@ class CwlHelperSelectionMixin:
                     if draft and draft.get('post_id'):
                         continue
                     if role is None:
-                        return False
+                        return await give_up()
                     async with self._helper_role_locks[code]:
                         draft = self._bonus_draft(code, season)
                         if not (draft and draft.get('post_id')) and not member.get_role(role.id):
                             await member.add_roles(role, reason=reason)
+                            changed.append((code, role, True))
                 elif role is not None and member.get_role(role.id):
                     await member.remove_roles(role, reason=reason)
+                    changed.append((code, role, False))
             except discord.HTTPException:
                 LOGGER.exception('Could not change CWL helper role %s for member %s', role_id, member_id)
-                return False
+                return await give_up()
 
         def commit(seasons):
             entry = seasons[season]

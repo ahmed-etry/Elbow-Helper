@@ -159,10 +159,7 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
                 return
             state = self._helper_state(season)
         if state.get('pending'):
-            try:
-                await self._apply_helper_roles(season, channel.guild)
-            except discord.HTTPException:
-                LOGGER.exception('Could not read the member for pending CWL helper picks')
+            await self._apply_helper_roles(season, channel.guild)
             state = self._helper_state(season)
 
         started = self._season_state['seasons'][season].get('started')
