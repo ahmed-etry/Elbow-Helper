@@ -86,6 +86,8 @@ class HelperPostView(BaseTimeoutView):
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
         if change and not may_move_helpers(interaction.user):
             return await deny(interaction)
+        if not change and not interaction.user.get_role(HELPER_CWL_BASE_ROLE_ID):
+            return await deny(interaction, action="pick helper clans")
         if not self.cog._may_edit_helper_picks(interaction.user, season, interaction.user.id, allow_move=change):
             return await interaction.response.send_message(DEFAULT_FAILURE_MESSAGE, ephemeral=True)
         if change:
