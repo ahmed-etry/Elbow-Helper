@@ -26,8 +26,10 @@ from discord.ext import commands
 from elbow_helper.infrastructure.discord.interactions import deny
 from elbow_helper.infrastructure.discord.interactions import send_bound_view
 from elbow_helper.configuration.guild import GUILD_ID
+from elbow_helper.configuration.roles import AGE_ROLE_IDS
 from elbow_helper.configuration.roles import COMMITMENT_DIVIDER_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
+from elbow_helper.configuration.roles import REGION_ROLE_IDS
 from elbow_helper.configuration.roles import RESPONSIBILITY_DIVIDER_ROLE_ID
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
@@ -65,6 +67,7 @@ class RoleConnections(commands.Cog):
             lambda: self.state.get("connections", ()),
         )
         self._role_change_tasks: Dict[int, asyncio.Task] = {}
+        self._newest_role_picks: dict[int, dict[frozenset[int], int]] = {}
         self._scan_lock = asyncio.Lock()
         self._scan_tasks: set[asyncio.Task] = set()
         self._invalid_connection_signature: tuple[str, ...] = ()
@@ -451,6 +454,16 @@ class RoleConnections(commands.Cog):
     async def on_member_update(self, before: discord.Member, after: discord.Member):
         if before.roles == after.roles:
             return
+        added_ids = {role.id for role in after.roles} - {role.id for role in before.roles}
+        for group in (AGE_ROLE_IDS, REGION_ROLE_IDS):
+            picks = added_ids & group
+            if len(picks) == 1:
+                self._newest_role_picks.setdefault(after.id, {})[group] = picks.pop()
+            elif len(picks) > 1:
+                pending = self._newest_role_picks.get(after.id, {})
+                pending.pop(group, None)
+                if not pending:
+                    self._newest_role_picks.pop(after.id, None)
         existing = self._role_change_tasks.get(after.id)
         if existing and not existing.done():
             existing.cancel()
@@ -462,13 +475,30 @@ class RoleConnections(commands.Cog):
         await asyncio.sleep(ROLE_CHANGE_DELAY_SECONDS)
         guild = self.bot.get_guild(GUILD_ID)
         if not guild:
+            self._newest_role_picks.pop(member_id, None)
             return
         member = guild.get_member(member_id)
         if member:
+            pending = self._newest_role_picks.get(member_id, {})
+            for group, pick in tuple(pending.items()):
+                if any(role.id == pick for role in member.roles):
+                    for role in tuple(member.roles):
+                        if role.id in group and role.id != pick:
+                            try:
+                                await member.remove_roles(role, reason="Keep newest age or region role")
+                            except (discord.Forbidden, discord.HTTPException) as exc:
+                                _log_role_change_failure(member, role, False, exc)
+                # Keep picks through cancellation by updates from our own removals.
+                if pending.get(group) == pick:
+                    pending.pop(group)
+            if not pending:
+                self._newest_role_picks.pop(member_id, None)
             added, removed = await self._apply_connections_to_member(member, reason="Update role connections")
             if not added and not removed:
                 # Role changes made above raise another update, which brings the divider in line.
                 await self._sync_responsibility_divider(member)
+        else:
+            self._newest_role_picks.pop(member_id, None)
 
     def _divider_markers(self, guild: discord.Guild) -> tuple[discord.Role, discord.Role] | None:
         """The My responsibility and My commitment roles, only when they can be trusted."""
