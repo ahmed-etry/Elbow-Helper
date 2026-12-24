@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import re
 import time
 
 import discord
@@ -36,6 +35,8 @@ from .invitations import (
     invitation_ids,
     invitation_text,
     save_invitation_ids,
+    split_tags,
+    taken_lines,
     waiting_summaries,
 )
 from .presentation import BRAND, NO_MENTIONS, _embed, _field, _long, _notice, _wrap
@@ -150,6 +151,14 @@ class ApplicationReminderMixin:
             cache = self._intro_posts = {}
         cache[room] = found
 
+    @staticmethod
+    def _shown_tags(tags: str) -> discord.AllowedMentions:
+        """Keep a post's tags highlighted through an edit, which never notifies anyone."""
+        ids = {"roles": [], "users": []}
+        for tag in tags.split():
+            ids["roles" if tag.startswith("<@&") else "users"].append(discord.Object(id=int(tag.strip("<@&>"))))
+        return discord.AllowedMentions(everyone=False, **ids)
+
     async def _reconcile_invitations(self, *, refresh: bool = False) -> None:
         rows = await self.development.list()
         if not getattr(self, "_invitation_migrated", False):
@@ -185,10 +194,19 @@ class ApplicationReminderMixin:
                         message = await channel.fetch_message(message_id)
                     except discord.NotFound:
                         room_messages.pop(str(room), None)
+                tags, body = split_tags(message.content) if message is not None else ("", "")
+                taken = taken_lines(rows, body) if room == CO_ROOM_CHANNEL else []
                 if not waiting:
                     if message is not None:
                         try:
-                            await message.delete()
+                            if taken:
+                                # Leave the crossed-out post up; the next application gets a new one.
+                                await message.edit(
+                                    content="\n".join([tags, *taken]).strip(), view=ListView(self, labels[room]),
+                                    allowed_mentions=self._shown_tags(tags),
+                                )
+                            else:
+                                await message.delete()
                         except discord.NotFound:
                             pass
                     room_messages.pop(str(room), None)
@@ -197,8 +215,10 @@ class ApplicationReminderMixin:
                     continue
 
                 roles = sorted(pings.get(room, ()))
-                mentions = " ".join(f"<@&{role}>" for role in roles)
-                waiting = invitation_text(rows, room, waiting, mentions)
+                if roles:
+                    tags, taken = " ".join(f"<@&{role}>" for role in roles), []
+                waiting = invitation_text(rows, room, waiting, tags, taken)
+                content = f"{tags}\n{waiting}".strip()
                 replace = message is None or bool(roles)
                 if not replace and refresh and time.time() - discord.utils.snowflake_time(message.id).timestamp() >= DAY:
                     newer = [item async for item in channel.history(
@@ -211,8 +231,7 @@ class ApplicationReminderMixin:
                         everyone=False, users=False, roles=[discord.Object(id=role) for role in roles],
                     ) if roles else NO_MENTIONS
                     replacement = await channel.send(
-                        (mentions + "\n" + waiting).strip(), view=ListView(self, labels[room]),
-                        allowed_mentions=allowed,
+                        content, view=ListView(self, labels[room]), allowed_mentions=allowed,
                     )
                     pings.pop(room, None)
                     room_messages[str(room)] = replacement.id
@@ -223,14 +242,10 @@ class ApplicationReminderMixin:
                         except discord.NotFound:
                             pass
                 else:
-                    content = message.content
-                    first_line, separator, body = content.partition("\n")
-                    if separator and re.fullmatch(r"<@&?\d+>(?: <@&?\d+>)*", first_line):
-                        content = body
-                    stale_summary = content != waiting
-                    if stale_summary:
+                    if message.content != content:
                         message = await message.edit(
-                            content=waiting, view=ListView(self, labels[room]), allowed_mentions=NO_MENTIONS,
+                            content=content, view=ListView(self, labels[room]),
+                            allowed_mentions=self._shown_tags(tags),
                         )
                     cache[room] = message
                     if room_messages.get(str(room)) != message.id:
