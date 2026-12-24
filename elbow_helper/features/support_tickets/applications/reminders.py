@@ -17,7 +17,6 @@ from elbow_helper.configuration.channels import (
     TOWN_SQUARE_CHANNEL,
 )
 from elbow_helper.configuration.guild import GUILD_ID
-from elbow_helper.configuration.roles import CO_LEADER_ROLE_ID, CORE
 from elbow_helper.data.events import finish_on_cancel
 
 from .access import (
@@ -34,7 +33,6 @@ from .access import (
     _owner_can_write,
 )
 from .invitations import (
-    invitation_applicants,
     invitation_ids,
     invitation_text,
     save_invitation_ids,
@@ -73,21 +71,6 @@ class ApplicationReminderMixin:
             except discord.HTTPException:
                 LOGGER.warning("Could not remove a notice in %s", room, exc_info=True)
 
-    def _day7_targets(self, guild: discord.Guild, row: dict) -> list[int]:
-        """Reach eligible Co-Leaders or Core, checking ticket access only for an open application."""
-        room = guild.get_channel(CO_ROOM_CHANNEL)
-
-        def eligible(role_ids):
-            found = {
-                member.id for role_id in role_ids if (role := guild.get_role(role_id)) is not None
-                for member in role.members
-                if not member.bot and member.id != row["applicant"] and _ids(member) & helpers(row["kind"])
-                and room is not None and room.permissions_for(member).view_channel
-                and self._seen(guild, member, row, "co")
-            }
-            return sorted(found)
-        return eligible((CO_LEADER_ROLE_ID,)) or eligible(CORE)
-
     async def _sync_notice(self, row: dict, repost: bool = False) -> dict:
         spec = _notice(row)
         changed = False
@@ -98,17 +81,11 @@ class ApplicationReminderMixin:
             room, text, roles, label = spec
             channel = self.bot.get_channel(room)
             if isinstance(channel, discord.TextChannel) and channel.guild.me and _can_post(channel, channel.guild.me):
-                users = self._day7_targets(channel.guild, row) if repost and (
-                    row["kind"] in CASE_KINDS and room == CO_ROOM_CHANNEL
-                    and row["stage"] in ("open", "intern", "candidate") and row["reminded"]
-                ) else []
-                if repost and (roles or users):
+                if repost and roles:
                     queue = getattr(self, "_pending_invitation_pings", None)
                     if queue is None:
                         queue = self._pending_invitation_pings = {}
-                    entry = queue.setdefault(room, {"roles": set(), "users": set()})
-                    entry["roles"].update(roles)
-                    entry["users"].update(users)
+                    queue.setdefault(room, set()).update(roles)
                 if row["notice"]:
                     await self._delete_notice(row["notice"])
                     row, changed = {**row, "notice": 0}, True
@@ -219,17 +196,10 @@ class ApplicationReminderMixin:
                     pings.pop(room, None)
                     continue
 
-                entry = pings.get(room, {"roles": set(), "users": set()})
-                applicant_ids = invitation_applicants(rows, room)
-                entry["users"].difference_update(applicant_ids)
-                ping_users = entry["users"]
-                if not entry["roles"] and not ping_users:
-                    pings.pop(room, None)
-                has_pings = bool(entry["roles"] or ping_users)
-                mentions = " ".join([*(f"<@&{role}>" for role in sorted(entry["roles"])),
-                                     *(f"<@{user}>" for user in sorted(ping_users))])
+                roles = sorted(pings.get(room, ()))
+                mentions = " ".join(f"<@&{role}>" for role in roles)
                 waiting = invitation_text(rows, room, waiting, mentions)
-                replace = message is None or has_pings
+                replace = message is None or bool(roles)
                 if not replace and refresh and time.time() - discord.utils.snowflake_time(message.id).timestamp() >= DAY:
                     newer = [item async for item in channel.history(
                         limit=20, after=discord.Object(id=message.id), oldest_first=False,
@@ -238,9 +208,8 @@ class ApplicationReminderMixin:
 
                 if replace:
                     allowed = discord.AllowedMentions(
-                        roles=[discord.Object(id=role) for role in entry["roles"]],
-                        users=[discord.Object(id=user) for user in ping_users],
-                    ) if has_pings else NO_MENTIONS
+                        everyone=False, users=False, roles=[discord.Object(id=role) for role in roles],
+                    ) if roles else NO_MENTIONS
                     replacement = await channel.send(
                         (mentions + "\n" + waiting).strip(), view=ListView(self, labels[room]),
                         allowed_mentions=allowed,

@@ -67,11 +67,12 @@ def _notice(row: dict):
             "A leadership candidate is ready for review."
         return SENATE_CHANNEL, f"{prefix}{text}", sorted(CORE), "Reviews"
     if kind in CASE_KINDS:
+        roles = (CO_LEADER_ROLE_ID,) if reminded else ()
         if stage == "open":
             topic = "joining leadership" if kind == LEADERSHIP else "helping with CWL"
-            return CO_ROOM_CHANNEL, f"{prefix}Someone’s interested in {topic}. {ask}", (), "Applications"
+            return CO_ROOM_CHANNEL, f"{prefix}Someone’s interested in {topic}. {ask}", roles, "Applications"
         if stage == "candidate" and not row["handler"]:
-            return CO_ROOM_CHANNEL, f"{prefix}A leadership candidate needs someone to follow up.", (), "Applications"
+            return CO_ROOM_CHANNEL, f"{prefix}A leadership candidate needs someone to follow up.", roles, "Applications"
         return None
     track = TRACKS[kind]
     if stage == "open":

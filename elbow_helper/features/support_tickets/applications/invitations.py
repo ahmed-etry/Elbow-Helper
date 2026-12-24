@@ -107,13 +107,6 @@ def invitation_text(rows: list[dict], room: int, waiting: str, mention_prefix: s
     return "\n".join(lines)
 
 
-def invitation_applicants(rows: list[dict], room: int) -> set[int]:
-    return {
-        row["applicant"] for row in rows
-        if (spec := _notice(row)) is not None and spec[0] == room
-    }
-
-
 def _co_room_invitation_text(rows: list[dict], waiting: str, mention_prefix: str) -> str:
     cases: list[str] = []
     for row in rows:
