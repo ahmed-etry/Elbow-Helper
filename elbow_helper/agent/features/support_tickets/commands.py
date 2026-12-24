@@ -218,6 +218,8 @@ def support_ticket_adapters() -> tuple[CommandAdapter, ...]:
             "/open", "confirm", run_support_open,
             prepare=prepare_support_open, action_class=ActionClass.CHANGE,
             capability_name="open_support_ticket",
+            tool_description=("Open a private support ticket to talk with a member. user is the member the talk is "
+                              "with, who gets added to the ticket; topic is what to talk to them about."),
         ),
         CommandAdapter(
             "/close", "confirm", run_support_close,
