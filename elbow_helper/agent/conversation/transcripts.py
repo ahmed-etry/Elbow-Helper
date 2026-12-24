@@ -10,7 +10,7 @@ import sqlite3
 
 from elbow_helper.infrastructure.persistence import sqlite_transaction
 from elbow_helper.agent.persistence.schema import agent_connection, initialize_agent
-from .feedback import ReplyReportArchiveMixin, store_diagnostics
+from .feedback import RequestRecordMixin, store_diagnostics
 
 LOGGER = logging.getLogger(__name__)
 DEBUG_RETENTION_DAYS = 30
@@ -50,7 +50,7 @@ def _schema(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE INDEX transcript_replies ON replies(request_message_id, message_id)")
 
 
-class TranscriptArchive(ReplyReportArchiveMixin):
+class TranscriptArchive(RequestRecordMixin):
     def __init__(self, path: Path):
         self.path = path
         self._write_tasks: set[asyncio.Task] = set()
@@ -99,11 +99,6 @@ class TranscriptArchive(ReplyReportArchiveMixin):
         """Settle queued writes for operator exports and orderly shutdown."""
         while self._write_tasks:
             await asyncio.gather(*self._write_tasks)
-
-    async def report_reply(self, **values):
-        await self.drain()
-        async with self._write_lock:
-            return await archive_write(self.record_reply_report, **values)
 
     def record_debug(self, *, record, request_message_id, guild_id, channel_id,
                      root_message_id, member_id, usage_only=False) -> None:

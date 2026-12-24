@@ -35,7 +35,6 @@ from .discord_actions.reactions import channel_reaction_history, reaction_key
 from .discord_actions.reaction_pacing import channel_combo_history
 from .conversation.transcripts import TranscriptArchive
 from .conversation.persistence import ConversationPersistence
-from elbow_helper.agent.reports.feedback import AgentFeedbackMixin
 from elbow_helper.agent.reads.cache import ReadCache
 
 
@@ -48,7 +47,7 @@ AGENT_CONCURRENCY = 4
 MAX_PENDING_REQUESTS = 64
 
 
-class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, commands.Cog):
+class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, commands.Cog):
     """Answer eligible mentions and run confirmed member requests."""
 
     def __init__(
@@ -118,8 +117,6 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
             self.research_runner.read_cache = self.read_cache
         self._member_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
         self._tasks: set[asyncio.Task] = set()
-        self._active_contexts: dict[int, AgentRequestContext] = {}
-        self._request_finished: dict[int, asyncio.Event] = {}
         self._semaphore = asyncio.Semaphore(AGENT_CONCURRENCY)
         self._application_owner: AgentIdentity | None = None
         self._application_owner_loaded = False
@@ -255,7 +252,6 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
             return
         task = asyncio.current_task()
         self._tasks.add(task)
-        finished = self._request_finished.setdefault(message.id, asyncio.Event())
         conversation = None
         queued_at = time.monotonic()
         try:
@@ -313,9 +309,11 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
             if conversation is not None:
                 conversation.pending -= 1
             self._tasks.discard(task)
-            self._active_contexts.pop(message.id, None)
-            finished.set()
-            self._request_finished.pop(message.id, None)
+
+    def _archive_request_failure(self, request_id, error, terminal_cause):
+        if self.transcript_archive is not None:
+            self.transcript_archive.enqueue_write(self.transcript_archive.record_request_failure,
+                request_id=request_id, error=error, terminal_cause=terminal_cause)
 
     def cog_unload(self):
         if self._cleanup_task is not None:
@@ -423,7 +421,6 @@ class AgentCog(AgentFeedbackMixin, AgentTurnMixin, ConversationContextMixin, Age
             ))
             context = replace(context, stop_typing=reply_activity.aclose)
             context.state.request_text = question
-            self._active_contexts[message.id] = context
             await self._load_authorized_reports(conversation, context)
             await self._check_sources(context)
             if self.transcript_archive is not None:

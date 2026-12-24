@@ -436,7 +436,7 @@ class LoopRun:
         self.change_refused = False
 
     def usage_summary(self):
-        """What the operator record and the 👎 card show: rounds and tokens."""
+        """What the operator record shows: rounds and tokens."""
         usage = self.usage
         return {**asdict(usage), "rounds": usage.attempted_rounds,
                 "unknown_token_rounds": usage.unknown_token_rounds,

@@ -16,7 +16,7 @@ from elbow_helper.agent.safety.access import AgentAccessLost, require_access, re
 from elbow_helper.agent.safety.disclosure import log_scope
 from elbow_helper.agent.knowledge.answers import private_check_offered
 from elbow_helper.agent.conversation.wording import AGENT_PRIVATE_OFFER, ACTION_PREVIEW_HEADER, FAILURE_MESSAGE, LONG_REPLY_FILENAME
-from elbow_helper.agent.conversation.wording import ACTION_NOT_PREPARED, ACTION_PRIVATE_ANSWER, ACTION_PRIVATE_NOTE, ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED, AGENT_PLAN_UNFINISHED, AGENT_RESEARCH_UNFINISHED, RESEARCH_FEEDBACK_HINT
+from elbow_helper.agent.conversation.wording import ACTION_NOT_PREPARED, ACTION_PRIVATE_ANSWER, ACTION_PRIVATE_NOTE, ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED, AGENT_PLAN_UNFINISHED, AGENT_RESEARCH_UNFINISHED, AI_NOTICE
 from elbow_helper.agent.conversation.state import Conversation
 from elbow_helper.agent.engine.models import AgentAttachment, AgentDelivery, AgentRequestContext
 
@@ -41,7 +41,7 @@ from elbow_helper.agent.conversation.text import chunk_response as _chunk_respon
 
 LOGGER = logging.getLogger(__name__)
 MAX_RESPONSE_CHARACTERS = 12_000
-RESEARCH_FEEDBACK_HINT_INTERVAL = 5
+AI_NOTICE_INTERVAL = 5
 _USER_MENTION = re.compile(r"<@!?(\d+)>")
 
 
@@ -83,7 +83,7 @@ class AgentDeliveryMixin:
                 message, text, referenced, conversation=conversation,
                 delivery=delivery, context=answer_context,
                 _nonce_seed=seed, _post_mentions=True,
-                _feedback_hint=False,
+                _ai_notice=False,
             )
         identifiers = delivery.message_ids[first:]
         if context.action_repository is not None:
@@ -200,7 +200,7 @@ class AgentDeliveryMixin:
         mention_requester: bool = False,
         _nonce_seed: int | None = None,
         _post_mentions: bool = False,
-        _feedback_hint: bool = True,
+        _ai_notice: bool = True,
         _following_gif: str | None = None,
     ) -> None:
         if context is not None and (stop_typing := getattr(context, "stop_typing", None)):
@@ -263,10 +263,10 @@ class AgentDeliveryMixin:
             chunks = _chunk_response(response)
         if not chunks and (files or any(item.google_link for item in attachments)):
             chunks = [None]
-        if has_answer_text and _feedback_hint and await self._research_feedback_hint_due(context, response, chunks):
-            # Split the original answer first. Never create a message for the hint,
+        if has_answer_text and _ai_notice and await self._ai_notice_due(context, response, chunks):
+            # Split the original answer first. Never create a message for the notice,
             # move answer text, or change the existing file fallback decision.
-            suffix = "\n" + RESEARCH_FEEDBACK_HINT
+            suffix = "\n" + AI_NOTICE
             if len(chunks[-1]) + len(suffix) <= DISCORD_MESSAGE_LIMIT:
                 chunks[-1] += suffix
                 response = response.rstrip() + suffix
@@ -299,7 +299,7 @@ class AgentDeliveryMixin:
             for file in files:
                 file.close()
 
-    async def _research_feedback_hint_due(self, context, response, chunks):
+    async def _ai_notice_due(self, context, response, chunks):
         if (context is None
                 or not chunks or chunks[-1] is None or not response.strip()
                 or context.state.proposed_changes or context.state.preview_reply is not None
@@ -312,7 +312,7 @@ class AgentDeliveryMixin:
                 or context.state.provider_failed or context.state.member_limit_refused
                 or context.state.social_reply_completed
                 or context.state.terminal_cause
-                # Keep hints out of follow-up repairs by omitting conversation follow-ups.
+                # Keep notices out of follow-up repairs by omitting conversation follow-ups.
                 or context.history or context.state.reply_context.get("conversation")
                 or context.state.reply_context.get("author", {}).get("member_id", 0)
                    == getattr(getattr(context.guild, "me", None), "id", None)):
@@ -334,13 +334,13 @@ class AgentDeliveryMixin:
             try:
                 count = await asyncio.to_thread(archive.next_feedback_answer)
             except (OSError, sqlite3.Error):
-                LOGGER.exception("Agent feedback hint count save failed")
+                LOGGER.exception("Agent notice count save failed")
                 return context.state.feedback_lookup_problem
         else:
             # Delivery-only callers may have no agent persistence configured.
-            count = getattr(self, "_research_feedback_answers", 0) + 1
-            self._research_feedback_answers = count
-        return context.state.feedback_lookup_problem or count % RESEARCH_FEEDBACK_HINT_INTERVAL == 0
+            count = getattr(self, "_ai_notice_answers", 0) + 1
+            self._ai_notice_answers = count
+        return context.state.feedback_lookup_problem or count % AI_NOTICE_INTERVAL == 0
 
     async def _save_reply_conversation(self, conversation, request_id):
         persistence = getattr(self, "persistence", None)
