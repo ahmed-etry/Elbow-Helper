@@ -11,7 +11,7 @@ from .state import ConversationRecord, ConversationTurn
 from .instructions import WorkingState
 from elbow_helper.agent.engine.models import AgentRequestContext, AgentTurnState
 from ..actions.targets import target_links
-from ..actions.codec import outcome_reason
+from ..actions.codec import outcome_reason, outcome_result
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +40,9 @@ class AgentTurnMixin:
             "name": step["action_name"],
             "label": step["action_label"],
             "status": step["status"],
-            "target_links": target_links(context.guild.id, json.loads(step["values_json"])),
+            "target_links": list(dict.fromkeys((
+                *target_links(context.guild.id, json.loads(step["values_json"])),
+                *target_links(context.guild.id, outcome_result(step.get("outcome_json")))))),
         }
         if (reason := outcome_reason(step.get("outcome_json"))) is not None:
             entry["reason"] = reason
