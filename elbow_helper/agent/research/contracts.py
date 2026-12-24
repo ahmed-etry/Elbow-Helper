@@ -14,7 +14,6 @@ JOB_LEASE_SECONDS = 60
 MAX_JOB_PAGES = 20
 MAX_JOB_MESSAGES = 250
 MAX_JOB_PAGE_SIZE = 25
-MAX_SEARCH_JOB_PAGE_SIZE = 10
 MAX_JOB_MESSAGES_BYTES = 512 * 1024
 MAX_JOB_COVERAGE_BYTES = 8 * 1024
 MAX_RESEARCH_BATCH_JOBS = 3
@@ -48,10 +47,7 @@ class ResearchJobDefinition:
                 and (self.after is None or self.before is None)
             )
             or type(self.page_size) is not int
-            or not 1 <= self.page_size <= (
-                MAX_SEARCH_JOB_PAGE_SIZE
-                if self.kind == "search" else MAX_JOB_PAGE_SIZE
-            )
+            or not 1 <= self.page_size <= MAX_JOB_PAGE_SIZE
             or any(
                 value is not None
                 and (not isinstance(value, str) or len(value) > 40)
@@ -179,10 +175,7 @@ def decode_research_job(row: sqlite3.Row) -> DiscordResearchJob:
             for value in (row["after_value"], row["before_value"])
         )
         or type(row["page_size"]) is not int
-        or not 1 <= row["page_size"] <= (
-            MAX_SEARCH_JOB_PAGE_SIZE
-            if kind == "search" else MAX_JOB_PAGE_SIZE
-        )
+        or not 1 <= row["page_size"] <= MAX_JOB_PAGE_SIZE
         or row["cursor"] is not None
         and (not isinstance(row["cursor"], str) or len(row["cursor"]) > 64)
         or type(row["pages_completed"]) is not int
@@ -345,7 +338,7 @@ def _validate_search_coverage(value: dict[str, Any]) -> dict[str, Any]:
     indexed = value.get("returned_indexed_matches")
     accessible = value.get("returned_accessible_matches")
     if (
-        page_size is not None and not 1 <= page_size <= MAX_SEARCH_JOB_PAGE_SIZE
+        page_size is not None and not 1 <= page_size <= MAX_JOB_PAGE_SIZE
         or indexed is not None and page_size is not None and indexed > page_size * pages
         or accessible is not None and indexed is not None and accessible > indexed
         or value.get("next_offset") is not None and value["next_offset"] > 9_975
@@ -441,7 +434,7 @@ __all__ = [
     "DiscordResearchJob", "JOB_IDLE_SECONDS", "JOB_KINDS", "JOB_LEASE_SECONDS",
     "JOB_STATUSES", "MAX_JOB_COVERAGE_BYTES", "MAX_JOB_MESSAGES",
     "MAX_JOB_MESSAGES_BYTES", "MAX_JOB_PAGES", "MAX_JOB_PAGE_SIZE",
-    "MAX_RESEARCH_BATCH_JOBS", "MAX_SEARCH_JOB_PAGE_SIZE",
+    "MAX_RESEARCH_BATCH_JOBS",
     "ResearchJobDefinition", "ResearchJobScope", "bounded_json",
     "decode_research_job", "finite_time", "positive_int",
     "validate_research_coverage", "validate_research_message",
