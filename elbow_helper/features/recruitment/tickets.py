@@ -94,6 +94,8 @@ class TicketMixin:
             base_name = re.sub(r"[^\w-]", "", user.name.lower())
             new_name = f"ticket-{base_name}"
             await self.bot.channel_renames.rename(channel, f"{TICKET_OPEN}{new_name}")
+        except discord.NotFound:
+            return  # The ticket was deleted.
         except discord.Forbidden:
             self.logger.warning("Missing permission to rename ticket channel %s (%s)", channel.name, channel.id)
         except discord.HTTPException as e:

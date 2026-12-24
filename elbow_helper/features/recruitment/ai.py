@@ -289,7 +289,10 @@ Applicant identity: {applicant_identity}
             return
         try:
             await asyncio.sleep(5)
-            messages = [msg async for msg in channel.history(limit=1, oldest_first=True)]
+            try:
+                messages = [msg async for msg in channel.history(limit=1, oldest_first=True)]
+            except discord.NotFound:
+                return  # The ticket was deleted.
             if not messages:
                 return
             first_msg = messages[0]
