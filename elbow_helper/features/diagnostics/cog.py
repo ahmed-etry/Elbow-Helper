@@ -9,7 +9,6 @@ from typing import Any, Optional
 import discord
 from discord import app_commands
 from discord.ext import commands
-from discord.ext.commands import MissingAnyRole
 from elbow_helper.infrastructure.discord.interactions import deny
 
 from elbow_helper.domain.player_tags import encode_clash_tag
@@ -32,18 +31,11 @@ class ClashConnectionCheck:
 
 
 class DebugCog(commands.Cog):
-    """Debug utilities and shared command error handling."""
+    """Debug utilities."""
 
     def __init__(self, bot: commands.Bot, clash_client: ClashClient):
         self.bot = bot
         self.clash_client = clash_client
-
-    @commands.Cog.listener()
-    async def on_command_error(self, ctx, error):
-        if isinstance(error, MissingAnyRole):
-            await ctx.send("You don't have permission to use this command.")
-        else:
-            raise error
 
     @app_commands.command(name="ping", description="Check the bot's response time.")
     @app_commands.guilds(discord.Object(id=GUILD_ID))

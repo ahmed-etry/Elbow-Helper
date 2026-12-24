@@ -245,6 +245,9 @@ class ElbowHelperBot(commands.Bot):
         self.family_collectors = None
         self.link_service = None
 
+    async def on_message(self, message: discord.Message) -> None:
+        """Every command is a slash command, so leave "!" messages to other bots."""
+
     async def close(self) -> None:
         # Stop feature producers before flushing, while the HTTP client is open.
         for name in tuple(self.cogs):
