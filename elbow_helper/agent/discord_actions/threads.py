@@ -13,7 +13,7 @@ from ..plan.executor import resolve_arguments
 
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
-from elbow_helper.infrastructure.discord.renames import rename_notice
+from elbow_helper.infrastructure.discord.renames import edit_keeping_archived, rename_notice
 from elbow_helper.agent.safety.access import require_evidence_access
 from ..actions.contracts import (
     ActionClass, ChangePreview, PreparedAction, audit_reason, earlier_result_label,
@@ -263,8 +263,10 @@ def _thread_update_action(context: AgentRequestContext, thread_id: int,
                 thread, after, reason=audit_reason(context.member))
             if due_at:
                 done = rename_notice(thread, due_at)
+        elif field == "archived":
+            await thread.edit(archived=after, reason=audit_reason(context.member))
         else:
-            await thread.edit(**{field: after}, reason=audit_reason(context.member))
+            await edit_keeping_archived(thread, **{field: after}, reason=audit_reason(context.member))
         return ActionOutcome(
             "complete", text=done,
             after={field: after}, result={"thread_id": thread_id},

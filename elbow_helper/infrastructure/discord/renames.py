@@ -27,6 +27,15 @@ def rename_notice(channel: Any, due_at: int) -> str:
             "nothing for you to do.")
 
 
+async def edit_keeping_archived(channel: Any, *, reason: str | None = None, **fields: Any) -> None:
+    """Discord refuses changes to an archived thread, so open it for the change and archive it again."""
+    if isinstance(channel, discord.Thread) and channel.archived:
+        await channel.edit(archived=False, reason=reason, **fields)
+        await channel.edit(archived=True, reason=reason)
+    else:
+        await channel.edit(reason=reason, **fields)
+
+
 class ChannelRenames:
     """Rename now when the limit allows it, otherwise save the name and rename when due.
 
@@ -60,7 +69,7 @@ class ChannelRenames:
 
             due_at = await self._change(channel.id, prepare)
             if due_at is None and name != channel.name:
-                await channel.edit(name=name, reason=reason)
+                await edit_keeping_archived(channel, name=name, reason=reason)
                 await self.count(channel.id)
             return due_at
 
@@ -110,7 +119,7 @@ class ChannelRenames:
             try:
                 channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
                 if channel.name != pending["name"]:
-                    await channel.edit(name=pending["name"], reason=pending["reason"])
+                    await edit_keeping_archived(channel, name=pending["name"], reason=pending["reason"])
                     await self.count(channel_id)
             except discord.NotFound:
                 pass
