@@ -8,7 +8,7 @@ from uuid import uuid4
 from elbow_helper.agent.engine.tool_factory import read_tools
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.features.support_tickets.report import SupportTicketReport
@@ -125,9 +125,10 @@ async def read_accessible_support_tickets(
         return {"error": "Support ticket metadata could not be read."}
     context.state.source_channels.update(row.channel_id for row in snapshot.tickets)
     await require_evidence_access(context)
+    left_out = hidden_matches(context, (row.channel_id for row in registrations))
     if not report.snapshot.tickets:
         return {**report.manifest(), "report_id": None, "tickets": [],
-                "selected_channel_id": selected_channel_id}
+                "selected_channel_id": selected_channel_id, **left_out}
     try:
         retain_report(context.state.reports, report)
     except ArtifactCapacityError:
@@ -137,7 +138,7 @@ async def read_accessible_support_tickets(
                 "in this conversation."
             )
         }
-    return {**report.page(), "selected_channel_id": selected_channel_id}
+    return {**report.page(), "selected_channel_id": selected_channel_id, **left_out}
 
 
 async def read_support_ticket_report(

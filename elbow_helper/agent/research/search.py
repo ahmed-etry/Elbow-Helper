@@ -10,7 +10,7 @@ from typing import Any
 import discord
 
 from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
-from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext
 from elbow_helper.agent.engine.validation import bounded_int
 from .dates import search_date
@@ -101,6 +101,8 @@ async def search_discord_messages(
     result["coverage"] = coverage
     if scope["missing_sources"]:
         result["missing_sources"] = scope["missing_sources"]
+    result.update(hidden_matches(context, (
+        *scope["left_out"], *(source["channel_id"] for source in scope["missing_sources"]))))
     return result
 
 
@@ -182,7 +184,7 @@ async def _search_scope(context, arguments):
         )}
     return {"query": query, "limit": limit, "channel_ids": channel_ids,
             "accessible_ids": set(accessible_ids), "explicit_ids": explicit_ids,
-            "author_ids": author_ids, "missing_sources": missing_sources,
+            "author_ids": author_ids, "missing_sources": missing_sources, "left_out": set(),
             "min_id": min_id, "max_id": max_id, "offset": offset,
             "cursor_scope": cursor_scope}
 
@@ -249,13 +251,16 @@ async def _search_matches(context, arguments, scope, raw_results, *, character_b
     stopped = False
     for index, result in enumerate(raw_results):
         scanned = index + 1
-        if result.channel_id not in scope["accessible_ids"]:
-            continue
         if scope["author_ids"] and result.author_id not in scope["author_ids"]:
             continue
         if scope["min_id"] is not None and result.message_id <= scope["min_id"]:
             continue
         if scope["max_id"] is not None and result.message_id >= scope["max_id"]:
+            continue
+        if result.channel_id not in scope["accessible_ids"]:
+            if not scope["explicit_ids"] and result.channel_id not in scope["left_out"]:
+                scope["left_out"].add(result.channel_id)
+                await accessible_message_channel(context, result.channel_id)
             continue
         channel = await accessible_message_channel(context, result.channel_id)
         if channel is None:

@@ -7,7 +7,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
 from elbow_helper.agent.engine.models import RegisteredAgentTool
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
 from .report import TransferReport
 
 
@@ -70,13 +70,15 @@ async def read_pending_transfer_requests(context, arguments):
             context.state.source_channels.add(channel_id)
     await require_evidence_access(context)
     observed_at, rows = context.transfer_queries.pending(accessible)
+    _, waiting_elsewhere = context.transfer_queries.pending([code for code in codes if code not in accessible])
+    left_out = hidden_matches(context, (DESTINATIONS[row.clan_code][0] for row in waiting_elsewhere))
     report = TransferReport(uuid4().hex, context.guild.id, observed_at, len(codes) - len(accessible), rows)
     if rows:
         try:
             retain_report(context.state.reports, report)
         except ArtifactCapacityError:
             return {"error": "The complete pending transfer report is too large to retain in this conversation."}
-    return {**report.page(), "selected_clan_code": selected}
+    return {**report.page(), "selected_clan_code": selected, **left_out}
 
 
 async def read_pending_transfer_report(context, arguments):

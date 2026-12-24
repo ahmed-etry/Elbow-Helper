@@ -15,7 +15,7 @@ from .cursors import scope_digest as _scope_digest
 import discord
 
 
-from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, message_channel_unavailable
+from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, hidden_matches, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext
 from elbow_helper.agent.conversation.text import forwarded_message_text, message_text
 from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
@@ -480,23 +480,26 @@ async def find_discord_channels(context: AgentRequestContext, arguments: Mapping
     if numeric.isdecimal():
         channel = await accessible_message_channel(context, int(numeric))
         if channel is None:
-            return {"channels": [], "matched_count": 0, "next_offset": None}
+            return {"channels": [], "matched_count": 0, "next_offset": None,
+                    **hidden_matches(context, (int(numeric),))}
         context.state.source_channels.add(channel.id)
         return {"channels": [_channel_entry(context, channel.id, channel.name, channel)], "matched_count": 1,
                 "next_offset": None}
-    channels = []
+    channels, left_out = [], []
     for channel in (*context.guild.channels, *context.guild.threads):
         name = str(getattr(channel, "name", ""))
-        if query.lstrip("#") in name.casefold() and await can_access_message_channel(
-            context, channel, relevant=bool(query),
-        ):
+        if query.lstrip("#") not in name.casefold():
+            continue
+        if await can_access_message_channel(context, channel, relevant=bool(query)):
             channels.append(_channel_entry(context, channel.id, name, channel))
+        elif query:
+            left_out.append(channel.id)
     offset = arguments.get("offset", 0)
     page = channels[offset:offset + CHANNEL_RESULT_LIMIT]
     context.state.source_channels.update(item["channel_id"] for item in page)
     end = offset + len(page)
     return {"channels": page, "matched_count": len(channels),
-            "next_offset": end if end < len(channels) else None}
+            "next_offset": end if end < len(channels) else None, **hidden_matches(context, left_out)}
 
 
 async def read_message_context(

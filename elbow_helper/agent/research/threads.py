@@ -10,7 +10,7 @@ import discord
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel
+from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, hidden_matches, message_channel_unavailable
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.engine.validation import bounded_int, positive_int
 from .cursors import scope_digest as _scope_digest
@@ -75,7 +75,7 @@ async def find_discord_threads(
         return {"error": "Discord thread discovery is not available."}
     parent = await accessible_message_channel(context, parent_id)
     if parent is None:
-        return {"error": "That conversation is not available here."}
+        return message_channel_unavailable(context, parent_id)
     archived_threads = getattr(parent, "archived_threads", None)
     if not callable(archived_threads):
         return {"error": "That Discord location cannot contain discoverable threads."}
@@ -100,7 +100,7 @@ async def find_discord_threads(
     if state == "active":
         threads = await context.thread_discovery.active_threads(context.guild)
         if not await can_access_message_channel(context, parent):
-            return {"error": "That conversation is not available here."}
+            return message_channel_unavailable(context, parent_id)
         candidates = sorted(
             (
                 thread for thread in threads
@@ -111,7 +111,7 @@ async def find_discord_threads(
             ),
             key=lambda thread: thread.id, reverse=True,
         )
-        accessible = await _matching_threads(context, candidates, scope["query"])
+        accessible, left_out = await _matching_threads(context, candidates, scope["query"])
         returned = accessible[:limit]
         complete = not private and len(accessible) <= limit
         next_before_id = (
@@ -125,8 +125,8 @@ async def find_discord_threads(
             limit=THREAD_ARCHIVE_SCAN_LIMIT,
         )
         if page.mode != mode or not await can_access_message_channel(context, parent):
-            return {"error": "That conversation is not available here."}
-        accessible = await _matching_threads(context, page.threads, scope["query"])
+            return message_channel_unavailable(context, parent_id)
+        accessible, left_out = await _matching_threads(context, page.threads, scope["query"])
         returned = accessible[:limit]
         complete = (
             not private and page.endpoint_exhausted
@@ -149,6 +149,7 @@ async def find_discord_threads(
         "state": state,
         "visibility": visibility,
         "threads": [_thread_result(thread) for thread in returned],
+        **hidden_matches(context, left_out),
         "coverage": {
             "returned_threads": len(returned),
             "next_cursor": (
@@ -166,16 +167,17 @@ async def find_discord_threads(
 
 async def _matching_threads(
     context: AgentRequestContext, threads, query: str,
-) -> list[Any]:
-    matched = []
+) -> tuple[list[Any], list[int]]:
+    matched, left_out = [], []
     for thread in threads:
-        if not await can_access_message_channel(context, thread):
-            continue
         name = str(getattr(thread, "name", ""))
         if query and query.lstrip("#") not in name.casefold():
             continue
-        matched.append(thread)
-    return matched
+        if await can_access_message_channel(context, thread):
+            matched.append(thread)
+        else:
+            left_out.append(thread.id)
+    return matched, left_out
 
 
 def _thread_discovery_mode(

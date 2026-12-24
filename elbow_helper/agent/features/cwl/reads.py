@@ -8,7 +8,7 @@ from elbow_helper.features.cwl.config import CWL_CLAN_CODES
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.plan.input_rules import RULES
 from elbow_helper.agent.reads.cwl import cwl_scoring_tools, read_cwl_performance, read_cwl_performance_report
@@ -106,5 +106,6 @@ async def read_cwl_threads(
         "threads": accessible,
         "accessible_count": len(accessible),
         "omitted_inaccessible_count": len(registrations) - len(accessible),
+        **hidden_matches(context, (row.thread_id for row in registrations)),
         **({"cc_statuses": cc_statuses} if cc_statuses else {}),
     }

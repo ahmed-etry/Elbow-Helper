@@ -263,6 +263,12 @@ def message_channel_unavailable(context, channel_id, *, error="That conversation
     return result
 
 
+def hidden_matches(context, channel_ids):
+    """Tell a list that left these channels out when the asker could see one in a private answer."""
+    candidates = context.state.scope_audit.private_candidates
+    return {"available_privately": True} if any(str(item) in candidates for item in channel_ids) else {}
+
+
 async def can_access_message_channel(
     context: AgentRequestContext,
     channel: Any,

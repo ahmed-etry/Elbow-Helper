@@ -11,7 +11,7 @@ from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.agent.engine.tool_factory import read_tools
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.features.recruitment.report import RecruitmentTrialReport
@@ -122,10 +122,11 @@ async def read_active_recruitment_trials(
         return {"error": "Stored recruitment trial status could not be read."}
     context.state.source_channels.update(accessible_ids)
     await require_evidence_access(context)
+    left_out = hidden_matches(context, (row.ticket_channel_id for row in registrations))
     if not report.snapshot.trials:
         return {**report.manifest(), "report_id": None, "trials": [],
                 "workflow_status": "no_active_trial",
-                "selected_ticket_channel_id": selected_ticket_id}
+                "selected_ticket_channel_id": selected_ticket_id, **left_out}
     try:
         retain_report(context.state.reports, report)
     except ArtifactCapacityError:
@@ -135,7 +136,7 @@ async def read_active_recruitment_trials(
                 "in this conversation."
             )
         }
-    return {**report.page(), "selected_ticket_channel_id": selected_ticket_id}
+    return {**report.page(), "selected_ticket_channel_id": selected_ticket_id, **left_out}
 
 
 async def read_active_recruitment_trial_report(

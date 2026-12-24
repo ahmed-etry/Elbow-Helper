@@ -11,7 +11,7 @@ from elbow_helper.agent.reads.snapshots import family_tool, IDS
 from elbow_helper.agent.reads.identity_reads import member_fields
 from elbow_helper.agent.reads.projections import PERFORMANCE, performance_projection
 from elbow_helper.agent.reads.workflow_events import workflow_events, event_order, group_pipeline
-from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, has_lookup_access, require_evidence_access, ACCESS_RECRUITMENT, ACCESS_PROMOTION
+from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, hidden_matches, has_lookup_access, require_evidence_access, ACCESS_RECRUITMENT, ACCESS_PROMOTION
 from elbow_helper.agent.features.hibernation.reads import read_active_hibernation
 from elbow_helper.agent.features.examination.promotion_route import read_promotion_review
 from elbow_helper.agent.features.member_lifecycle.reads import read_member_lifecycle
@@ -60,8 +60,9 @@ async def recruitment(context, arguments):
         from elbow_helper.agent.reads.recruitment_history import recruitment_history
         return await recruitment_history(context, arguments)
     ticket = arguments.get('ticket_channel_id')
+    left_out = []
     if stage == 'pipeline':
-        gathered, missing = [], []
+        gathered, missing, private = [], [], {}
         for part in ('tickets', 'active_trials', 'trial_followups', 'ticket_reminders', 'lifecycle'):
             selected = {key: value for key, value in arguments.items()
                         if key not in ('include_accounts', 'performance', 'after', 'before')}
@@ -69,16 +70,18 @@ async def recruitment(context, arguments):
             if 'error' in source:
                 missing.append({'stage': part, 'cause': source.get('cause', 'source_unavailable')})
             else:
+                if source.get('available_privately'):
+                    private = {'available_privately': True}
                 gathered.extend(dict(event, evidence_kind=part) for row in source['rows']
                                 for event in row.get('events', workflow_events(row)))
-        result = {'rows': gathered, 'missing_sources': missing,
+        result = {'rows': gathered, 'missing_sources': missing, **private,
             'coverage_note': 'Accessible current workflow evidence joined by ticket and member IDs; historical decisions require their own evidence.'}
     elif stage == 'active_trials':
         result = await active_trial_rows(context, ticket)
     elif stage == 'lifecycle':
         result = await complete_snapshot(context, read_member_lifecycle, {}, 'rows', 'members')
     elif stage in ('trial_followups','ticket_reminders'):
-        result = await ticket_records(context, stage)
+        result, left_out = await ticket_records(context, stage)
         if 'error' not in result:
             for row in result['rows']:
                 row['workflow_status'] = ('trial_ended_followup_recorded' if row.get('trial_ended_at') is not None
@@ -106,8 +109,10 @@ async def recruitment(context, arguments):
         rows = []
         for channel in sorted(getattr(context.guild, 'channels', ()), key=lambda channel:channel.id):
             if (getattr(channel,'category_id',None) == RECRUITMENT_TICKET_CATEGORY
-                    and (not ticket or channel.id == ticket)
-                    and await accessible_message_channel(context,channel.id) is not None):
+                    and (not ticket or channel.id == ticket)):
+                if await accessible_message_channel(context,channel.id) is None:
+                    left_out.append({'ticket_channel_id':channel.id})
+                    continue
                 rows.append({'ticket_channel_id':channel.id,'name':channel.name,
                              'acceptance_decision':None,'finalized':None})
                 context.state.source_channels.add(channel.id)
@@ -124,6 +129,8 @@ async def recruitment(context, arguments):
                 raise ValueError('Invalid workflow period')
         except (ValueError, TypeError):
             return {'error': 'Choose a timezone-aware start before the workflow window ends.', 'cause': 'invalid_arguments'}
+        left_out = [row for row in left_out if any(event['event_ts'] is None
+            or after.timestamp() <= event['event_ts'] < before.timestamp() for event in workflow_events(row))]
         selected_rows = []
         for row in result['rows']:
             events = row.get('events', [row])
@@ -147,6 +154,9 @@ async def recruitment(context, arguments):
         not ticket or row.get('ticket_channel_id') == ticket) and (
         not arguments.get('member_ids') or row.get('applicant_member_id',row.get('member_id')) is None
         or row.get('applicant_member_id', row.get('member_id')) in arguments['member_ids'])]
+    result.update(hidden_matches(context, (row['ticket_channel_id'] for row in left_out if (
+        not ticket or row['ticket_channel_id'] == ticket) and (
+        not arguments.get('member_ids') or row.get('applicant_member_id') in arguments['member_ids']))))
     result['unresolved_member_selection_rows'] = sum(
         row.get('applicant_member_id',row.get('member_id')) is None for row in result['rows']) if arguments.get('member_ids') else 0
     result['member_selection_complete'] = not result['unresolved_member_selection_rows']
@@ -242,24 +252,26 @@ async def requester_tickets(context, arguments):
 
 
 async def ticket_records(context, stage):
-    """Trial-end reminders or reply reminders of the tickets this asker can open, from live state."""
+    """Trial-end or reply reminders from live state: those this asker can open here, then the ones left out."""
     await require_evidence_access(context)
     if context.recruitment_queries is None:
-        return {'error': 'Recruitment trial status is not available.', 'cause': 'missing_setup'}
+        return {'error': 'Recruitment trial status is not available.', 'cause': 'missing_setup'}, []
     read = (context.recruitment_queries.trial_followups if stage == 'trial_followups'
             else context.recruitment_queries.ticket_reminders)
     try:
         records = read()
     except ValueError:
-        return {'error': 'Recruitment workflow records are unavailable right now.'}
+        return {'error': 'Recruitment workflow records are unavailable right now.'}, []
+    recorded = {row.ticket_channel_id for row in records}
     visible = set()
     for channel in (*context.guild.channels, *context.guild.threads):
-        if await can_access_message_channel(context, channel, relevant=False):
+        if await can_access_message_channel(context, channel, relevant=channel.id in recorded):
             visible.add(channel.id)
+    left_out = [asdict(row) for row in records if row.ticket_channel_id not in visible]
     rows = [asdict(row) for row in records if row.ticket_channel_id in visible]
     context.state.source_channels.update(row['ticket_channel_id'] for row in rows)
     await require_evidence_access(context)
-    return {'rows': rows}
+    return {'rows': rows}, left_out
 
 
 async def active_trial_rows(context, ticket=None):

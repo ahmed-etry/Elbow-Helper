@@ -12,7 +12,7 @@ from elbow_helper.configuration.roles import LEAD_PLUS
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.features.clan_reporting.report import MissingElderReport
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
@@ -132,7 +132,8 @@ async def read_missing_elder_accounts(
             ),
         }
     try:
-        return _page(report, arguments, context.guild)
+        return {**_page(report, arguments, context.guild),
+                **hidden_matches(context, (CLAN_LEADERSHIP_CHANNELS[code] for code in omitted))}
     except ValueError as error:
         context.state.reports.pop(report.report_id, None)
         return {"error": str(error)}
