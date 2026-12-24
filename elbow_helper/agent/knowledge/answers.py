@@ -27,7 +27,7 @@ async def private_answer_pass(service, context, question, local_context):
     from ..conversation.reply_context import causal_visible_history
     private = replace(
         context, private_pass=True, state=AgentTurnState(), history=causal_visible_history(context),
-        send_reply=None, stop_typing=None, operator_debug=None,
+        send_reply=None, stop_typing=None, show_lookup=None, operator_debug=None,
         deadline_monotonic=time.monotonic() + 300,
         disclosure_thread_members={}, transcript_archive=None,
     )

@@ -1,5 +1,7 @@
 """Fixed text shown by the agent."""
 
+import re
+
 FAILURE_MESSAGE = "I couldn't finish that right now. Try again in a moment."
 OUT_OF_CREDIT_MESSAGE = "I'm out of juice right now, so I can't answer."
 AI_NOTICE = "-# Budget AI. Sometimes wrong, never in doubt."
@@ -87,6 +89,87 @@ ACTION_PREVIEW_SUMMARY = "{index}. {name}: {count} {unit}"
 ACTION_PREVIEW_UNIT_ONE = "change"
 ACTION_PREVIEW_UNIT_MANY = "changes"
 ACTION_CANNOT_UNDO = "This can't be undone."
+
+LOOKUP_STATUSES = {
+    "Checking war stats...": ("read_war_participation", "read_war_attacks"),
+    "Checking current wars...": ("read_current_war",),
+    "Checking CWL results...": ("read_cwl_results", "read_cwl_performance", "cwl_bonus_scores", "cwl_bonus"),
+    "Checking CWL rosters...": ("read_my_cwl_placement", "read_my_cwl_channels", "cwl_roster"),
+    "Checking rosters...": ("roster_export",),
+    "Checking ranked battles...": ("read_ranked_activity", "read_cohort_leagues"),
+    "Checking donations...": ("read_donation_history",),
+    "Checking who's in each clan...": ("read_clan_rosters",),
+    "Checking clan history...": ("read_membership_history",),
+    "Checking clan health...": ("read_clan_health_settings", "health_player", "health_clan", "health_settings"),
+    "Checking Clash...": ("read_clash", "check_clash_api"),
+    "Finding accounts...": ("read_member_accounts", "read_linked_accounts", "read_missing_elder_accounts"),
+    "Finding members...": ("find_discord_members", "read_discord_members", "read_member_cohort", "read_member_history",
+                           "read_member_lifecycle"),
+    "Checking roles...": ("find_discord_roles", "read_discord_access", "read_discord_role_change_preview",
+                          "read_role_connections"),
+    "Finding the channel...": ("find_discord_channels", "find_discord_threads", "read_cwl_threads"),
+    "Searching messages...": ("search_discord_messages", "start_discord_research_job",
+                              "start_discord_research_batch"),
+    "Reading messages...": ("read_discord_channel_history", "read_message_context", "read_conversation_evidence",
+                            "read_conversation_history", "start_discord_history_job", "continue_discord_research_job",
+                            "read_discord_research_job", "read_discord_research_jobs"),
+    "Checking past searches...": ("list_discord_research_jobs",),
+    "Checking recruitment...": ("read_recruitment_pipeline", "read_active_recruitment_trials",
+                                "applicant_second_opinion"),
+    "Checking promotions...": ("read_promotion_cases", "read_accessible_examination_cases", "read_promotion_review",
+                               "read_examiner_roster", "read_my_examiner_profile"),
+    "Checking hibernation...": ("read_hibernation", "read_active_hibernation"),
+    "Checking transfers...": ("read_pending_transfer_requests",),
+    "Checking tickets...": ("read_accessible_support_tickets",),
+    "Checking achievements...": ("read_member_achievements", "read_achievement_economy_rules",
+                                 "read_member_inventory"),
+    "Checking events...": ("read_event_schedule",),
+    "Checking the audit log...": ("read_discord_audit_log",),
+    "Reading my notes...": ("search_approved_knowledge",),
+    "Checking my commands...": ("read_bot_command_help",),
+    "Reading my own code...": ("search_bot_code", "read_bot_code", "find_bot_files"),
+    "Reading the file...": ("list_supported_attachments", "import_csv_attachment", "import_xlsx_attachment",
+                            "import_text_attachment", "find_agent_files"),
+    "Making the sheet...": ("prepare_spreadsheet",),
+    "Reading the report...": ("read_saved_report",),
+    "Checking the poll...": ("read_discord_poll",),
+    "Checking what I did...": ("read_agent_action_log",),
+    "Checking my standing orders...": ("list_standing_rules",),
+}
+_LOOKUP_STATUS = {name: text for text, names in LOOKUP_STATUSES.items() for name in names}
+# The first table a stored-data query reads says what is being checked.
+_TABLE = re.compile(r"\b(?:from|join)\s+(\w+\.\w+)", re.IGNORECASE)
+_TABLE_STATUSES = (
+    ("cwl", "Checking CWL results..."), ("rosters.", "Checking rosters..."),
+    ("war", "Checking war stats..."), ("battles", "Checking battles..."), ("raid", "Checking raids..."),
+    ("donation", "Checking donations..."), ("clan_", "Checking who's in each clan..."),
+    ("role", "Checking roles..."), ("link", "Finding accounts..."), ("account", "Finding accounts..."),
+    ("members", "Finding members..."), ("achievement", "Checking achievements..."),
+)
+
+
+def lookup_status(name, arguments):
+    """What a lookup shows while it runs, or None for calls that aren't lookups."""
+    if name != "query_bot_data":
+        return _LOOKUP_STATUS.get(name)
+    table = _TABLE.search(str(arguments.get("sql", ""))) if isinstance(arguments, dict) else None
+    table = table.group(1).lower() if table else ""
+    return next((text for part, text in _TABLE_STATUSES if part in table), "Checking the records...")
+
+
+def lookup_group_status(calls):
+    """Keep the original verb for one lookup and name each topic only once."""
+    lines = dict.fromkeys(text for name, args in calls if (text := lookup_status(name, args)))
+    if len(lines) < 2:
+        return next(iter(lines), None)
+    topics = list(dict.fromkeys(line.partition(" ")[2].removesuffix("...") for line in lines))
+    if len(topics) == 1:
+        return next(iter(lines))
+    if len(topics) == 2:
+        return f"Checking {topics[0]} and {topics[1]}..."
+    return f"Checking {topics[0]}, {topics[1]} and {len(topics) - 2} more..."
+
+
 ACTION_PROGRESS_VERBS = {
     "Accept": "Accepting", "Add": "Adding", "Apply": "Applying", "Award": "Awarding",
     "Buy": "Buying", "Cancel": "Cancelling", "Change": "Changing", "Clear": "Clearing",

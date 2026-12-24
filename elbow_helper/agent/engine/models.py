@@ -231,6 +231,7 @@ class AgentRequestContext:
     delivery_channel: Any = None
     send_reply: Callable[["AgentRequestContext", str], Awaitable[Mapping[str, Any]]] | None = None
     stop_typing: Callable[[], Awaitable[None]] | None = None
+    show_lookup: Callable[[tuple[tuple[str, Any], ...]], None] | None = None
     history: tuple[ConversationTurn, ...] = ()
     roster_queries: RosterQueries | None = None
     cwl_queries: CwlQueries | None = None

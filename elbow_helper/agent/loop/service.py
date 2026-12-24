@@ -44,6 +44,7 @@ from elbow_helper.agent.knowledge.answers import private_answer_pass, private_ch
 from elbow_helper.agent.knowledge.tools import _section_id, channel_knowledge_access
 from elbow_helper.agent.plan.checker import argument_issue
 from elbow_helper.agent.reads.snapshots import SLICE_COLUMNS
+from elbow_helper.agent.reports.base import retain_report
 from elbow_helper.agent.reports.tools import original_tool
 from elbow_helper.agent.safety.access import (
     READ_ACCESS_ROLE_SETS, AgentAccessLost, accessible_message_channel, leadership_asker,
@@ -78,6 +79,7 @@ Give no army, attack or base strategy of your own; you have no reliable source f
 REFUSED_CHANGE_NOTE = ("Nothing was posted or changed, and the text you drafted reached no one. "
                        "Your next message is the reply to the asker.")
 PAGE_BYTES = 16 * 1024
+MAX_PARALLEL_READS = 4
 PAGE_TOOL = AgentToolDefinition(
     "read_result_page", "Results over 16 KB come in pages; read_result_page(result_id, page). "
     "A result with kept:false can't be reused by report_id; read its pages now through read_result_page.",
@@ -413,6 +415,75 @@ class LoopService:
                 LOGGER.exception("Agent operator debug archive write failed")
 
 
+def _call_groups(registry, calls):
+    """Only independent reads from the same model response may overlap."""
+    pending = []
+    for call in calls:
+        try:
+            arguments = json.loads(call.arguments)
+        except (TypeError, ValueError):
+            arguments = None
+        tool = registry.get(call.name)
+        if (tool is not None and tool.effect is AgentCapabilityEffect.READ and not is_action(tool)
+                and isinstance(arguments, dict) and arguments.get("delivery", "text") == "text"
+                and tool.contract is not None
+                and not arguments.keys() & tool.contract.retained_fields
+                and not any(key.endswith(("cursor", "cohort_ref", "report_id")) for key in arguments)):
+            # A name search marks ambiguous candidates before a later ID lookup
+            # can treat one of those members as an unambiguous action target.
+            if call.name in {"read_member_accounts", "read_member_cohort", "read_recruitment_pipeline",
+                              "read_accessible_support_tickets"} and any(
+                prior.name == "read_member_accounts" and ("name" in args or "account_names" in args)
+                for prior, args in pending
+            ):
+                yield pending
+                pending = []
+            pending.append((call, arguments))
+            if len(pending) == MAX_PARALLEL_READS:
+                yield pending
+                pending = []
+            continue
+        if pending:
+            yield pending
+            pending = []
+        yield [(call, arguments)]
+    if pending:
+        yield pending
+
+
+def _read_context(context):
+    # A handler can roll back its entire state on timeout. Keep that rollback local.
+    state = replace(context.state, **tool_state_snapshot(context))
+    state.scope_audit = deepcopy(state.scope_audit)
+    return replace(context, state=state, disclosure_thread_members={})
+
+
+def _merge_reads(state, reads):
+    """Keep evidence in call order, applying the conversation's report budget once."""
+    previous = state.reports.copy()
+    for read in reads:
+        state.source_channels.update(read.source_channels)
+        state.source_access.update(read.source_access)
+        state.required_access.update(read.required_access)
+        state.help_requester_access.update(read.help_requester_access)
+        state.knowledge_sources.update(read.knowledge_sources)
+        state.scope_audit.excluded.update(read.scope_audit.excluded)
+        state.scope_audit.private_candidates.update(read.scope_audit.private_candidates)
+        state.feedback_lookup_problem |= read.feedback_lookup_problem
+        state.history_cursors.update(read.history_cursors)
+        state.resolved_members.update(read.resolved_members)
+        state.candidate_member_ids.update(read.candidate_member_ids)
+        state.lookup_results.append(read.lookup_results[-1])
+        for key, report in read.reports.items():
+            if previous.get(key) is not report:
+                retain_report(state.reports, report)
+                state.report_sources[key] = read.report_sources[key]
+                state.report_access_requirements[key] = read.report_access_requirements[key]
+    for mapping in (state.report_sources, state.report_access_requirements):
+        for key in mapping.keys() - state.reports.keys():
+            del mapping[key]
+
+
 class LoopRun:
     """What one request did: its lookups, pages and the notes it was given."""
 
@@ -621,9 +692,8 @@ class LoopRun:
                 return await self._deliverable(context, text)
             results = []
             self.change_refused = False
-            for call in step.tool_calls:
-                output = await self._run_call(context, listed, call, lookups)
-                results.append(AgentToolResult(call.call_id, output))
+            for group in _call_groups(listed, step.tool_calls):
+                results.extend(await self._run_group(context, listed, group, lookups))
             if self.banter.reply is not None:
                 # The reply tool's line, or the meme it sent, is the whole answer.
                 await require_evidence_access(context)
@@ -659,18 +729,45 @@ class LoopRun:
         state.preview_first = False
         return text
 
-    async def _run_call(self, context, registry, call, lookups):
+    def _lookup_subject(self, call, arguments):
+        if call.name == PAGE_TOOL.name and isinstance(arguments, dict):
+            result_id = arguments.get("result_id")
+            if isinstance(result_id, str) and result_id in self.pages:
+                original = self.calls[int(result_id) - self.page_base - 1]
+                return original["capability"], original["arguments"]
+        return call.name, arguments
+
+    async def _run_group(self, context, registry, group, lookups):
+        if context.show_lookup is not None:
+            context.show_lookup(tuple(self._lookup_subject(call, args) for call, args in group))
+        if len(group) == 1:
+            call, args = group[0]
+            output = await self._run_call(context, registry, call, args, lookups)
+            return [AgentToolResult(call.call_id, output)]
+
+        children = [_read_context(context) for _ in group]
+        tasks = [asyncio.create_task(self._run_call(child, registry, call, args, lookups))
+                 for child, (call, args) in zip(children, group)]
+        try:
+            outputs = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        _merge_reads(context.state, [child.state for child in children])
+        await require_evidence_access(context)
+        return [AgentToolResult(call.call_id, output) for (call, _), output in zip(group, outputs)]
+
+    async def _run_call(self, context, registry, call, arguments, lookups):
         started = time.monotonic()
         entry = {"capability": call.name, "arguments": call.arguments, "call_id": call.call_id,
                  "source": "page" if call.name == PAGE_TOOL.name else "live"}
         self.calls.append(entry)
+        result_id = str(self.page_base + len(self.calls))
         lookups.append(entry)
         context.operator_debug.tool_calls.append(entry)
         try:
-            try:
-                arguments = json.loads(call.arguments)
-            except (TypeError, ValueError):
-                arguments = None
             if isinstance(arguments, dict):
                 entry["arguments"] = arguments
             raw = await self._execute(context, registry, call.name, arguments, call)
@@ -707,7 +804,6 @@ class LoopRun:
                 return raw
             if call.name != PAGE_TOOL.name:
                 shown = shape(context, arguments, result, name=call.name)
-                result_id = str(self.page_base + len(self.calls))
                 pages = row_pages(shown, PAGE_BYTES, result_id=result_id)
                 entry["shown_bytes"] = len(_json(shown).encode("utf-8"))
                 if len(pages) > 1:

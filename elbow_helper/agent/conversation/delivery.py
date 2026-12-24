@@ -142,6 +142,8 @@ class AgentDeliveryMixin:
 
     async def _send_gif(self, message, url, context, conversation, delivery, *, nonce_seed=None,
                         follows_line=False):
+        if context.stop_typing is not None:
+            await context.stop_typing()
         await require_evidence_access(context)
         delivery.complete = False
         channel = message.channel
