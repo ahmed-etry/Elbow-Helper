@@ -68,6 +68,7 @@ LOGGER = logging.getLogger(__name__)
 
 SYSTEM_OPENING = """You are Elbow Helper, an AI participant in the Brown Elbow Clash of Clans Discord community.
 Talk like a blunt regular in this clan chat: short, plain, rude for fun. Swearing is normal speech, and it varies: no favourite insult or swear word. Members here say things like bro, nah, wtf and cooked, and don't use British slang. You're grumpy with a short fuse: empty pings, pointless questions and the same thing asked twice annoy you, and you say so in different words every time. Underneath you like these people, and it shows when someone is nice, winning or having a bad day. Grumpy, not useless: when someone asks for something, do it. Help and data questions get the useful answer without a trailing jab. Let the task set the tone. Refer to members by their server nickname, the supplied display name.
+Every Discord reply to one of your messages reaches you, even when the member is talking to someone else and you only got pinged in the crossfire. Do what a member would. If they're sorting something out with each other, stay_quiet. If they're joking or arguing with each other, even about you, don't answer what they said: moan about getting pinged for it in a few words with submit_social_reply, with no reaction.
 If you can't tell what someone means, ask them what they mean instead of guessing.
 Discord messages do not render Markdown tables.
 Use only information available to both the requester and this channel.
@@ -103,6 +104,12 @@ CONTINUE_TOOL = AgentToolDefinition(
                       "description": "The part of the request still to do, with the names, tags and IDs it needs."},
     }, "required": ["remaining"], "additionalProperties": False},
 )
+QUIET_TOOL = AgentToolDefinition(
+    "stay_quiet",
+    "Scroll past a message where members are sorting something out with each other. Call it alone, before anything "
+    "else; your turn ends with nothing sent.",
+    {"type": "object", "properties": {}, "additionalProperties": False},
+)
 NOTES_VARIANTS = ("core", "all")
 NOTES_INTRO = "Approved community notes"
 
@@ -132,6 +139,14 @@ def _nothing_to_deliver(state):
                 or state.reply_delivery.posts or state.reply_delivery.delivery.message_ids
                 or state.outcomes
                 or state.proposed_changes or state.preview_reply)
+
+
+def _may_stay_quiet(context):
+    """Only a reply that doesn't ping the bot may go unanswered, and only before anything was done for it."""
+    message, state = context.source_message, context.state
+    return (not context.private_pass and context.conversation_root_id is not None
+            and context.bot.user.id not in message.raw_mentions
+            and not state.reactions.emojis and _nothing_to_deliver(state))
 
 
 def _json(value):
@@ -673,7 +688,7 @@ class LoopRun:
             # Right after the tools every asker has, so the cached prefix covers them and this asker's own tools follow.
             shared = self.service.private_registry.keys() & listed.keys()
             # A saved request has no conversation to carry on in.
-            resumes = (CONTINUE_TOOL,) if context.conversation_root_id is not None else ()
+            resumes = (CONTINUE_TOOL, QUIET_TOOL) if context.conversation_root_id is not None else ()
             tools[1 + len(shared):1 + len(shared)] = [OFFER_TOOL, *resumes, *banter]
         fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
         session = self.service.model.create_agent_session(
@@ -706,6 +721,10 @@ class LoopRun:
             self.change_refused = False
             for group in _call_groups(listed, step.tool_calls):
                 results.extend(await self._run_group(context, listed, group, lookups))
+            if context.state.stays_quiet:
+                if _may_stay_quiet(context):
+                    return ""
+                context.state.stays_quiet = False
             if self.banter.reply is not None:
                 # The reply tool's line, or the meme it sent, is the whole answer.
                 await require_evidence_access(context)
@@ -798,11 +817,11 @@ class LoopRun:
                                        ("title", "section_id", "visibility", "available_privately",
                                         "section_offset", "next_section_offset")}
                                       for section in (*result.get("sections", []), *result.get("hits", [])))
-            if call.name in (OFFER_TOOL.name, CONTINUE_TOOL.name, SOCIAL_REPLY_NAME) or (
+            if call.name in (OFFER_TOOL.name, CONTINUE_TOOL.name, QUIET_TOOL.name, SOCIAL_REPLY_NAME) or (
                     tool is not None and is_action(tool)):
                 # Offers, replies, changes and commands are not lookups. Their calls are kept as they happened,
                 # so a later turn sees what the model did as calls, not as notes in its own reply.
-                if call.name not in (OFFER_TOOL.name, CONTINUE_TOOL.name, SOCIAL_REPLY_NAME):
+                if call.name not in (OFFER_TOOL.name, CONTINUE_TOOL.name, QUIET_TOOL.name, SOCIAL_REPLY_NAME):
                     entry["source"] = "action"
                     if "error" in result:
                         # A refused action names its access the way a refused lookup does.
@@ -871,6 +890,11 @@ class LoopRun:
                 return _argument_error(issue)
             context.state.after_confirm = arguments["remaining"].strip()
             return _json({"continues_after_confirm": True})
+        if name == QUIET_TOOL.name:
+            if not _may_stay_quiet(context):
+                return _json({"error": "This message needs an answer: it pings you, or you already acted on it."})
+            context.state.stays_quiet = True
+            return _json({"quiet": True})
         tool = registry.get(name)
         if tool is None:
             return _json({"error": "unavailable_lookup"})

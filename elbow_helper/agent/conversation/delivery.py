@@ -99,7 +99,8 @@ class AgentDeliveryMixin:
 
     async def send_response(self, message, response, referenced, attachments=(), conversation=None,
                             *, delivery=None, context=None, **options):
-        if context is not None and context.state.member_limit_refused and not response:
+        if context is not None and not response and (
+                context.state.member_limit_refused or context.state.stays_quiet):
             if context.stop_typing is not None:
                 await context.stop_typing()
             return
