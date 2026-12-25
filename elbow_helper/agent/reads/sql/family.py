@@ -73,8 +73,10 @@ SOURCES = (
              "Completeness flags alone do not prove a side's missed attacks; use war_members' checks."),
             ("war_sides", "none",
              "One clan side per war; join wars.id=war_id and clans.tag=clan_tag (is_family=1 "
-             "selects family sides). Join members on BOTH war_id and side. Filter via wars.end_at "
+             "selects family sides). side is only 0 or 1 within that war and either can be ours; "
+             "pick a clan by clan_tag. Join members on BOTH war_id and side. Filter via wars.end_at "
              "(UTC microseconds). stars and attacks are side totals, destruction is percent. "
+             "result is NULL when it was never recorded. "
              "extra_json.derived lists totals computed from available rows, not independent evidence."),
             ("war_members", "none",
              "One account per war side, including opponents; id joins attack member IDs. "
