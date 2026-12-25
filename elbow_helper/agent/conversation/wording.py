@@ -4,7 +4,8 @@ import re
 
 FAILURE_MESSAGE = "I couldn't finish that right now. Try again in a moment."
 OUT_OF_CREDIT_MESSAGE = "I'm out of juice right now, so I can't answer."
-AI_NOTICE = "-# Budget AI. Sometimes wrong, never in doubt."
+AI_NOTICE = "-# Elbow Helper is AI and runs on pocket change. **It can and will be wrong**; don't bet your ores on it."
+AI_BANTER_NOTICE = "-# Elbow Helper is AI and runs on pocket change. **It can and will be wrong**; good luck telling it that."
 AGENT_PLAN_UNFINISHED = "I couldn't finish that request."
 ACTION_NOT_PREPARED = "I couldn't prepare that change for confirmation."
 AGENT_RESEARCH_UNFINISHED = "I couldn't finish checking everything."

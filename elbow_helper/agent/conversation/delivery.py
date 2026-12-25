@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import re
 import sqlite3
@@ -16,9 +17,10 @@ from elbow_helper.agent.safety.access import AgentAccessLost, require_access, re
 from elbow_helper.agent.safety.disclosure import log_scope
 from elbow_helper.agent.knowledge.answers import private_check_offered
 from elbow_helper.agent.conversation.wording import AGENT_PRIVATE_OFFER, ACTION_PREVIEW_HEADER, FAILURE_MESSAGE, LONG_REPLY_FILENAME
-from elbow_helper.agent.conversation.wording import ACTION_NOT_PREPARED, ACTION_PRIVATE_ANSWER, ACTION_PRIVATE_NOTE, ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED, AGENT_PLAN_UNFINISHED, AGENT_RESEARCH_UNFINISHED, AI_NOTICE
+from elbow_helper.agent.conversation.wording import ACTION_NOT_PREPARED, ACTION_PRIVATE_ANSWER, ACTION_PRIVATE_NOTE, ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED, AGENT_PLAN_UNFINISHED, AGENT_RESEARCH_UNFINISHED, AI_BANTER_NOTICE, AI_NOTICE
 from elbow_helper.agent.conversation.state import Conversation
 from elbow_helper.agent.engine.models import AgentAttachment, AgentDelivery, AgentRequestContext
+from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME
 
 from elbow_helper.agent.actions.private_view import PrivateResultView
 from elbow_helper.agent.actions.answer_view import PrivateAnswerView
@@ -268,7 +270,9 @@ class AgentDeliveryMixin:
         if has_answer_text and _ai_notice and await self._ai_notice_due(context, response, chunks):
             # Split the original answer first. Never create a message for the notice,
             # move answer text, or change the existing file fallback decision.
-            suffix = "\n" + AI_NOTICE
+            looked_up = any(json.loads(call)["capability"] != SOCIAL_REPLY_NAME
+                            for call in context.state.lookup_results)
+            suffix = "\n" + (AI_NOTICE if looked_up else AI_BANTER_NOTICE)
             if len(chunks[-1]) + len(suffix) <= DISCORD_MESSAGE_LIMIT:
                 chunks[-1] += suffix
                 response = response.rstrip() + suffix
@@ -312,7 +316,7 @@ class AgentDeliveryMixin:
                                 ACTION_NOT_PREPARED, ACTION_UNAVAILABLE,
                                 ACTION_PRIVATE_NOTE, ACTION_PRIVATE_ANSWER)
                 or context.state.provider_failed or context.state.member_limit_refused
-                or context.state.social_reply_completed
+                or context.state.gif_url
                 or context.state.terminal_cause
                 # Keep notices out of follow-up repairs by omitting conversation follow-ups.
                 or context.history or context.state.reply_context.get("conversation")
