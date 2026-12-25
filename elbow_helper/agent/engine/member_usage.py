@@ -8,8 +8,8 @@ from weakref import WeakValueDictionary
 from elbow_helper.agent.conversation.wording import AGENT_DAILY_LIMIT, AGENT_SHARED_DAILY_LIMIT
 from elbow_helper.infrastructure.ai.deepseek_pricing import deepseek_cost
 
-DAILY_ALLOWANCE_USD = 0.03
-SHARED_DAILY_ALLOWANCE_USD = 0.20
+DAILY_ALLOWANCE_USD = 0.05
+SHARED_DAILY_ALLOWANCE_USD = 0.30
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 
