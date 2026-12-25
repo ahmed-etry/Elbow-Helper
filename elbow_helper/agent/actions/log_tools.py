@@ -13,7 +13,7 @@ from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.safety.disclosure import can_disclose_provenance
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.engine.models import AgentCapabilityEffect
-from .contracts import ActionClass
+from .contracts import ActionClass, ActionRefused
 from .targets import target_channel_ids, target_links
 
 
@@ -107,6 +107,8 @@ async def undo_agent_action(
         return {"error": "Action history is unavailable."}
     try:
         action = await context.action_runner.prepare_undo(context, arguments["log_id"])
+    except ActionRefused:
+        raise
     except (RuntimeError, ValueError):
         return {"error": "That change cannot be undone."}
     context.state.proposed_changes.append(action)

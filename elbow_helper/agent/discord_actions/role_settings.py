@@ -177,8 +177,6 @@ async def undo_create(context, log):
 
     async def load():
         role = resolved(context, identifier)
-        for member in role.members:
-            hierarchy(context, member, member=True)
         return {**snapshot(role), "members": sorted(member.id for member in role.members)}
 
     before = await load()
