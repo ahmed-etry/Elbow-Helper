@@ -33,6 +33,8 @@ class AgentTurnMixin:
             source_channels=frozenset(context.state.source_channels),
             required_access=frozenset(context.state.required_access),
         ), message)
+        if context.state.after_confirm and run["status"] == "completed" and message is not None:
+            self._continue_request(context, message)
 
     @staticmethod
     def _action_outcome_entry(context, step):

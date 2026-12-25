@@ -206,6 +206,8 @@ class AgentTurnState:
     proposed_changes: list[Any] = field(default_factory=list)
     open_confirmation_ids: frozenset[int] = frozenset()
     replaces_card_id: int | None = None
+    # What is left of the request once this card's changes have run; empty when the card is all of it.
+    after_confirm: str = ""
     preview_reply: str | None = None
     preview_first: bool = False
 

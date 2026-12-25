@@ -15,6 +15,7 @@ from discord.ext import commands
 
 from elbow_helper.configuration.guild import GUILD_ID
 
+from .conversation.continuation import ContinuationMessage, asked_since, continuation_question
 from .conversation.preparation import ConversationContextMixin
 from .conversation.turns import AgentTurnMixin
 from elbow_helper.agent.conversation.delivery import AgentDeliveryMixin, AgentDeliveryUnknown
@@ -183,7 +184,7 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
                     LOGGER.exception("Agent action log expiry failed")
 
     async def _run_member_request(self, message, member, question, conversation,
-                                  queued_at):
+                                  queued_at, *, continues=None):
         member_lock = self._member_locks.setdefault(member.id, asyncio.Lock())
         async with AsyncExitStack() as locks:
             async with asyncio.timeout(AGENT_QUEUE_WAIT_TIMEOUT_SECONDS):
@@ -217,6 +218,9 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
                 if conversation.record_for_request(message.id) is not None:
                     LOGGER.debug("Ignoring already delivered agent request: message=%s", message.id)
                     return
+                if continues is not None and asked_since(conversation, member.id, continues):
+                    LOGGER.info("Agent continuation dropped for a newer request: request=%s", continues)
+                    return
                 await self._answer(
                     message, member, question, conversation,
                     deadline_monotonic=request_started_at + AGENT_REQUEST_TIMEOUT_SECONDS,
@@ -247,20 +251,37 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
         question = self._extract_question(message)
         if not question:
             return
+        await self._handle_request(message, member, question)
+
+    def _continue_request(self, context, card) -> None:
+        """Do what the asker's request still needs now that its Confirm card has run."""
+        conversation = self._conversations.get(context.conversation_root_id)
+        if conversation is None:
+            return
+        source = context.source_message
+        question = continuation_question(context.state.after_confirm)
+        LOGGER.info("Agent request continues after Confirm: request=%s card=%s", source.id, card.id)
+        # The request holds its own task from its first step to its last.
+        asyncio.create_task(self._handle_request(
+            ContinuationMessage(source, card, question), context.member, question,
+            conversation=conversation, continues=source.id,
+        ))
+
+    async def _handle_request(self, message, member, question, *, conversation=None, continues=None) -> None:
         if len(self._tasks) >= MAX_PENDING_REQUESTS:
             await self._send_failure(message, "I'm handling several requests. Please try again shortly.")
             return
         task = asyncio.current_task()
         self._tasks.add(task)
-        conversation = None
         queued_at = time.monotonic()
         try:
-            conversation = self._reply_conversation(message) or self._conversations.create(
-                message.guild.id, message.channel.id, message.id,
-            )
+            if conversation is None:
+                conversation = self._reply_conversation(message) or self._conversations.create(
+                    message.guild.id, message.channel.id, message.id,
+                )
             conversation.pending += 1
             await self._run_member_request(
-                message, member, question, conversation, queued_at,
+                message, member, question, conversation, queued_at, continues=continues,
             )
         except AgentAccessLost as error:
             self._archive_request_failure(message.id, str(error), "access_lost")

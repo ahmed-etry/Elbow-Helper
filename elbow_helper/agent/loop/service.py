@@ -93,6 +93,16 @@ OFFER_TOOL = AgentToolDefinition(
     f"Calling this adds a {AGENT_PRIVATE_CHECK_BUTTON} button under your reply.",
     {"type": "object", "properties": {}, "additionalProperties": False},
 )
+CONTINUE_TOOL = AgentToolDefinition(
+    "continue_after_confirm",
+    "Call this beside a change when another part of the request can only be prepared after that change has run, "
+    "such as one that needs an account the card links. Once the asker confirms and the card's changes succeed, "
+    "you get the remaining part to do. Changes that can be prepared now belong on the same card.",
+    {"type": "object", "properties": {
+        "remaining": {"type": "string", "minLength": 1, "maxLength": 1000,
+                      "description": "The part of the request still to do, with the names, tags and IDs it needs."},
+    }, "required": ["remaining"], "additionalProperties": False},
+)
 NOTES_VARIANTS = ("core", "all")
 NOTES_INTRO = "Approved community notes"
 
@@ -662,7 +672,9 @@ class LoopRun:
         if banter:
             # Right after the tools every asker has, so the cached prefix covers them and this asker's own tools follow.
             shared = self.service.private_registry.keys() & listed.keys()
-            tools[1 + len(shared):1 + len(shared)] = [OFFER_TOOL, *banter]
+            # A saved request has no conversation to carry on in.
+            resumes = (CONTINUE_TOOL,) if context.conversation_root_id is not None else ()
+            tools[1 + len(shared):1 + len(shared)] = [OFFER_TOOL, *resumes, *banter]
         fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
         session = self.service.model.create_agent_session(
             system_prompt=system, prompt=await self._question_message(context, question, standing_scope), tools=tools,
@@ -786,10 +798,11 @@ class LoopRun:
                                        ("title", "section_id", "visibility", "available_privately",
                                         "section_offset", "next_section_offset")}
                                       for section in (*result.get("sections", []), *result.get("hits", [])))
-            if call.name in (OFFER_TOOL.name, SOCIAL_REPLY_NAME) or (tool is not None and is_action(tool)):
+            if call.name in (OFFER_TOOL.name, CONTINUE_TOOL.name, SOCIAL_REPLY_NAME) or (
+                    tool is not None and is_action(tool)):
                 # Offers, replies, changes and commands are not lookups. Their calls are kept as they happened,
                 # so a later turn sees what the model did as calls, not as notes in its own reply.
-                if call.name not in (OFFER_TOOL.name, SOCIAL_REPLY_NAME):
+                if call.name not in (OFFER_TOOL.name, CONTINUE_TOOL.name, SOCIAL_REPLY_NAME):
                     entry["source"] = "action"
                     if "error" in result:
                         # A refused action names its access the way a refused lookup does.
@@ -850,6 +863,14 @@ class LoopRun:
                 return _json({"error": "unavailable_lookup"})
             context.state.scope_audit.offered = True
             return _json({"offered": True})
+        if name == CONTINUE_TOOL.name:
+            if context.private_pass or context.conversation_root_id is None:
+                return _json({"error": "unavailable_lookup"})
+            issue = argument_issue({name: RegisteredAgentTool(CONTINUE_TOOL, self._page)}, name, arguments)
+            if issue is not None:
+                return _argument_error(issue)
+            context.state.after_confirm = arguments["remaining"].strip()
+            return _json({"continues_after_confirm": True})
         tool = registry.get(name)
         if tool is None:
             return _json({"error": "unavailable_lookup"})
