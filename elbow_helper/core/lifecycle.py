@@ -296,7 +296,7 @@ class ElbowHelperBot(commands.Bot):
 
         await update_bot_avatar(self, self.paths)
         await self.change_presence(
-            activity=discord.CustomActivity(name="Here to be bothered")
+            activity=discord.CustomActivity(name="Tag me if you need something")
         )
 
         boot_elapsed_seconds = time.perf_counter() - self._boot_started_at
