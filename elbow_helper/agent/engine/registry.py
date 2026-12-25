@@ -36,6 +36,7 @@ from ..conversation.history_tool import history_tools
 from ..knowledge.tools import knowledge_tools
 from ..research.tools import research_tools
 from ..reports.tools import replace_report_tools
+from ..files.chart_tools import chart_tools
 from ..files.spreadsheet_tools import spreadsheet_tools
 from ..research.threads import thread_tools
 from ..conversation.instruction_tools import working_state_tools
@@ -101,7 +102,7 @@ def build_agent_tool_groups() -> dict[str, tuple[RegisteredAgentTool, ...]]:
         ),
         "files": attachment_tools(),
         "knowledge_history": (*history_tools(), *knowledge_tools(), *action_log_tools()),
-        "planning_output": (*working_state_tools(), *spreadsheet_tools()),
+        "planning_output": (*working_state_tools(), *spreadsheet_tools(), *chart_tools()),
         "standing_rules": standing_tools(build_agent_tools),
         **{name: feature.TOOLS for name, feature in FEATURES.items()},
     }

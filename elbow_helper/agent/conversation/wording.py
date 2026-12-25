@@ -55,6 +55,7 @@ ACTION_STANDING_RUN_FAILED = "{kind} paused because this run could not finish. A
 ACTION_STANDING_AI_UNAVAILABLE = "{kind} skipped: I couldn't reach the AI service. I'll try again at the next run."
 LONG_REPLY_FILENAME = "Elbow Helper.txt"
 SPREADSHEET_FILENAME_STEM = "spreadsheet"
+CHART_FILENAME_SUFFIX = "-graph.png"
 
 ACTION_PRIVATE_NOTE = "Result is ready. Open it privately below."
 ACTION_PRIVATE_ANSWER = "Not everyone here can see the info behind this, so only you can open it."
@@ -160,6 +161,7 @@ _LOOKUPS = {
     "import_text_attachment": "Reading the text file",
     "find_agent_files": "Finding earlier files",
     "prepare_spreadsheet": "Making the spreadsheet",
+    "prepare_chart": "Drawing the graph",
     "read_saved_report": "Reading the saved report",
     "read_discord_poll": "Checking poll votes",
     "read_agent_action_log": "Checking past changes",
