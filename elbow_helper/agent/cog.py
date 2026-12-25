@@ -18,7 +18,6 @@ from elbow_helper.configuration.guild import GUILD_ID
 from .conversation.preparation import ConversationContextMixin
 from .conversation.turns import AgentTurnMixin
 from elbow_helper.agent.conversation.delivery import AgentDeliveryMixin, AgentDeliveryUnknown
-from elbow_helper.agent.conversation.typing import reply_typing
 from elbow_helper.agent.conversation.status import request_status
 from elbow_helper.agent.safety.access import AgentAccessLost, require_evidence_access
 from elbow_helper.agent.safety.access import has_agent_entry_access
@@ -410,7 +409,6 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
         member = require_access(message.guild, member.id, message.channel)
         reply_activity = AsyncExitStack()
         try:
-            await reply_activity.enter_async_context(reply_typing(message.channel))
             status = await reply_activity.enter_async_context(request_status(self.bot, message))
             context, root_id = self._request_context(
                 message, member, None, conversation, deadline_monotonic,

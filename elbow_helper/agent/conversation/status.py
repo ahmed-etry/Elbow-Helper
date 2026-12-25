@@ -1,12 +1,13 @@
 """One temporary reply per request, updated as lookups start."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 import logging
 
 import discord
 
 from elbow_helper.infrastructure.discord.application_emojis import loading_status
+from .typing import reply_typing
 from .wording import lookup_group_status
 
 
@@ -36,7 +37,7 @@ class RequestStatus:
         # A slow Discord call must not hold the answer back. The worker still removes its line.
         await asyncio.wait({worker}, timeout=CLOSE_WAIT_SECONDS)
 
-    async def run(self):
+    async def run(self, stop_typing):
         sent = shown = None
         try:
             while not self.closed.is_set():
@@ -51,6 +52,7 @@ class RequestStatus:
                 if sent is None:
                     sent = await self.message.reply(
                         content, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                    await stop_typing()
                 else:
                     await sent.edit(content=content)
                 shown = text
@@ -77,11 +79,13 @@ class RequestStatus:
 
 @asynccontextmanager
 async def request_status(bot, message):
-    status = RequestStatus(bot, message)
-    worker = asyncio.create_task(status.run())
-    _workers.add(worker)
-    worker.add_done_callback(_workers.discard)
-    try:
-        yield status
-    finally:
-        await status.close(worker)
+    async with AsyncExitStack() as typing:
+        await typing.enter_async_context(reply_typing(message.channel))
+        status = RequestStatus(bot, message)
+        worker = asyncio.create_task(status.run(typing.aclose))
+        _workers.add(worker)
+        worker.add_done_callback(_workers.discard)
+        try:
+            yield status
+        finally:
+            await status.close(worker)
