@@ -141,7 +141,10 @@ async def role_action(context, arguments, *, create=False, undo=False):
             else f"🏷️ Change settings for {role.mention}")
     lines = [line]
     for key in FIELDS:
-        if create or before[key] != desired[key]:
+        if create:
+            if key != "name" and before[key] != desired[key]:
+                lines.append(f"{key.title()}: {visible(key, desired[key])}")
+        elif before[key] != desired[key]:
             lines.append(f"{key.title()} goes from {visible(key, before[key])} to "
                          f"{visible(key, desired[key])}.")
     return state_action(
