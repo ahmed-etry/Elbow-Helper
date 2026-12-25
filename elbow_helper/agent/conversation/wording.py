@@ -90,75 +90,376 @@ ACTION_PREVIEW_UNIT_ONE = "change"
 ACTION_PREVIEW_UNIT_MANY = "changes"
 ACTION_CANNOT_UNDO = "This can't be undone."
 
-LOOKUP_STATUSES = {
-    "Checking war stats...": ("read_war_participation", "read_war_attacks"),
-    "Checking current wars...": ("read_current_war",),
-    "Checking CWL results...": ("read_cwl_results", "read_cwl_performance", "cwl_bonus_scores", "cwl_bonus"),
-    "Checking CWL rosters...": ("read_my_cwl_placement", "read_my_cwl_channels", "cwl_roster"),
-    "Checking rosters...": ("roster_export",),
-    "Checking ranked battles...": ("read_ranked_activity", "read_cohort_leagues"),
-    "Checking donations...": ("read_donation_history",),
-    "Checking who's in each clan...": ("read_clan_rosters",),
-    "Checking clan history...": ("read_membership_history",),
-    "Checking clan health...": ("read_clan_health_settings", "health_player", "health_clan", "health_settings"),
-    "Checking Clash...": ("read_clash", "check_clash_api"),
-    "Finding accounts...": ("read_member_accounts", "read_linked_accounts", "read_missing_elder_accounts"),
-    "Finding members...": ("find_discord_members", "read_discord_members", "read_member_cohort", "read_member_history",
-                           "read_member_lifecycle"),
-    "Checking roles...": ("find_discord_roles", "read_discord_access", "read_discord_role_change_preview",
-                          "read_role_connections"),
-    "Finding the channel...": ("find_discord_channels", "find_discord_threads", "read_cwl_threads"),
-    "Searching messages...": ("search_discord_messages", "start_discord_research_job",
-                              "start_discord_research_batch"),
-    "Reading messages...": ("read_discord_channel_history", "read_message_context", "read_conversation_evidence",
-                            "read_conversation_history", "start_discord_history_job", "continue_discord_research_job",
-                            "read_discord_research_job", "read_discord_research_jobs"),
-    "Checking past searches...": ("list_discord_research_jobs",),
-    "Checking recruitment...": ("read_recruitment_pipeline", "read_active_recruitment_trials",
-                                "applicant_second_opinion"),
-    "Checking promotions...": ("read_promotion_cases", "read_accessible_examination_cases", "read_promotion_review",
-                               "read_examiner_roster", "read_my_examiner_profile"),
-    "Checking hibernation...": ("read_hibernation", "read_active_hibernation"),
-    "Checking transfers...": ("read_pending_transfer_requests",),
-    "Checking tickets...": ("read_accessible_support_tickets",),
-    "Checking achievements...": ("read_member_achievements", "read_achievement_economy_rules",
-                                 "read_member_inventory"),
-    "Checking events...": ("read_event_schedule",),
-    "Checking the audit log...": ("read_discord_audit_log",),
-    "Reading my notes...": ("search_approved_knowledge",),
-    "Checking my commands...": ("read_bot_command_help",),
-    "Reading my own code...": ("search_bot_code", "read_bot_code", "find_bot_files"),
-    "Reading the file...": ("list_supported_attachments", "import_csv_attachment", "import_xlsx_attachment",
-                            "import_text_attachment", "find_agent_files"),
-    "Making the sheet...": ("prepare_spreadsheet",),
-    "Reading the report...": ("read_saved_report",),
-    "Checking the poll...": ("read_discord_poll",),
-    "Checking what I did...": ("read_agent_action_log",),
-    "Checking my standing orders...": ("list_standing_rules",),
+# Only fixed phrases reach Discord. Never echo search terms, names, IDs or SQL.
+_LOOKUPS = {
+    "read_current_war": "Checking current wars",
+    "read_cwl_results": "Checking CWL results",
+    "read_cwl_performance": "Checking CWL performance",
+    "cwl_bonus_scores": "Checking CWL bonus scores",
+    "cwl_bonus": "Checking CWL bonuses",
+    "read_my_cwl_placement": "Checking CWL placements",
+    "read_my_cwl_channels": "Finding CWL channels",
+    "read_cwl_threads": "Finding CWL discussions",
+    "cwl_roster": "Checking CWL rosters",
+    "roster_export": "Preparing the roster export",
+    "read_cohort_leagues": "Checking ranked leagues",
+    "read_donation_history": "Checking donations",
+    "read_clan_rosters": "Checking clan rosters",
+    "read_membership_history": "Checking clan membership history",
+    "read_clan_health_settings": "Checking clan activity requirements",
+    "health_player": "Checking player activity",
+    "health_clan": "Checking clan activity",
+    "health_settings": "Checking clan health settings",
+    "check_clash_api": "Checking the Clash API",
+    "read_member_accounts": "Finding accounts",
+    "read_linked_accounts": "Finding linked accounts",
+    "read_missing_elder_accounts": "Checking missing Elder ranks",
+    "find_discord_members": "Finding members",
+    "read_discord_members": "Checking member profiles",
+    "read_member_cohort": "Finding members",
+    "read_member_history": "Checking server joins and leaves",
+    "read_member_lifecycle": "Checking new member activity",
+    "find_discord_roles": "Finding roles",
+    "read_discord_access": "Checking channel permissions",
+    "read_discord_role_change_preview": "Checking role changes",
+    "read_role_connections": "Checking automatic role changes",
+    "find_discord_channels": "Finding channels",
+    "find_discord_threads": "Finding threads",
+    "read_message_context": "Reading the original message",
+    "read_conversation_evidence": "Reading messages",
+    "read_conversation_history": "Reading earlier replies",
+    "continue_discord_research_job": "Continuing the search",
+    "read_discord_research_job": "Reading search results",
+    "read_discord_research_jobs": "Checking search progress",
+    "list_discord_research_jobs": "Checking past searches",
+    "read_recruitment_pipeline": "Checking recruitment",
+    "read_active_recruitment_trials": "Checking active trials",
+    "applicant_second_opinion": "Reviewing the application",
+    "read_promotion_cases": "Checking promotion requests",
+    "read_accessible_examination_cases": "Checking promotion exams",
+    "read_promotion_review": "Reading the promotion review",
+    "read_examiner_roster": "Checking examiner availability",
+    "read_my_examiner_profile": "Checking the examiner profile",
+    "read_hibernation": "Checking hibernation dates",
+    "read_active_hibernation": "Checking active hibernations",
+    "read_pending_transfer_requests": "Checking pending transfers",
+    "read_accessible_support_tickets": "Checking support tickets",
+    "read_member_achievements": "Checking achievement progress",
+    "read_achievement_economy_rules": "Checking achievement rewards",
+    "read_member_inventory": "Checking coins and raffle tickets",
+    "read_event_schedule": "Checking the event schedule",
+    "read_discord_audit_log": "Checking the audit log",
+    "search_approved_knowledge": "Searching my notes",
+    "read_bot_command_help": "Reading command help",
+    "search_bot_code": "Searching my code",
+    "read_bot_code": "Reading my code",
+    "find_bot_files": "Finding source files",
+    "list_supported_attachments": "Checking attachments",
+    "import_csv_attachment": "Reading the CSV",
+    "import_xlsx_attachment": "Reading the spreadsheet",
+    "import_text_attachment": "Reading the text file",
+    "find_agent_files": "Finding earlier files",
+    "prepare_spreadsheet": "Making the spreadsheet",
+    "read_saved_report": "Reading the saved report",
+    "read_discord_poll": "Checking poll votes",
+    "read_agent_action_log": "Checking past changes",
+    "list_standing_rules": "Checking saved instructions",
 }
-_LOOKUP_STATUS = {name: text for text, names in LOOKUP_STATUSES.items() for name in names}
-# The first table a stored-data query reads says what is being checked.
-_TABLE = re.compile(r"\b(?:from|join)\s+(\w+\.\w+)", re.IGNORECASE)
-_TABLE_STATUSES = (
-    ("cwl", "Checking CWL results..."), ("rosters.", "Checking rosters..."),
-    ("war", "Checking war stats..."), ("battles", "Checking battles..."), ("raid", "Checking raids..."),
-    ("donation", "Checking donations..."), ("clan_", "Checking who's in each clan..."),
-    ("role", "Checking roles..."), ("link", "Finding accounts..."), ("account", "Finding accounts..."),
-    ("members", "Finding members..."), ("achievement", "Checking achievements..."),
-)
+
+# The same filters describe both a fresh lookup and a saved page of it.
+_REPORT_TOPICS = {
+    "achievement_progress": "read_member_achievements", "active_hibernation": "read_active_hibernation",
+    "active_recruitment_trials": "read_active_recruitment_trials", "csv_import": "import_csv_attachment",
+    "cwl_performance": "read_cwl_performance", "discord_research": "read_discord_research_job",
+    "event_schedule": "read_event_schedule", "examination_case_status": "read_accessible_examination_cases",
+    "member_lifecycle": "read_member_lifecycle", "missing_elder": "read_missing_elder_accounts",
+    "pending_transfer_requests": "read_pending_transfer_requests", "support_ticket_inventory": "read_accessible_support_tickets",
+    "text_import": "import_text_attachment", "xlsx_import": "import_xlsx_attachment",
+}
+
+# First matching option wins, so a specific metric takes precedence over its category.
+_OPTIONS = {
+    "read_cwl_results": {"metric": {
+        "signup_pool": "CWL signups", "assigned_rosters": "CWL rosters", "performance": "CWL performance",
+        "participation": "CWL participation", "ass": "CWL ASS scores", "mega_ass": "Mega ASS scores",
+        "bonus": "CWL bonus scores", "league": "CWL leagues"}},
+    "read_current_war": {"include_attacks": {True: "current war attacks"},
+                         "include_roster": {True: "current war lineups"}},
+    "read_donation_history": {"by_month": {True: "monthly donations"}, "unit": {"member": "donations by member"}},
+    "read_clan_rosters": {"sort": {"war_stars": "war stars", "donations": "donations", "town_hall": "Town Hall levels"},
+                          "basis": {"seasonal_cwl": "CWL rosters", "current_in_game": "in-game rosters",
+                                    "community": "clan assignments"}},
+    "read_member_cohort": {"include_activity": {True: "member activity"}, "basis": {
+        "joined_discord": "server join dates", "role_holders": "members with matching roles",
+        "accepted_recruitment": "accepted applicants", "clan_rosters": "clan rosters"}},
+    "read_member_accounts": {"include_history": {True: "account history"}, "include_roles": {True: "member roles"},
+                             "include_profile": {True: "member profiles"}, "include_standing": {True: "player stats"}},
+    "read_recruitment_pipeline": {"stage": {
+        "tickets": "recruitment tickets", "requester_tickets": "recruitment tickets",
+        "active_trials": "active trials", "trial_followups": "trial follow-ups",
+        "ticket_reminders": "ticket reminders", "lifecycle": "membership history",
+        "ticket_evidence": "ticket messages", "acceptance_history": "past acceptances", "ticket_log": "ticket history"}},
+    "read_promotion_cases": {"case_type": {"clan_promo": "clan promotions", "elder_promo": "Elder promotions"},
+                             "include_review": {True: "promotion reviews"}},
+    "read_promotion_review": {"view": {"availability": "examiner availability"}},
+    "read_hibernation": {"include_activity": {True: "activity during hibernation"},
+                         "sort": {"oldest_server_join": "server join dates", "longest_hibernating": "time in hibernation"}},
+    "read_clan_health_settings": {"block": {"war": "war requirements", "raids": "raid requirements",
+                                            "clan_games": "Clan Games requirements"}},
+    "read_discord_members": {"include_roles": {True: "member roles"}},
+    "read_discord_role_change_preview": {"operation": {"add": "roles to add", "remove": "roles to remove"}},
+    "read_discord_audit_log": {"action_type": {
+        "member_role_update": "member role changes", "message_delete": "deleted messages",
+        "message_bulk_delete": "deleted messages", "ban": "server bans", "unban": "lifted bans",
+        "kick": "member removals", "channel_update": "channel changes", "role_update": "role changes"}},
+    "read_member_achievements": {"status": {"completed": "completed achievements", "in_progress": "unfinished achievements"}},
+    "read_event_schedule": {"phase": {"live": "live events", "upcoming": "upcoming events", "ended": "past events",
+                                      "expired": "expired events", "disabled": "disabled events"},
+                            "event_type": {"counter": "event counters", "recurring": "recurring events",
+                                           "one-time": "one-time events"}},
+    "list_standing_rules": {"kind": {"request": "saved requests", "watcher": "saved watchers", "reminder": "reminders"}},
+    "read_member_lifecycle": {"overdue_only": {True: "overdue applicants"}},
+    "read_active_recruitment_trials": {"timing_status": {"due": "trials due for review"}},
+}
+
+_PROFILE_FIELDS = {
+    "heroequipment": "hero equipment", "heroes": "hero levels", "troops": "troop levels",
+    "spells": "spell levels", "pets": "pet levels", "leaguetier": "ranked leagues",
+    "warleague": "CWL leagues", "warstars": "war stars", "donations": "donations",
+    "donationsreceived": "donations received", "trophies": "trophies", "townhalllevel": "Town Hall levels",
+    "achievements": "achievements", "memberlist": "clan rosters", "clan": "clan membership",
+}
+_CLASH = {
+    "clan": "clan profiles", "current_war": "current wars", "cwl_group": "CWL groups",
+    "cwl_war": "CWL wars", "war_log": "war history", "capital_raids": "Raid Weekends",
+    "player": "player profiles", "battle_log": "battle history", "clan_search": "matching clans",
+}
+
+# Prefer the subject of a query over supporting joins for names, tags and dates.
+_TABLE_TOPICS = {
+    "cwl_attacks": "CWL attacks", "cwl_scout_battles": "CWL opponents' ranked attacks",
+    "war_attacks": "war attacks", "account_months": "monthly war participation",
+    "account_wars": "war participation", "war_members": "war lineups", "war_sides": "war results",
+    "cwl_players": "CWL rosters", "cwl_rounds": "CWL rounds", "cwl_clans": "CWL groups",
+    "cwl_log_summaries": "CWL results", "cwl_seasons": "CWL seasons", "wars": "war history",
+    "raid_member_lines": "Raid Weekend participation", "old_raid_weekends": "Raid Weekend history",
+    "donation_snapshots": "donation history", "hero_equipment": "hero equipment",
+    "player_items": "player upgrades", "item_catalog": "game items", "player_ranked_references": "ranked leagues",
+    "battle_log_coverage": "battle log gaps", "family_battles": "battle history",
+    "battle_strings": "battle details", "battle_changes": "battle history",
+    "roster_members": "roster signups", "roster_cycles": "roster dates", "rosters": "rosters",
+    "roster_layouts": "roster layouts", "roster_automation_events": "roster schedules",
+    "support_events": "support ticket history", "recruitment_events": "recruitment history",
+    "lifecycle_events": "server joins and leaves", "examination_events": "promotion exams",
+    "hibernation_events": "hibernation history", "transfers_events": "transfer history",
+    "member_last_messages": "recent messages", "member_commands": "command permissions",
+    "role_connections": "automatic role changes", "member_roles": "member roles",
+    "member_aliases": "past nicknames", "account_aliases": "past account names",
+    "guild_membership": "server membership history", "old_clan_stays": "past clans",
+    "town_halls": "Town Hall levels",
+    "player_observations": "player profiles", "player_counters": "player stats",
+    "clan_observations": "clan profiles", "clan_counters": "clan stats",
+    "clan_membership": "clan membership", "link_operations": "account link changes",
+    "suggestions": "suggested account links", "ignored_tags": "ignored player tags",
+    "legacy_link_aliases": "past account names", "account_link_metadata": "linked account details",
+    "legacy_links": "past account links", "current_link_rows": "linked accounts",
+    "account_links": "account links", "links": "linked accounts", "accounts": "accounts",
+    "members": "members", "clans": "clans",
+    "user_coins": "coin balances", "coin_transactions": "coin history", "raffle_tickets": "raffle tickets",
+    "raffle_winners": "raffle winners", "cwl_reward_grants": "CWL coin rewards",
+    "user_achievements": "achievement progress",
+    "user_stats": "achievement stats", "achievements": "achievements", "economy_meta": "coin settings",
+    "event_stats": "event counters", "cwl_router": "CWL channels", "cwl_scheduler": "the CWL schedule",
+    "cwl_transfer": "CWL transfers", "cwl_bonus_config": "CWL bonus settings",
+    "cwl_bonus_config_audit": "CWL bonus changes", "war_cache": "current wars",
+    "clan_player_health_config": "player activity requirements", "player_health_config": "player activity requirements",
+    "clan_health_config_audit": "clan health changes", "api_records": "Clash data",
+    "api_field_changes": "Clash updates", "collection_runs": "data collection times",
+    "collection_items": "data collection history", "player_coverage": "player history gaps",
+    "profile_history_coverage": "profile history gaps", "old_profile_totals": "past player stats",
+    "war_collection_state": "war log coverage", "war_legacy_ids": "past wars", "war_source_keys": "war history",
+    "player_collection_state": "profile update times", "family_api_entities": "Clash data sources",
+    "family_api_state": "Clash update times", "cwl_season_sources": "CWL season history",
+}
+_TABLE = re.compile(r"\b(?:from|join)\s+\w+\s*\.\s*(\w+)")
+_FIELD = re.compile(r"\b(?:field_key|source_array|classification)\s*=\s*(?:'(\w+)'|:(\w+))", re.I)
+
+
+def _query_topic(args):
+    from ..reads.sql.query import _identifiers
+
+    sql = args.get("sql")
+    if not isinstance(sql, str):
+        return None
+    identifiers = _identifiers(sql)
+    tables = set(_TABLE.findall(identifiers))
+    fields = set(re.findall(r"\b\w+\b", identifiers))
+    if tables & {"account_wars", "account_months", "war_members", "wars"} and "missed" in fields:
+        return "missed war attacks"
+    if tables & {"war_attacks", "war_sides", "war_members"} and tables & {"cwl_rounds", "cwl_seasons"}:
+        return "CWL attacks" if "war_attacks" in tables else "CWL results"
+    if "army" in fields:
+        return "army compositions"
+    if tables & {"player_observations", "player_items", "item_catalog", "player_counters"}:
+        params = args.get("params")
+        for value, key in _FIELD.findall(sql):
+            if key and isinstance(params, dict):
+                value = params.get(key)
+            if isinstance(value, str) and value.lower() in _PROFILE_FIELDS:
+                return _PROFILE_FIELDS[value.lower()]
+        if "war_stars" in fields:
+            return "war stars"
+        if "donations" in fields:
+            return "donations"
+    if "member_roles" in tables and "family.member_roles" in identifiers:
+        return "role history"
+    topic = next((topic for table, topic in _TABLE_TOPICS.items() if table in tables), None)
+    if topic:
+        return topic
+    if fields & {"sqlite_master", "sqlite_temp_master", "sqlite_schema", "pragma_table_info"}:
+        return "available tables"
+    if "rank" in fields and "player_tag" in fields:
+        return "player rankings"
+    if not tables and fields & {"datetime", "date", "iso_utc", "unix_us", "strftime", "julianday", "unixepoch"}:
+        return "dates and times"
+    return None
+
+
+def _clash_topic(args):
+    kind = args.get("kind")
+    paths = args.get("fields")
+    if isinstance(paths, list):
+        fields = {path.lower().split(".")[0] for path in paths if isinstance(path, str)}
+        if kind in ("player", "clan"):
+            topics = [topic for field, topic in _PROFILE_FIELDS.items() if field in fields]
+            if 0 < len(topics) <= 2:
+                return " and ".join(topics)
+        if kind in ("current_war", "cwl_war") and any(
+                isinstance(path, str) and path.endswith(".attacks") for path in paths):
+            return "CWL attacks" if kind == "cwl_war" else "current war attacks"
+    return _CLASH.get(kind) if isinstance(kind, str) else None
+
+
+def _war_topic(name, args):
+    cwl = args.get("war_type") == "CWL"
+    if name == "read_war_participation":
+        order = args.get("sort")
+        if order in ("missed", "miss_rate"):
+            return "missed CWL attacks" if cwl else "missed war attacks"
+        if order == "attacks_expected":
+            return "expected CWL attacks" if cwl else "expected war attacks"
+        if order != "attacks_used":
+            return "CWL participation" if cwl else "war participation"
+    return "CWL attacks" if cwl else "war attacks"
+
+
+def _ranked_topic(args):
+    mode = args.get("mode")
+    league = "Legend League" if mode == "legend" else "ranked" if mode == "ranked" else "ranked and Legend"
+    direction = args.get("direction")
+    if direction not in ("attacks", "defenses"):
+        return f"{league} battles"
+    metric = args.get("metric")
+    measure = {"average_stars": "average stars", "triple_rate_percent": "triple rate",
+               "average_destruction_percent": "average destruction"}.get(metric) if isinstance(metric, str) else None
+    if measure:
+        side = "attack" if direction == "attacks" else "defense"
+        if mode in ("ranked", "legend"):
+            return f"{measure} in {league} {direction}"
+        return f"{measure} on {side}"
+    return f"{league} {direction}"
+
+
+def _message_line(args):
+    mode = args.get("mode")
+    if mode == "attachments" or args.get("projection") in ("media", "attachment_text"):
+        return "Reading attachments"
+    if mode == "author_mentions" or args.get("mentions"):
+        return "Searching mentions"
+    if mode == "search":
+        return "Searching messages by author" if args.get("author_id") or args.get("author_ids") else "Searching messages"
+    if mode in ("reply", "reply_chain"):
+        return "Reading the reply chain"
+    if mode == "replay":
+        return "Reading earlier replies"
+    if mode == "message_window":
+        return "Reading nearby messages"
+    return "Reading messages by author" if args.get("author_id") else "Reading channel history"
+
+
+_CODE_AREAS = {
+    "account_links": "account linking", "achievements": "achievements", "attack_plans": "attack plans",
+    "auto_reactions": "reactions", "clan_health": "clan health", "clan_reporting": "clan reports",
+    "clan_transfers": "transfers", "cwl": "CWL", "diagnostics": "diagnostics", "event_stats": "events",
+    "examination": "promotion exams", "help": "command help", "hibernation": "hibernation",
+    "leadership_news": "leadership news", "member_lifecycle": "member history", "recruitment": "recruitment",
+    "role_connections": "automatic roles", "rosters": "rosters", "support_tickets": "support tickets", "wars": "wars",
+}
+
+
+def _lookup_line(name, args):
+    if name == "query_bot_data":
+        topic = _query_topic(args)
+        return f"Checking {topic}" if topic else None
+    if name == "read_clash":
+        topic = _clash_topic(args)
+        return f"Checking {topic}" if topic else None
+    if name == "read_saved_report" and isinstance(args.get("report_kind"), str):
+        name = _REPORT_TOPICS.get(args["report_kind"], name)
+    if name in ("read_war_participation", "read_war_attacks"):
+        return f"Checking {_war_topic(name, args)}"
+    if name == "read_ranked_activity":
+        return f"Checking {_ranked_topic(args)}"
+    if name == "read_conversation_evidence" and args.get("mode"):
+        return _message_line(args)
+    if name in ("search_discord_messages", "start_discord_research_job", "start_discord_research_batch"):
+        return _message_line({**args, "mode": "search"})
+    if name in ("read_discord_channel_history", "start_discord_history_job"):
+        return _message_line(args)
+    if name in ("read_clan_rosters", "read_member_accounts", "read_member_cohort"):
+        if args.get("town_hall_min") or args.get("town_hall_max"):
+            return "Checking Town Hall levels"
+        if args.get("ranked_tier_ids") or args.get("ranked_tier_prefix"):
+            return "Checking ranked leagues"
+    if name == "read_discord_members":
+        if args.get("role_ids"):
+            return "Finding members by role"
+        if args.get("joined_after") or args.get("joined_before"):
+            return "Checking server join dates"
+    if name == "read_discord_access":
+        if args.get("member_ids"):
+            return "Checking member permissions"
+        if args.get("role_ids") or args.get("role_names"):
+            return "Checking role permissions"
+    if name == "find_discord_threads":
+        return "Finding archived threads" if args.get("state") == "archived" else "Finding active threads"
+    if name == "search_approved_knowledge" and (args.get("section_id") or args.get("titles")):
+        return "Reading my notes"
+    if name in ("read_bot_code", "search_bot_code") and isinstance(args.get("path"), str):
+        path = args["path"].replace("\\", "/").removeprefix("agent/")
+        if path.startswith("features/"):
+            area = _CODE_AREAS.get(path.split("/")[1])
+            if area:
+                verb = "Searching" if name == "search_bot_code" else "Reading"
+                return f"{verb} the code for {area}"
+        if name == "read_bot_code" and not path.endswith(".py"):
+            return "Finding source files"
+    if name == "read_donation_history" and args.get("after") and not args.get("by_month"):
+        return "Checking donation history"
+    for field, options in _OPTIONS.get(name, {}).items():
+        value = args.get(field)
+        if isinstance(value, (str, bool)) and value in options:
+            return f"Checking {options[value]}"
+    return _LOOKUPS.get(name)
 
 
 def lookup_status(name, arguments):
-    """What a lookup shows while it runs, or None for calls that aren't lookups."""
-    if name != "query_bot_data":
-        return _LOOKUP_STATUS.get(name)
-    table = _TABLE.search(str(arguments.get("sql", ""))) if isinstance(arguments, dict) else None
-    table = table.group(1).lower() if table else ""
-    return next((text for part, text in _TABLE_STATUSES if part in table), "Checking the records...")
+    line = _lookup_line(name, arguments if isinstance(arguments, dict) else {})
+    return f"{line}..." if line else None
 
 
 def lookup_group_status(calls):
-    """Keep the original verb for one lookup and name each topic only once."""
+    """Deduplicate topics and keep one short line for simultaneous reads."""
     lines = dict.fromkeys(text for name, args in calls if (text := lookup_status(name, args)))
     if len(lines) < 2:
         return next(iter(lines), None)
@@ -166,8 +467,15 @@ def lookup_group_status(calls):
     if len(topics) == 1:
         return next(iter(lines))
     if len(topics) == 2:
+        if " and " in topics[0] and " and " not in topics[1]:
+            topics.reverse()
+        if " and " in topics[1]:
+            return f"Checking {topics[0]}, {topics[1]}..."
         return f"Checking {topics[0]} and {topics[1]}..."
-    return f"Checking {topics[0]}, {topics[1]} and {len(topics) - 2} more..."
+    line = f"Checking {', '.join(topics[:-1])} and {topics[-1]}..."
+    if len(line) > 60:
+        return f"Checking {topics[0]}, {topics[1]} and {len(topics) - 2} more..."
+    return line
 
 
 ACTION_PROGRESS_VERBS = {
