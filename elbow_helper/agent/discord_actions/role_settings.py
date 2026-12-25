@@ -27,7 +27,8 @@ SETTING_REASONS = {
 
 def role_settings_tools():
     return (
-        tool("create_discord_role", "Create a role below both actors.",
+        tool("create_discord_role", "Create a role below both actors. It takes the given position, and the role "
+             "already there and every role above it move up by one.",
              FIELDS, ("name",), prepare_create),
         tool("edit_discord_role", "Change a role's settings and permissions.",
              {"role_id": ID, **FIELDS}, ("role_id",), prepare_edit,
@@ -83,6 +84,18 @@ def desired_settings(context, arguments, before):
     return desired
 
 
+async def place_new_role(guild, created, position, reason):
+    """Move a new role using Discord's own list, since the cached one may not have it yet."""
+    if position == created.position:
+        return created.position
+    others = [role for role in sorted(await guild.fetch_roles())
+              if not role.is_default() and role.id != created.id]
+    order = [*others[:position - 1], created]
+    roles = await guild.edit_role_positions(
+        {role: place for place, role in enumerate(order, 1)}, reason=reason)
+    return next(role.position for role in roles if role.id == created.id)
+
+
 async def role_action(context, arguments, *, create=False, undo=False):
     guard(context, "manage_roles")
     role = None if create else resolved(context, arguments["role_id"])
@@ -105,8 +118,13 @@ async def role_action(context, arguments, *, create=False, undo=False):
                 hoist=desired["hoist"], mentionable=desired["mentionable"],
                 permissions=discord.Permissions(desired["permissions"]), reason=reason,
             )
-            await created.edit(position=desired["position"], reason=reason)
-            return complete({**desired, "role_id": created.id}, text=f"Created <@&{created.id}>.",
+            try:
+                position = await place_new_role(context.guild, created, desired["position"], reason)
+            except discord.HTTPException:
+                position = created.position
+            message = (f"Created <@&{created.id}>." if position == desired["position"]
+                       else f"Created <@&{created.id}>, but couldn't set its position.")
+            return complete({**desired, "position": position, "role_id": created.id}, text=message,
                             result={"role_id": created.id})
         current = resolved(context, role.id)
         desired_settings(context, arguments, snapshot(current))
