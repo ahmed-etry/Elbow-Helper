@@ -2,6 +2,8 @@
 
 import re
 
+from discord.utils import escape_markdown
+
 FAILURE_MESSAGE = "I couldn't finish that right now. Try again in a moment."
 OUT_OF_CREDIT_MESSAGE = "I'm out of juice right now, so I can't answer."
 AI_NOTICE = "-# Elbow Helper is AI and runs on pocket change. **It can and will be wrong**; don't bet your ores on it."
@@ -151,9 +153,9 @@ _LOOKUPS = {
     "read_member_inventory": "Checking coins and raffle tickets",
     "read_event_schedule": "Checking the event schedule",
     "read_discord_audit_log": "Checking the audit log",
-    "search_approved_knowledge": "Searching my notes",
+    "search_approved_knowledge": "Reading my notes",
     "read_bot_command_help": "Reading command help",
-    "search_bot_code": "Searching my code",
+    "search_bot_code": "Reading my code",
     "read_bot_code": "Reading my code",
     "find_bot_files": "Finding source files",
     "list_supported_attachments": "Checking attachments",
@@ -390,6 +392,7 @@ def _message_line(args):
     return "Reading messages by author" if args.get("author_id") else "Reading channel history"
 
 
+_CODE_AREA_LINE = "Reading the code for "
 _CODE_AREAS = {
     "account_links": "account linking", "achievements": "achievements", "attack_plans": "attack plans",
     "auto_reactions": "reactions", "clan_health": "clan health", "clan_reporting": "clan reports",
@@ -443,8 +446,7 @@ def _lookup_line(name, args):
         if path.startswith("features/"):
             area = _CODE_AREAS.get(path.split("/")[1])
             if area:
-                verb = "Searching" if name == "search_bot_code" else "Reading"
-                return f"{verb} the code for {area}"
+                return f"{_CODE_AREA_LINE}{area}"
         if name == "read_bot_code" and not path.endswith(".py"):
             return "Finding source files"
     if name == "read_donation_history" and args.get("after") and not args.get("by_month"):
@@ -456,28 +458,56 @@ def _lookup_line(name, args):
     return _LOOKUPS.get(name)
 
 
+# These read the bot itself, not community data.
+_BACKGROUND_LOOKUPS = frozenset((
+    "search_bot_code", "read_bot_code", "find_bot_files", "search_approved_knowledge", "read_bot_command_help"))
+# Their label depends on what the call asks for.
+_LOOKUPS_BY_ARGUMENTS = frozenset((
+    "query_bot_data", "read_clash", "read_war_participation", "read_war_attacks", "read_ranked_activity",
+    "search_discord_messages", "read_discord_channel_history"))
+THINKING_LINE_MAX_LENGTH = 100
+
+
+def is_lookup(name):
+    return name in _LOOKUPS or name in _LOOKUPS_BY_ARGUMENTS
+
+
+def thinking_line(text):
+    """The model's progress line as one line of plain text, or None when it can't be shown."""
+    text = " ".join(text.split()) if isinstance(text, str) else ""
+    return escape_markdown(text) if 0 < len(text) <= THINKING_LINE_MAX_LENGTH else None
+
+
 def lookup_status(name, arguments):
-    line = _lookup_line(name, arguments if isinstance(arguments, dict) else {})
-    return f"{line}..." if line else None
+    return _lookup_line(name, arguments if isinstance(arguments, dict) else {})
 
 
 def lookup_group_status(calls):
     """Deduplicate topics and keep one short line for simultaneous reads."""
-    lines = dict.fromkeys(text for name, args in calls if (text := lookup_status(name, args)))
-    if len(lines) < 2:
+    shown = [(name, text) for name, args in calls if (text := lookup_status(name, args))]
+    # Code and notes only support a lookup of real data, so they are named when they are all there is.
+    lines = dict.fromkeys(text for name, text in shown if name not in _BACKGROUND_LOOKUPS)
+    if not lines:
+        lines = dict.fromkeys(text for _, text in shown)
+        areas = [line.removeprefix(_CODE_AREA_LINE)
+                 for line in lines if line.startswith(_CODE_AREA_LINE)]
+        if areas:
+            return f"{_CODE_AREA_LINE}{' and '.join(areas[:2])}"
         return next(iter(lines), None)
-    topics = list(dict.fromkeys(line.partition(" ")[2].removesuffix("...") for line in lines))
+    if len(lines) < 2:
+        return next(iter(lines))
+    topics = list(dict.fromkeys(line.partition(" ")[2] for line in lines))
     if len(topics) == 1:
         return next(iter(lines))
     if len(topics) == 2:
         if " and " in topics[0] and " and " not in topics[1]:
             topics.reverse()
         if " and " in topics[1]:
-            return f"Checking {topics[0]}, {topics[1]}..."
-        return f"Checking {topics[0]} and {topics[1]}..."
-    line = f"Checking {', '.join(topics[:-1])} and {topics[-1]}..."
+            return f"Checking {topics[0]}, {topics[1]}"
+        return f"Checking {topics[0]} and {topics[1]}"
+    line = f"Checking {', '.join(topics[:-1])} and {topics[-1]}"
     if len(line) > 60:
-        return f"Checking {topics[0]}, {topics[1]} and {len(topics) - 2} more..."
+        return f"Checking {topics[0]}, {topics[1]} and {len(topics) - 2} more"
     return line
 
 

@@ -60,6 +60,7 @@ from .banter import GIF_NAME, Banter, banter_definition
 from .community_map import load_meanings
 from .prior import last_result_id, prior_messages, question_with_asker, resolve_reference
 from .results import row_pages, shape
+from .progress import PROGRESS_SYSTEM, take_progress, with_progress
 from .structure import Server, Structure
 from .tools import REPLACES_CARD_ID, model_tools
 from .wording import BANTER_SYSTEM, COMBO_AVAILABLE
@@ -530,6 +531,7 @@ class LoopRun:
         self.registry = {}
         self.usage = RequestUsage()
         self.change_refused = False
+        self.progress = {}
 
     def usage_summary(self):
         """What the operator record shows: rounds and tokens."""
@@ -603,7 +605,7 @@ class LoopRun:
         self.knowledge.extend({"title": note.title, "section_id": _section_id(note),
                                "visibility": note.visibility, "source": "system_map"} for note in meanings)
         state.required_access.update(note.visibility for note in meanings if note.visibility != "public")
-        parts = [SYSTEM_OPENING, "Community map: roles and channels on the server", structure.fixed_text()]
+        parts = [SYSTEM_OPENING, PROGRESS_SYSTEM, "Community map: roles and channels on the server", structure.fixed_text()]
         # Holder counts and reaction emojis change between requests, so they travel in the first message.
         self.holders = structure.holder_text()
         self.reactions = "" if context.private_pass else server_reaction_context(
@@ -683,7 +685,7 @@ class LoopRun:
         if banter:
             recent_memes = await asyncio.to_thread(recent_meme_context, context)
             self.banter_context = "\n".join(filter(None, (recent_reaction_context(context), recent_memes)))
-        tools = [PAGE_TOOL, *model_tools(listed)]
+        tools = with_progress([PAGE_TOOL, *model_tools(listed)], PAGE_TOOL.name)
         if banter:
             # Right after the tools every asker has, so the cached prefix covers them and this asker's own tools follow.
             shared = self.service.private_registry.keys() & listed.keys()
@@ -719,7 +721,8 @@ class LoopRun:
                 return await self._deliverable(context, text)
             results = []
             self.change_refused = False
-            for group in _call_groups(listed, step.tool_calls):
+            calls, self.progress = take_progress(step.tool_calls)
+            for group in _call_groups(listed, calls):
                 results.extend(await self._run_group(context, listed, group, lookups))
             if context.state.stays_quiet:
                 if _may_stay_quiet(context):
@@ -770,7 +773,9 @@ class LoopRun:
 
     async def _run_group(self, context, registry, group, lookups):
         if context.show_lookup is not None:
-            context.show_lookup(tuple(self._lookup_subject(call, args) for call, args in group))
+            context.show_lookup(
+                tuple(self._lookup_subject(call, args) for call, args in group),
+                next((line for call, _ in group if (line := self.progress.get(call.call_id))), None))
         if len(group) == 1:
             call, args = group[0]
             output = await self._run_call(context, registry, call, args, lookups)

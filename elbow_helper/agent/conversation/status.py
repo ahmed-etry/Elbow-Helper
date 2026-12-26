@@ -8,7 +8,7 @@ import discord
 
 from elbow_helper.infrastructure.discord.application_emojis import loading_status
 from .typing import reply_typing
-from .wording import lookup_group_status
+from .wording import lookup_group_status, thinking_line
 
 
 LOGGER = logging.getLogger(__name__)
@@ -25,8 +25,9 @@ class RequestStatus:
         self.changed = asyncio.Event()
         self.closed = asyncio.Event()
 
-    def show_lookup(self, calls):
-        text = lookup_group_status(calls)
+    def show_lookup(self, calls, line=None):
+        """Show the model's own line, or the fixed label when it wrote none."""
+        text = thinking_line(line) or lookup_group_status(calls)
         if text and text != self.text:
             self.text = text
             self.changed.set()
@@ -46,7 +47,7 @@ class RequestStatus:
                 if self.closed.is_set() or self.text == shown:
                     continue
                 text = self.text
-                content = await loading_status(self.bot, text)
+                content = await loading_status(self.bot, f"**{text}**")
                 if self.closed.is_set():
                     break
                 if sent is None:
