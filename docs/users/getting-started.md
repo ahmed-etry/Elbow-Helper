@@ -15,6 +15,7 @@ link is wrong or an account is missing, ask them to check it.
 ## Member commands
 
 - `/help` shows what you can use or explains one command.
+- Mention the bot to [ask its AI assistant](privacy-and-ai.md#agent) a question.
 - `/ping` checks whether the bot is responding.
 - `/plan` lets you share a base, your strategy screenshot, and your current thinking
   to get help shaping the attack plan.

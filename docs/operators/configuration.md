@@ -25,6 +25,7 @@ These files live under `elbow_helper/configuration`:
 | `roles.py` | Access groups and the IDs of roles the bot gives or removes |
 | `clans.py` | Family clans, their tags, roles, and channels |
 | `emojis.py` | How often the bot reloads its emoji, and retries when that fails |
+| `recruitment.py` | Which recruitment platform each inviter's joins count toward |
 | `style.py` | Default embed color and thumbnail |
 | `timezones.py` | Region-role timezones |
 | `files.py` | Database names, also used as the list of databases to back up |

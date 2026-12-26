@@ -29,7 +29,7 @@
 | `achievements` | Achievements, coins, inventory, rewards, and raffle |
 | `attack_plans` | `/plan` attack-planning requests |
 | `clan_health` | Health reports and settings; activity, raids, wars and clan history read from the family database |
-| `clan_reporting` | Monthly war and missing-Elder reports |
+| `clan_reporting` | Monthly war and missing-Elder reports, and the daily clan info update |
 | `clan_transfers` | Family-clan transfer requests |
 | `cwl` | CWL threads, rosters, transfers, boards, and bonuses, from saved league and war data |
 | `diagnostics` | `/ping` and Clash API status checks |
@@ -42,5 +42,5 @@
 | `recruitment` | Applicants, acceptance, trials, messages, and AI help |
 | `role_connections` | Role rules based on other roles |
 | `rosters` | Signup rosters, schedules, posts, roles, and exports |
-| `support_tickets` | Opening, closing, and transcripts for support tickets |
+| `support_tickets` | Support tickets and their transcripts, and leadership, internship and CWL helper applications |
 | `wars` | Boards, summaries, roles, and statements, from saved war data |

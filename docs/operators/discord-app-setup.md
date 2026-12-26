@@ -21,6 +21,7 @@ Across its features, the bot needs permission to:
 - create and manage channels or threads;
 - manage the server, to see which invite each member used;
 - view the audit log, for departure reports;
-- kick members, for removing overdue applicants.
+- kick members, for removing overdue applicants;
+- time out members, create polls and manage events, when someone asks the agent to.
 
 Make sure channel permissions do not block the bot in any channel it uses.

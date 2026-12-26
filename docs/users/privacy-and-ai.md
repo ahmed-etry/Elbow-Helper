@@ -38,6 +38,9 @@ answer to continue the conversation. Your roles and channel permissions determin
 ask it to read or do. For changes such as assigning roles, the bot shows a
 preview and asks you to confirm.
 
+The agent can be wrong, so check anything important. Members can only use it so
+much each day; when you reach the limit, it tells you when to try again.
+
 Agent requests use DeepSeek. To answer you, the bot may send:
 
 - your message, nearby messages, and earlier parts of the conversation;
@@ -57,6 +60,6 @@ private, with no **Post here** button.
 The bot forgets a conversation, and drops any longer Discord search it started,
 after six hours with no new messages. Separately, it keeps request and reply
 text, attachment names, a short note of each lookup and what it looked up, and
-reports of wrong answers, with no automatic deletion. Detailed troubleshooting
-records, including what each lookup found, are kept for 30 days. Forgetting a
-conversation doesn't delete these.
+old reports of wrong answers, with no automatic deletion. Detailed
+troubleshooting records, including what each lookup found, are kept for 30 days.
+Forgetting a conversation doesn't delete these.

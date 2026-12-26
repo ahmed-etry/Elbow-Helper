@@ -4,7 +4,8 @@ Elbow Helper requires Python 3.12. Run commands from the repository root.
 
 ## Starting on a host
 
-1. Install dependencies with `uv sync --locked`.
+1. Install dependencies with `uv sync --locked`. On a host without uv, install
+   the packages listed under `dependencies` in `pyproject.toml`.
 2. Fill `.env` as described in [Configuration](configuration.md).
 3. Check the [Discord application setup](discord-app-setup.md).
 4. When moving the bot to a new host, bring over the complete `data/`
@@ -16,6 +17,8 @@ Elbow Helper requires Python 3.12. Run commands from the repository root.
 uv run python -m elbow_helper
 ```
 
+Without uv, run `python -m elbow_helper`.
+
 On startup the bot loads its features, starts collecting clan data, and
 registers its slash commands with the server. Check the log for
 `Slash commands synced` and `Ready. Boot time`.
@@ -23,8 +26,8 @@ registers its slash commands with the server. Check the log for
 ## Updates
 
 Stop the process and back up `data/` before an update that changes saved data.
-Pull the reviewed update, run `uv sync --locked`, then restart. Check the
-startup log and the changed feature in Discord.
+Pull the reviewed update, install its dependencies the same way, then restart.
+Check the startup log and the changed feature in Discord.
 
 ## Backups and restore
 

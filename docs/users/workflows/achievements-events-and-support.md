@@ -30,6 +30,12 @@ automatic update.
 the ticket and saves its transcript; the closing controls can then reopen or
 delete it.
 
+## Applications
+
+Leadership, internship and CWL helper applications start as tickets. The bot
+lists the ones waiting, so someone can take over the follow-up, and reminds them
+when a check-in is due. Core leadership decides on leadership applications.
+
 ## Hibernation
 
 `/hibernate` saves a member's roles and moves them into hibernation.

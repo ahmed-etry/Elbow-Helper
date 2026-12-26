@@ -38,10 +38,21 @@ daylight saving, the roster's local opening and closing times can shift.
 - `/cwl roster` builds a workbook to help assign CWL signups to clans.
 - `/cwl bonus` builds a workbook to help assign CWL bonus medals.
 
+During CWL, the bot also:
+
+- posts a board where CWL helpers pick the clans they'll help;
+- posts a brief and a war board in each clan's CWL channel. The board shows the
+  current war, the next one, and the clan's place in its group. **CWL Stats**
+  shows each round and every player's stars, and **Scout** shows the next
+  opponent;
+- opens a thread for each clan's helpers, with lineup rotations and missed
+  attacks;
+- drafts each clan's bonuses after its last war, for helpers to check and post.
+
 ## Transfers
 
 Members use `/transfer request` to ask a family clan to let them in. The bot posts
 in that clan's chat, pings that clan's elders or CWL helpers, and takes each
-account off once it's in.
+account off once it's in or after 12 hours.
 `/transfer cancel` takes a request back. `/transfer reminder` notifies members who
 still need to move to their assigned CWL clan.

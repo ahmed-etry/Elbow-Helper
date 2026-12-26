@@ -20,16 +20,17 @@ ideas into working features, testing and refining them through daily use.
 - recruitment tickets, applicant conversations, account linking, trials, and
   membership;
 - member achievements, coins, raffle tickets, events, and rewards;
-- rosters, schedules, posts, roles, and exports;
-- Clan War League (CWL) signups, planning, clan transfers, briefs, war boards,
-  rankings, and bonus medal sheets;
+- rosters with their own schedules, posts, roles, and exports;
+- Clan War League (CWL) planning, clan transfers, briefs, war boards, rankings,
+  and bonus medal sheets;
 - regular war boards, summaries, attack planning, role updates, and follow-up
   messages;
 - clan and account activity history, health reports, and workbooks;
 - hibernation and returns, promotion examinations, leadership and internship
   applications, support tickets, role connections;
 - an AI assistant that answers questions, builds spreadsheets and charts, uses the
-  bot's features, manages the server, and runs saved requests and reminders.
+  bot's features, manages the server, sets reminders, and handles tasks on a
+  schedule.
 
 ## Code layout
 
