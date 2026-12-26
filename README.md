@@ -1,22 +1,19 @@
 # Elbow Helper
 
-Elbow Helper is a Discord bot built for Brown Elbow, a Clash of Clans
-community made up of a family of clans. It started as a way to automate
-recruitment work.
+Elbow Helper is a Discord bot built for Brown Elbow, a
+[Clash of Clans](https://supercell.com/en/games/clashofclans/) community. It
+takes on much of the daily work of running the clans, from recruitment and clan
+wars to activity tracking, events and rewards. Its AI assistant works across all
+of it. Ask in plain words, and it can find answers, build reports, use the bot's
+features and manage the Discord server.
 
-Recruitment was one of my main responsibilities in the server, and there
-weren't enough of us to keep up with all the repetitive work. Even moving an
-applicant to the next stage meant renaming their ticket channel by hand.
+It started with one small task. Recruitment was one of my main responsibilities
+in the server, and there weren't enough of us to keep up with all the
+repetitive work. Even moving an applicant to the next stage meant renaming
+their Discord channel by hand.
 
-Out of curiosity, I looked into whether that one task could be automated. It
-could. Once it worked, the project stopped feeling limited to a single task. I
-kept turning ideas into working features, then testing and refining them
-through daily use.
-
-From there, the bot grew into leadership workflows and took over more
-repetitive work. It also began collecting activity and war history and turning
-it into reports, boards, and planning tools that would be impractical to
-maintain by hand.
+I looked into whether that could be automated. It could, so I kept turning
+ideas into working features, testing and refining them through daily use.
 
 ## What it brings together
 
@@ -25,13 +22,14 @@ maintain by hand.
 - member achievements, coins, raffle tickets, events, and rewards;
 - rosters, schedules, posts, roles, and exports;
 - Clan War League (CWL) signups, planning, clan transfers, briefs, war boards,
-  and bonus medal sheets;
-- regular war boards, summaries, role updates, and follow-up messages;
+  rankings, and bonus medal sheets;
+- regular war boards, summaries, attack planning, role updates, and follow-up
+  messages;
 - clan and account activity history, health reports, and workbooks;
-- hibernation and returns, promotion examinations, support tickets, role
-  connections;
-- an agent that answers questions about members, wars and CWL, builds reports, and
-  handles roles, channels, posts and reminders.
+- hibernation and returns, promotion examinations, leadership and internship
+  applications, support tickets, role connections;
+- an AI assistant that answers questions, builds spreadsheets and charts, uses the
+  bot's features, manages the server, and runs saved requests and reminders.
 
 ## Code layout
 
@@ -72,25 +70,14 @@ uv run python -m elbow_helper
 
 For host setup and updates, see [Deployment](docs/operators/deployment.md).
 
-## Tests
-
-Run the suite from the repository root:
-
-```bash
-uv run python -m unittest discover -s tests
-```
-
-Tests use made-up data and never reach Discord or the Clash API. See
-[Testing](docs/developers/testing.md) for focused checks.
-
 ## Attribution
 
 Some features include code adapted from
-[ClashPerk](https://github.com/clashperk/clashperk); others were informed by its
-workflows. Adapted code remains covered by ClashPerk's MIT notice. See
-[third-party notices](THIRD_PARTY_NOTICES.md) for details.
+[ClashPerk](https://github.com/clashperk/clashperk), and others are inspired by
+it. See [third-party notices](THIRD_PARTY_NOTICES.md) for licenses.
 
-Built with assistance from OpenAI [Codex](https://openai.com/codex/).
+Built with [Claude Code](https://claude.com/product/claude-code) and
+[Codex](https://openai.com/codex/).
 
 This material is unofficial and is not endorsed by Supercell. See
 [Supercell's Fan Content Policy](https://supercell.com/en/fan-content-policy/).

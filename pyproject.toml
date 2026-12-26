@@ -1,7 +1,7 @@
 [project]
 name = "elbow-helper"
 version = "0.1.0"
-description = "The Discord bot built for the Brown Elbow Clash of Clans community."
+description = "Discord bot that helps run a Clash of Clans community, with tools for recruitment, clan wars and activity tracking, plus an AI assistant."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

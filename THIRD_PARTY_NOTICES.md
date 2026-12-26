@@ -31,6 +31,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Art and emoji
+
+Some pictures the bot posts in Discord, such as its Clan War League rankings,
+use:
+
+- game art and the Clash font from
+  [ClashKing's asset collection](https://github.com/ClashKingInc/ClashKingAssets).
+  The original art belongs to Supercell.
+- emoji from [Twemoji](https://github.com/jdecked/twemoji), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Python packages
 
 The direct dependencies below are installed from their own distributions.
@@ -39,15 +50,20 @@ Their full versions are recorded in `uv.lock`.
 | Package | License | Project |
 |---|---|---|
 | aiohttp | Apache-2.0 and MIT | [aio-libs/aiohttp](https://github.com/aio-libs/aiohttp) |
+| arabic-reshaper | MIT | [python-arabic-reshaper](https://github.com/mpcabd/python-arabic-reshaper) |
 | chat-exporter | GPL-3.0-only | [DiscordChatExporterPy](https://github.com/mahtoid/DiscordChatExporterPy) |
+| defusedxml | PSF-2.0 | [defusedxml](https://github.com/tiran/defusedxml) |
 | discord.py | MIT | [Rapptz/discord.py](https://github.com/Rapptz/discord.py) |
 | emoji | BSD-3-Clause | [carpedm20/emoji](https://github.com/carpedm20/emoji) |
 | google-api-python-client | Apache-2.0 | [google-api-python-client](https://github.com/googleapis/google-api-python-client) |
 | google-auth | Apache-2.0 | [google-auth-library-python](https://github.com/googleapis/google-auth-library-python) |
 | matplotlib | Matplotlib License | [matplotlib](https://github.com/matplotlib/matplotlib) |
 | openai | Apache-2.0 | [openai-python](https://github.com/openai/openai-python) |
+| openpyxl | MIT | [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) |
+| python-bidi | LGPL-3.0 | [python-bidi](https://github.com/MeirKriheli/python-bidi) |
 | python-dateutil | Apache-2.0 or BSD-3-Clause | [dateutil](https://github.com/dateutil/dateutil) |
 | python-dotenv | BSD-3-Clause | [python-dotenv](https://github.com/theskumar/python-dotenv) |
+| tzdata | Apache-2.0 | [tzdata](https://github.com/python/tzdata) |
 
 ## Supercell
 
