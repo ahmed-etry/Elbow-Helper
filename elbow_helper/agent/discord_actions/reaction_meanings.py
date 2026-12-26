@@ -129,7 +129,6 @@ REACTION_MEANINGS = {
     "painmp": "comic pain at something awkward, confusing or annoying",
     "salutesmug": "saluting an order or request with a smirk",
     "dumbpatrick": "not getting what someone means",
-    "retardpatrick": "calling out something stupid",
     "eughplankton": "disgusted groan at something gross or disappointing",
     "dealbogged": "a shady deal or plan being made",
     "plotting": "plotting something against someone",
