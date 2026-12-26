@@ -5,21 +5,22 @@ description = "Discord bot that helps run a Clash of Clans community, with tools
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "aiohttp~=3.13.3",
+  "aiohttp~=3.14.5",
   "arabic-reshaper~=3.1.0",
-  "chat-exporter~=3.0.1",
+  "chat-exporter~=3.1.0",
   "defusedxml~=0.7.1",
-  "discord.py~=2.6.4",
-  "emoji~=2.15.0",
-  "google-api-python-client~=2.190.0",
-  "google-auth~=2.48.0",
-  "matplotlib~=3.10.8",
-  "openai~=2.20.0",
+  "discord.py~=2.7.1",
+  "emoji~=2.16.0",
+  "google-api-python-client~=2.204.1",
+  "google-auth~=2.63.7",
+  "matplotlib~=3.11.2",
+  "openai~=3.76.1",
   "openpyxl~=3.1.5",
-  "python-bidi~=0.6.7",
-  "python-dateutil~=2.9.0.post0",
-  "python-dotenv~=1.2.1",
-  "tzdata>=2026.4",
+  "pillow~=13.0.0",
+  "python-bidi~=0.6.12",
+  "python-dateutil~=4.0.0",
+  "python-dotenv~=1.2.5",
+  "tzdata>=2026.6",
 ]
 
 [tool.uv]

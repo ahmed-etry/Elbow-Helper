@@ -60,8 +60,9 @@ Their full versions are recorded in `uv.lock`.
 | matplotlib | Matplotlib License | [matplotlib](https://github.com/matplotlib/matplotlib) |
 | openai | Apache-2.0 | [openai-python](https://github.com/openai/openai-python) |
 | openpyxl | MIT | [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) |
+| Pillow | MIT-CMU | [Pillow](https://github.com/python-pillow/Pillow) |
 | python-bidi | LGPL-3.0 | [python-bidi](https://github.com/MeirKriheli/python-bidi) |
-| python-dateutil | Apache-2.0 or BSD-3-Clause | [dateutil](https://github.com/dateutil/dateutil) |
+| python-dateutil | BSD-3-Clause | [dateutil](https://github.com/dateutil/dateutil) |
 | python-dotenv | BSD-3-Clause | [python-dotenv](https://github.com/theskumar/python-dotenv) |
 | tzdata | Apache-2.0 | [tzdata](https://github.com/python/tzdata) |
 
