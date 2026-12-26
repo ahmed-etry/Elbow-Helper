@@ -733,7 +733,7 @@ class ExaminationPromoIntakeMixin:
         async def ready() -> None:
             await interaction.response.edit_message(
                 content=await loading_status(
-                    interaction.client, "Updating the promotion request...",
+                    interaction.client, "Updating the promotion request",
                 ), view=None,
             )
         try:

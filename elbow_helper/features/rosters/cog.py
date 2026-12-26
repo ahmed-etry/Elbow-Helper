@@ -808,7 +808,7 @@ class Rosters(commands.Cog):
     ) -> None:
         if edit_response:
             await interaction.response.edit_message(
-                content=await loading_status(self.bot, "Loading accounts…"),
+                content=await loading_status(self.bot, "Loading accounts"),
                 view=None,
             )
         else:
@@ -852,7 +852,7 @@ class Rosters(commands.Cog):
         account_snapshots: dict[str, LinkedAccount],
         bypass_min_townhall: bool = False,
     ) -> None:
-        label = "Adding accounts…" if mode == "signup" else "Removing accounts…"
+        label = "Adding accounts" if mode == "signup" else "Removing accounts"
         await interaction.response.edit_message(
             content=await loading_status(self.bot, label),
             view=None,
@@ -1167,7 +1167,7 @@ class Rosters(commands.Cog):
             await deny(interaction, action="manage this roster")
             return
         await interaction.response.edit_message(
-            content=await loading_status(self.bot, "Removing accounts…"),
+            content=await loading_status(self.bot, "Removing accounts"),
             view=None,
         )
         result = await self.remove_roster_signup_rows(roster_id, player_tags)
@@ -1203,7 +1203,7 @@ class Rosters(commands.Cog):
             return
         if action == "export":
             await interaction.response.edit_message(
-                content=await loading_status(self.bot, "Exporting signups…"),
+                content=await loading_status(self.bot, "Exporting signups"),
                 view=None,
             )
         else:
@@ -1225,7 +1225,7 @@ class Rosters(commands.Cog):
 
     async def confirm_clear(self, interaction: discord.Interaction, roster_id: int) -> None:
         await interaction.response.edit_message(
-            content=await loading_status(self.bot, "Clearing signups…"),
+            content=await loading_status(self.bot, "Clearing signups"),
             view=None,
         )
         result = await self.clear_roster_signups(roster_id)

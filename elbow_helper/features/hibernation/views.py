@@ -63,7 +63,7 @@ class CloseTicketConfirmView(BaseTimeoutView):
             await interaction.response.send_message("You don't have permission to use these controls.", ephemeral=True)
             return
         await interaction.response.send_message(
-            await loading_status(interaction.client, "Deleting this ticket..."),
+            await loading_status(interaction.client, "Deleting this ticket"),
             ephemeral=True,
         )
         await self.cog.bot.get_cog("SupportActions").ticket_state.delete_channel(

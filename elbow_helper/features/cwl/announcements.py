@@ -627,8 +627,8 @@ class CwlAnnouncementMixin:
             await deny(interaction)
             return
         status_text = (
-            "Building the roster announcement preview..."
-            if preview else "Posting roster announcement..."
+            "Building the roster announcement preview"
+            if preview else "Posting roster announcement"
         )
         await interaction.response.send_message(
             await loading_status(interaction.client, status_text), ephemeral=True,

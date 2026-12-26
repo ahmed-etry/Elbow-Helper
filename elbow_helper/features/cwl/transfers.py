@@ -646,7 +646,7 @@ class CwlTransferMixin:
         async def progress() -> None:
             nonlocal status_message
             status_message = await interaction.followup.send(
-                await loading_status(interaction.client, "Checking CWL rosters..."),
+                await loading_status(interaction.client, "Checking CWL rosters"),
                 ephemeral=True, wait=True,
             )
 
