@@ -816,12 +816,14 @@ class ExaminationAvailabilityMixin:
             if prompt_id:
                 try:
                     msg = await channel.fetch_message(prompt_id)
-                    if await self.bot.publishing.edit_message(msg, embed=embed, view=view):
+                    result = await self.bot.publishing.edit_message(msg, embed=embed, view=view)
+                    if not isinstance(result.error, discord.NotFound):
                         return
-                except (discord.NotFound, discord.Forbidden):
+                except discord.NotFound:
                     pass
                 except discord.HTTPException:
                     self.logger.exception("Availability prompt update failed: channel_id=%s", channel.id)
+                    return
             try:
                 msg = await channel.send(embed=embed, view=view)
             except (discord.Forbidden, discord.HTTPException):
@@ -873,12 +875,14 @@ class ExaminationAvailabilityMixin:
         if prompt_id:
             try:
                 msg = await channel.fetch_message(prompt_id)
-                if await self.bot.publishing.edit_message(msg, embed=embed, view=None):
+                result = await self.bot.publishing.edit_message(msg, embed=embed, view=None)
+                if not isinstance(result.error, discord.NotFound):
                     return
-            except (discord.NotFound, discord.Forbidden):
+            except discord.NotFound:
                 pass
             except discord.HTTPException:
                 self.logger.exception("Availability prompt finalize failed: channel_id=%s", channel_id)
+                return
         msg = await channel.send(embed=embed)
         case["availability_prompt_id"] = msg.id
         self._save()

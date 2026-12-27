@@ -355,7 +355,7 @@ class AchievementRaffleMixin:
         for attempt in range(len(RAFFLE_HUB_HTTP_RETRY_DELAYS_SECONDS) + 1):
             try:
                 message = await channel.fetch_message(message_id)
-            except (discord.NotFound, discord.Forbidden):
+            except discord.NotFound:
                 return False
             except discord.HTTPException as exc:
                 if await self._maybe_retry_raffle_hub_http_error(
@@ -370,7 +370,7 @@ class AchievementRaffleMixin:
             result = await self.bot.publishing.edit_message(message, embed=embed, view=view)
             if result:
                 return True
-            if isinstance(result.error, (discord.NotFound, discord.Forbidden)):
+            if isinstance(result.error, discord.NotFound):
                 return False
             return None
 

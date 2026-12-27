@@ -153,11 +153,17 @@ class HibernationTicketMixin:
         if isinstance(message_id, int):
             try:
                 message = await fallback_channel.fetch_message(message_id)
-                if await self.bot.publishing.edit_message(message, embed=embed, view=None):
+                result = await self.bot.publishing.edit_message(message, embed=embed, view=None)
+                if result:
                     return message
-                await self.hibernation_state.save_fallback_info(None)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                await self.hibernation_state.save_fallback_info(None)
+                if not isinstance(result.error, discord.NotFound):
+                    return None
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                LOGGER.warning("Failed fetching fallback info message %s", message_id)
+                return None
+            await self.hibernation_state.save_fallback_info(None)
 
         try:
             message = await fallback_channel.send(embed=embed)

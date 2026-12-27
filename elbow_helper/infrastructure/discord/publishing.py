@@ -101,10 +101,7 @@ class _Destination:
     active: _Item | None = None
     worker: asyncio.Task | None = None
     changed: asyncio.Event = field(default_factory=asyncio.Event)
-    last: dict[str, Any] | None = None
-    value: Any = None
     edits: deque[float] = field(default_factory=deque)
-    blocked: PublishResult | None = None
     warned: bool = False
 
 
@@ -148,12 +145,12 @@ class PublishingQueue:
         loop = asyncio.get_running_loop()
         waiter = loop.create_future()
         item = _Item(target, fields, [waiter], operation)
-        destination = self._destinations.setdefault(key, _Destination(key[0]))
-        if self._closing or destination.blocked is not None:
+        if self._closing:
             self._retire_files(item)
-            waiter.set_result(destination.blocked if destination.blocked is not None else PublishResult(False))
+            waiter.set_result(PublishResult(False))
             loop.create_task(self._dispose_files())
         else:
+            destination = self._destinations.setdefault(key, _Destination(key[0]))
             previous = destination.pending
             if previous is not None:
                 item.waiters = previous.waiters + item.waiters
@@ -184,13 +181,12 @@ class PublishingQueue:
             attachment.close()
 
     def _fail(self, key: tuple, destination: _Destination, error: Exception,
-              *, permanent: bool = False) -> None:
+              *, fail_pending: bool = False) -> None:
         result = PublishResult(False, error=error)
         self._resolve(destination.active, result)
         if destination.active:
             self._retire_files(destination.active)
-        if permanent:
-            destination.blocked = result
+        if fail_pending:
             self._resolve(destination.pending, result)
             if destination.pending:
                 self._retire_files(destination.pending)
@@ -202,15 +198,19 @@ class PublishingQueue:
     async def _run(self, key: tuple, destination: _Destination) -> None:
         attempts = 0
         retry_at = 0.0
+        # Only overlapping submissions can share a result. Discord may change
+        # independently between workers, even while channel pacing still applies.
+        last = None
+        value = None
         try:
             while destination.pending is not None:
                 await self._dispose_files()
                 item = destination.pending
                 signature = _signature(item.fields)
-                identical = destination.last is not None and (
-                    all(destination.last.get(field, object()) == value
-                        for field, value in signature.items())
-                    if destination.kind == "channel" else destination.last == signature
+                identical = last is not None and (
+                    all(last.get(field, object()) == field_value
+                        for field, field_value in signature.items())
+                    if destination.kind == "channel" else last == signature
                 )
                 # Threads can auto-archive without an edit through this queue.
                 # Even stale cached state must be recoverable with a reopen.
@@ -219,7 +219,7 @@ class PublishingQueue:
                 if identical:
                     destination.pending = None
                     self._retire_files(item)
-                    self._resolve(item, PublishResult(True, destination.value))
+                    self._resolve(item, PublishResult(True, value))
                     continue
                 now = self._clock()
                 while destination.edits and now - destination.edits[0] >= CHANNEL_EDIT_WINDOW:
@@ -245,8 +245,8 @@ class PublishingQueue:
                             item.fields = await asyncio.to_thread(_snapshot_uploads, item.fields)
                         item.prepared = True
                     signature = _signature(item.fields)
-                    if destination.kind == "message" and destination.last == signature:
-                        self._resolve(item, PublishResult(True, destination.value))
+                    if destination.kind == "message" and last == signature:
+                        self._resolve(item, PublishResult(True, value))
                         destination.active = None
                         continue
                     if limited:
@@ -270,8 +270,9 @@ class PublishingQueue:
                         finally:
                             self._close_files(uploads)
                 except (discord.NotFound, discord.Forbidden) as error:
-                    self._fail(key, destination, error, permanent=True)
+                    self._fail(key, destination, error, fail_pending=True)
                 except discord.HTTPException as error:
+                    last = None
                     attempts += 1
                     if error.code == 50083 or attempts >= HTTP_ATTEMPTS:
                         self._fail(key, destination, error)
@@ -287,15 +288,15 @@ class PublishingQueue:
                                 newer.fields = item.fields | newer.fields
                         retry_at = self._clock() + HTTP_RETRY_DELAYS[attempts - 1]
                 except Exception as error:
+                    last = None
                     self._fail(key, destination, error)
                     attempts = 0
                     retry_at = 0.0
                 else:
                     if destination.kind == "channel":
-                        destination.last = (destination.last or {}) | signature
+                        last = (last or {}) | signature
                     else:
-                        destination.last = signature
-                    destination.value = value
+                        last = signature
                     self._resolve(item, PublishResult(True, value))
                     attempts = 0
                     retry_at = 0.0
@@ -318,6 +319,8 @@ class PublishingQueue:
             # File cleanup may yield after callers have received a result. Let
             # a later submission start its worker while that cleanup finishes.
             destination.worker = None
+            if destination.pending is None and not destination.edits:
+                del self._destinations[key]
             await self._dispose_files()
 
     async def close(self) -> None:
