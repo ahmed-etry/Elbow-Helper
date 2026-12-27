@@ -94,7 +94,14 @@ class ScheduledRunner:
             guild_id=self.guild_id,
         )
         for rule in interrupted:
-            channel = await self._destination(rule)
+            try:
+                channel = await self._destination(rule)
+            except (discord.DiscordException, OSError):
+                LOGGER.exception(
+                    "Agent standing interruption notice destination unavailable: channel=%s",
+                    rule["destination_channel_id"],
+                )
+                continue
             if channel is not None:
                 await self._notify(
                     channel,
