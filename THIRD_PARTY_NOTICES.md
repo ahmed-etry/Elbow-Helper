@@ -55,9 +55,11 @@ Their full versions are recorded in `uv.lock`.
 | defusedxml | PSF-2.0 | [defusedxml](https://github.com/tiran/defusedxml) |
 | discord.py | MIT | [Rapptz/discord.py](https://github.com/Rapptz/discord.py) |
 | emoji | BSD-3-Clause | [carpedm20/emoji](https://github.com/carpedm20/emoji) |
+| fonttools | MIT | [fonttools](https://github.com/fonttools/fonttools) |
 | google-api-python-client | Apache-2.0 | [google-api-python-client](https://github.com/googleapis/google-api-python-client) |
 | google-auth | Apache-2.0 | [google-auth-library-python](https://github.com/googleapis/google-auth-library-python) |
 | matplotlib | Matplotlib License | [matplotlib](https://github.com/matplotlib/matplotlib) |
+| NumPy | BSD-3-Clause, 0BSD, MIT, Zlib and CC0-1.0 | [numpy](https://github.com/numpy/numpy) |
 | openai | Apache-2.0 | [openai-python](https://github.com/openai/openai-python) |
 | openpyxl | MIT | [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) |
 | Pillow | MIT-CMU | [Pillow](https://github.com/python-pillow/Pillow) |

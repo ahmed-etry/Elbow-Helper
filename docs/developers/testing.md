@@ -4,7 +4,7 @@ Run these PowerShell commands from the repository root with the project dependen
 
 ```powershell
 & '.venv/Scripts/python.exe' -m unittest discover -s tests
-& '.venv/Scripts/python.exe' -m pyflakes elbow_helper tests
+uv run --with pyflakes python -m pyflakes elbow_helper tests
 git diff --check
 ```
 
