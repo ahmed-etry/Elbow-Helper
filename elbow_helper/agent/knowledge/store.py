@@ -1,6 +1,6 @@
 """Approved Markdown sections, reloaded when files change."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from collections import Counter
 from datetime import datetime, timezone
 import logging
@@ -16,7 +16,6 @@ from ..conversation.context import estimate_tokens
 LOGGER = logging.getLogger(__name__)
 VISIBILITIES = frozenset({"public", "lead", "lead_plus", "core", "recruiter", "cwl_helper", "examiner"})
 STATUSES = frozenset({"approved", "draft", "retired"})
-TOPIC_INDEX_TOKEN_LIMIT = 14_000
 SECTION_TOKEN_TARGET = 1_500
 HEADING_SEPARATOR = " › "
 
@@ -90,29 +89,10 @@ class KnowledgeSection:
 
 
 @dataclass(frozen=True, slots=True)
-class KnowledgePrompt:
-    core: str
-    required_access: frozenset[str]
-    core_tokens: int
-    omitted: tuple[str, ...] = ()
-    index: str = ""
-    index_tokens: int = 0
-    index_title_tokens: int = 0
-    index_fallback: bool = False
-    index_omitted: tuple[str, ...] = ()
-
-    @property
-    def text(self):
-        return "\n\n".join(part for part in (self.core, self.index) if part)
-
-
-@dataclass(frozen=True, slots=True)
 class KnowledgeCatalog:
     observed_at: str
     active_sections: tuple[KnowledgeSection, ...]
     store_status: str = "available"
-    _prompts: dict[frozenset[str], KnowledgePrompt] = field(default_factory=dict, repr=False,
-                                                         compare=False)
 
     def matching_titles(self, sections, titles):
         """Open full paths, or a leaf title identifying one visible section path."""
@@ -212,96 +192,39 @@ class KnowledgeCatalog:
         return tuple(section for section in self.active_sections
                      if section.visibility == "public" or section.visibility in levels)
 
-    def prompt(self, levels=()):
-        key = frozenset(levels) & (VISIBILITIES - {"public"})
-        if key not in self._prompts:
-            self._prompts[key] = self._build_prompt(key)
-        return self._prompts[key]
-
-    def _build_prompt(self, levels):
-        included, omitted, access = [], [], set()
-        visible = self.visible_sections(levels)
-        for section in visible:
-            if not section.always_loaded:
-                continue
-            text = f"### {section.title}\n{section.body}"
-            if estimate_tokens("\n\n".join((*included, text))) > 4000:
-                omitted.append(f"{section.file_name}: {section.title}")
-                continue
-            included.append(text)
-            if section.visibility != "public":
-                access.add(section.visibility)
-        core = "\n\n".join(included)
-        # Titles and file counts are evidence under the same destination boundary.
-        access.update(section.visibility for section in visible if section.visibility != "public")
-        index, title_tokens, fallback, index_omitted = _topic_index(visible)
-        return KnowledgePrompt(core, frozenset(access), estimate_tokens(core), tuple(omitted),
-                               index, estimate_tokens(index), title_tokens, fallback, index_omitted)
-
-    def prepare_prompts(self):
-        # Prepare bounded reload diagnostics; cache actual reader profiles on demand.
-        catalog = replace(self, _prompts={})
-        catalog.prompt()
-        catalog.prompt(VISIBILITIES - {"public"})
-        return catalog
-
     def log_reload(self, counts):
-        """Report each reload once using the prepared visibility profiles."""
-        estimates, omitted, fallback, index_omitted = {}, set(), [], set()
-        for levels, prompt in self._prompts.items():
-            profile = ",".join(("public", *sorted(levels)))
-            estimates[profile] = {"core_tokens": prompt.core_tokens, "index_tokens": prompt.index_tokens,
-                                  "index_title_tokens": prompt.index_title_tokens}
-            omitted.update(prompt.omitted)
-            index_omitted.update(prompt.index_omitted)
-            if prompt.index_fallback:
-                fallback.append(profile)
-        # The broadest profile is the largest prompt any reader gets.
-        widest = max(estimates.values(), key=lambda item: item["core_tokens"] + item["index_tokens"],
-                     default={"core_tokens": 0, "index_tokens": 0})
-        LOGGER.info("Community knowledge loaded: %d files, %d sections; up to %d core + %d index tokens",
-                    len(counts), sum(counts.values()), widest["core_tokens"], widest["index_tokens"])
-        if omitted:
-            LOGGER.warning("Community knowledge core exceeds 4000 tokens; omitted sections: %s",
-                           "; ".join(sorted(omitted)))
-        if fallback:
-            LOGGER.warning("Community knowledge topic index exceeds %d tokens; using file counts "
-                           "for visibility profiles: %s", TOPIC_INDEX_TOKEN_LIMIT, "; ".join(fallback))
-        if index_omitted:
-            LOGGER.warning("Community knowledge file index exceeds %d tokens; omitted files: %s",
-                           TOPIC_INDEX_TOKEN_LIMIT, "; ".join(sorted(index_omitted)))
+        notes, index = select_visible_notes(self.visible_sections(VISIBILITIES))
+        core = "\n\n".join(format_note_section(note) for note in notes)
+        LOGGER.info("Community knowledge loaded: %d files, %d sections; "
+                    "up to %d core sections (%d tokens) + %d index tokens",
+                    len(counts), sum(counts.values()), len(notes),
+                    estimate_tokens(core), estimate_tokens(index))
 
 
-def _topic_index(sections):
+def select_visible_notes(sections, variant="core"):
+    """The notes carried in full, and an index of every visible note."""
+    if variant == "all":
+        return list(sections), ""
+    return ([section for section in sections if section.file_name.startswith(("core", "clan-profiles", "culture"))],
+            _note_index(sections))
+
+
+def format_note_section(note):
+    return f"### {note.title} ({note.file_name})\n{note.body}"
+
+
+def _note_index(sections):
     files = {}
     for section in sections:
-        titles = files.setdefault(section.file_name, {})
-        titles[section.title] = titles.get(section.title, 0) + 1
+        files.setdefault(section.file_name, {})[section.title] = None
     if not files:
-        return "", 0, False, ()
-    heading = "Knowledge topics (search_approved_knowledge for details):"
-    lines = [heading]
+        return ""
+    lines = ["Every note section you may open, by file. The notes above are part of these; open the rest "
+             "with search_approved_knowledge by title."]
     for name, titles in files.items():
         lines.append(f"{name}:")
-        lines.extend(f"- {title}" + (f" ({parts} parts)" if parts > 1 else "")
-                     for title, parts in titles.items())
-    text = "\n".join(lines)
-    title_tokens = estimate_tokens(text)
-    if title_tokens <= TOPIC_INDEX_TOKEN_LIMIT:
-        return text, title_tokens, False, ()
-    counts = [f"{name}: {sum(titles.values())} sections" for name, titles in files.items()]
-    text = "\n".join([heading, *counts])
-    if estimate_tokens(text) <= TOPIC_INDEX_TOKEN_LIMIT:
-        return text, title_tokens, True, ()
-    # Even file names can exceed the cap in very large directories.
-    note = "Additional files omitted; search for details."
-    included, omitted = [heading], []
-    for name, line in zip(files, counts):
-        if estimate_tokens("\n".join([*included, line, note])) <= TOPIC_INDEX_TOKEN_LIMIT:
-            included.append(line)
-        else:
-            omitted.append(name)
-    return "\n".join([*included, note]), title_tokens, True, tuple(omitted)
+        lines.extend(f"- {title}" for title in titles)
+    return "\n".join(lines)
 
 
 class KnowledgeStore:
@@ -343,7 +266,7 @@ class KnowledgeStore:
                 incomplete = True
                 LOGGER.exception("Cannot read community knowledge: %s", path.name)
         catalog = KnowledgeCatalog(datetime.now(timezone.utc).isoformat(), tuple(sections),
-                                   "partial" if incomplete else "available").prepare_prompts()
+                                   "partial" if incomplete else "available")
         catalog.log_reload(counts)
         self._signature = signature
         self._catalog = catalog

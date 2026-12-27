@@ -296,6 +296,4 @@ class RegisteredAgentTool:
     action_class: ActionClass = ActionClass.READ
     contract: CapabilityContract | None = None
     returns: str | None = None
-    default_visible: bool = True
-    specialist_group: str = "records"
     finishes_reply_with_text: bool = False

@@ -41,6 +41,7 @@ from .lookup_access import disclosure_issue
 from .names import PERMISSIONS
 from elbow_helper.agent.files.images import request_images
 from elbow_helper.agent.knowledge.answers import private_answer_pass, private_check_available
+from elbow_helper.agent.knowledge.store import format_note_section, select_visible_notes
 from elbow_helper.agent.knowledge.tools import _section_id, channel_knowledge_access
 from elbow_helper.agent.plan.checker import argument_issue
 from elbow_helper.agent.reads.snapshots import SLICE_COLUMNS
@@ -287,25 +288,7 @@ def _select_notes(store, levels, variant="core"):
     """The notes the prompt carries in full, and an index of every note the asker may open."""
     if variant not in NOTES_VARIANTS:
         raise ValueError(f"notes must be one of {NOTES_VARIANTS}")
-    sections = store.load().visible_sections(levels)
-    if variant == "all":
-        return list(sections), ""
-    return ([section for section in sections if section.file_name.startswith(("core", "clan-profiles", "culture"))],
-            _note_index(sections))
-
-
-def _note_index(sections):
-    files = {}
-    for section in sections:
-        files.setdefault(section.file_name, {})[section.title] = None
-    if not files:
-        return ""
-    lines = ["Every note section you may open, by file. The notes above are part of these; open the rest "
-             "with search_approved_knowledge by title."]
-    for name, titles in files.items():
-        lines.append(f"{name}:")
-        lines.extend(f"- {title}" for title in titles)
-    return "\n".join(lines)
+    return select_visible_notes(store.load().visible_sections(levels), variant)
 
 
 class LoopService:
@@ -617,7 +600,7 @@ class LoopRun:
         note_text = {"public": []}
         meaning_text = {"public": []}
         for note in notes:
-            note_text.setdefault(note.visibility, []).append(f"### {note.title} ({note.file_name})\n{note.body}")
+            note_text.setdefault(note.visibility, []).append(format_note_section(note))
         for note in meanings:
             meaning_text.setdefault(note.visibility, []).append(f"## {note.title} [{note.visibility}]\n{note.body}")
         public_sql, restricted_sql, unavailable_sql = service.stored_data.describe(context)

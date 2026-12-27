@@ -17,6 +17,7 @@ data/
   appearance/cwl/
   cache/
   agent/knowledge/*.md
+  agent/map/meanings.md
   agent/gifs/
   logs/
   exports/
@@ -42,6 +43,7 @@ data/
 | `appearance/cwl/` | Art for the CWL ranking and helper board images, including backgrounds, league trophies, medal, star and fonts. Copy these when moving the bot. |
 | `cache/` | Files the bot makes again when missing, such as emoji pictures for clan names and finished CWL rankings. Safe to empty. |
 | `agent/knowledge/` | The approved [community reference files](../operators/agent-knowledge.md). |
+| `agent/map/meanings.md` | The [community map](../operators/agent-knowledge.md#community-map) of roles and terms the assistant needs for every request. |
 | `agent/gifs/` | Approved meme GIFs the agent can post. Copy these when moving the bot. |
 | `logs/` | `bot.log`, `bot.debug.log` and their older numbered copies. |
 | `exports/` | Temporary workbooks and files left behind when an export was interrupted. |

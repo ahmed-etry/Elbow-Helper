@@ -1,8 +1,16 @@
 # Agent knowledge files
 
-The agent reads community reference material from `data/agent/knowledge/`.
-These files are excluded from Git. Restore them with the rest of `data/` when
-moving the bot to a new host.
+The agent reads the community map and the notes in `data/agent/knowledge/`.
+Both are excluded from Git. Restore them with the rest of `data/` when moving
+the bot to a new host.
+
+## Community map
+
+The agent reads `data/agent/map/meanings.md` on every request. If the file
+is missing or a section has an invalid visibility tag, the request fails.
+Use UTF-8 and start each section with a heading such as `## Clan roles [public]`.
+Use one of the visibility tags below. The agent receives the full text of
+each section its audience may read.
 
 ## File format
 
@@ -15,7 +23,6 @@ Start unfinished material with these TOML settings between `+++` lines:
 +++
 visibility = "public"
 status = "draft"
-always_loaded = false
 +++
 ```
 
@@ -25,7 +32,7 @@ The settings apply to the whole file:
 |---|---|---|
 | `visibility` | `public`, `lead`, `lead_plus`, `core`, `recruiter`, `cwl_helper`, `examiner` | `public` |
 | `status` | `approved`, `draft`, `retired` | `approved` |
-| `always_loaded` | `true` or `false`, without quotes; either way the agent opens a section only when a question needs it | `false` |
+| `always_loaded` | Older files may set this to `true` or `false`. It has no effect on which notes the agent receives. | `false` |
 
 Each visibility requires a role in the listed
 [access group](../reference/commands-and-permissions.md#access-groups):
@@ -68,10 +75,9 @@ an individual paragraph or code block is kept whole.
    sections that different members can read.
 2. Check every section against the community's approved rules and workflows,
    then set `status = "approved"`.
-3. For each question, the agent first sees the list of headings the asker may
-   read, then opens only the sections it needs, including those marked
-   `always_loaded`. Every approved section can still be found by searching,
-   within its visibility.
+3. Files whose names start with `core`, `clan-profiles` or `culture` are
+   included in full on every request, subject to visibility. The agent also
+   gets a list of all visible headings and can open other sections as needed.
 4. To retire a file, set `status = "retired"` or remove it. To retire one
    section, remove it from the approved file or move it to a retired file.
 5. After reloading, ask the agent about the changed topic. For restricted
@@ -84,9 +90,8 @@ at most once a minute. After saving, wait a minute and ask about the changed
 topic, or restart the bot. A reload writes `Community knowledge loaded` to
 the log.
 
-If the log warns that the topic or file index is over its limit, shorten
-headings or filenames. Sections left out of those lists can still be found by
-searching.
+The log gives the total number of files and sections and estimates the size
+of the full notes and heading list for someone with access to every group.
 
 ## Missing content
 

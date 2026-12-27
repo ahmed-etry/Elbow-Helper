@@ -52,29 +52,6 @@ from ..plan.results import result_handler
 from .result_hints import capability_returns
 
 
-def _group_for(owner, tool):
-    name = tool.definition.name
-    if name == 'read_discord_role_change_preview':
-        return 'changes'
-    if owner == 'standing_rules':
-        return 'schedules'
-    if owner == 'files' or tool.effect is AgentCapabilityEffect.ARTIFACT:
-        return 'attachments'
-    if owner in ('events', 'achievements'):
-        return owner
-    if owner == 'clan_transfers':
-        return 'transfers'
-    if name in ('read_agent_action_log', 'undo_agent_action'):
-        return 'action_history'
-    if 'settings' in name or 'config' in name:
-        return 'settings'
-    if tool.action_class in (ActionClass.CHANGE, ActionClass.IRREVERSIBLE):
-        return 'changes'
-    if owner == 'discord_research':
-        return 'research_jobs'
-    return 'records'
-
-
 def build_agent_tool_groups() -> dict[str, tuple[RegisteredAgentTool, ...]]:
     """Group the registered read capabilities."""
 
@@ -112,8 +89,8 @@ def build_agent_tools() -> dict[str, RegisteredAgentTool]:
     """Build the complete catalogue without exposing arbitrary capabilities."""
 
     originals = tuple(
-        replace(tool, specialist_group=_group_for(owner, tool))
-        for owner, group in build_agent_tool_groups().items()
+        tool
+        for group in build_agent_tool_groups().values()
         for tool in group
     )
     original_registry = {tool.definition.name: tool for tool in originals}
@@ -127,9 +104,6 @@ def build_agent_tools() -> dict[str, RegisteredAgentTool]:
     validate_contract_catalogue(registry)
     return {name: replace(
         tool, handler=result_handler(tool.handler), returns=capability_returns(tool),
-        default_visible=name in {family.definition.name for family in FAMILY_TOOLS} or name in {
-            'read_bot_command_help', 'find_discord_roles', 'read_discord_role_change_preview',
-            'add_discord_roles', 'remove_discord_roles', 'post_discord_message', 'save_standing_rule'},
         action_class=(ActionClass.OUTPUT if tool.effect is AgentCapabilityEffect.ARTIFACT
                       else tool.action_class),
     )

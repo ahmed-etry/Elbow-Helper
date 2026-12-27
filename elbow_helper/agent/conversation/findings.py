@@ -7,18 +7,6 @@ from elbow_helper.agent.reads.cache import named_source, source_revision
 
 
 LIVE_FIGURE_GRACE_SECONDS = 3 * 60
-FINDINGS_INSTRUCTION = (
-    'Use prior_findings and the earlier delivered answer to answer continuations without repeating research. '
-    'The earlier answer is a finding, not new source evidence. Read retained reports only for rows or details '
-    'needed by this request; read new sources only for missing facts. Preserve the earlier plan scope and period. '
-    'For a file of the unchanged retained table, use its report_id with view=count and delivery=csv or xlsx; '
-    'the file contains every row without resending the table for composition. '
-    'For a requested fresh check, use fresh=true on a new family selection, or max_age_seconds=0 on read_clash; '
-    'do not reuse an old report as a fresh observation. Treat superseded findings as historical only. '
-    'Live values retain their observation times. For any reused live figure older than three minutes, '
-    'say "as of <time>" using its actual observation time in readable UTC, attached to the affected claim. '
-    'Do not add a generic freshness line or present an old current war as current.'
-)
 
 
 def family_revisions(context, family):

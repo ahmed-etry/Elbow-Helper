@@ -10,7 +10,9 @@ Elbow Helper requires Python 3.12. Run commands from the repository root.
 3. Check the [Discord application setup](discord-app-setup.md).
 4. When moving the bot to a new host, bring over the complete `data/`
    directory from the old host or a backup you have checked. Make sure the bot
-   can write there.
+   can write there. The assistant needs
+   [`data/agent/map/meanings.md`](agent-knowledge.md#community-map) to answer
+   questions, even on a new installation.
 5. Start the bot:
 
 ```bash
