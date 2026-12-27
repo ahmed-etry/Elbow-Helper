@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import datetime
+
+from elbow_helper.data.events import finish_on_cancel
 
 from .automation import RosterAutomationService
 from ..repository import RosterRepository
@@ -312,21 +315,25 @@ class RosterService:
             roster.active_cycle_id,
         )
         member_ids = tuple(sorted({row.discord_user_id for row in members}))
-        for member_id in member_ids:
-            cleaned = await self._roles.sync(
-                roster,
-                member_id,
-                should_have=False,
-            )
-            if not cleaned:
-                raise RosterDeleteCleanupError(member_ids=(member_id,))
+        async with AsyncExitStack() as rollback:
+            # Finish recording each Discord change before cancellation can undo it.
+            failed_message_ids = await finish_on_cancel(self._posts.disable_all(roster, rollback))
+            if failed_message_ids:
+                raise RosterDeleteCleanupError(message_ids=failed_message_ids)
 
-        failed_message_ids = await self._posts.disable_all(roster)
-        if failed_message_ids:
-            raise RosterDeleteCleanupError(message_ids=failed_message_ids)
+            for member_id in member_ids:
+                cleaned = await finish_on_cancel(self._roles.sync(
+                    roster,
+                    member_id,
+                    should_have=False,
+                    rollback=rollback,
+                ))
+                if not cleaned:
+                    raise RosterDeleteCleanupError(member_ids=(member_id,))
 
-        await asyncio.to_thread(
-            self._repository.delete_roster,
-            roster.id,
-        )
-        self._search.remove(roster)
+            async def commit() -> None:
+                await asyncio.to_thread(self._repository.delete_roster, roster.id)
+                rollback.pop_all()
+                self._search.remove(roster)
+
+            await finish_on_cancel(commit())

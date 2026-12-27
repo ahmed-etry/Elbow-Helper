@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import datetime
 from datetime import timezone as dt_timezone
@@ -38,16 +39,21 @@ from ..ui.views import RosterMessageView
 LOGGER = logging.getLogger(__name__)
 
 
-def message_page(message: discord.Message, roster_id: int) -> int:
+def _message_pages(message: discord.Message, roster_id: int) -> tuple[int, int]:
     marker_id = f"roster:page:{roster_id}"
     for row in getattr(message, "components", []):
         for item in getattr(row, "children", []):
             if getattr(item, "custom_id", None) != marker_id:
                 continue
             label = str(getattr(item, "label", ""))
-            match = re.search(r"(\d+)\s*/", label)
-            return max(0, int(match.group(1)) - 1) if match else 0
-    return 0
+            match = re.search(r"(\d+)\s*/\s*(\d*)", label)
+            if match:
+                return max(0, int(match.group(1)) - 1), int(match.group(2) or 1)
+    return 0, 1
+
+
+def message_page(message: discord.Message, roster_id: int) -> int:
+    return _message_pages(message, roster_id)[0]
 
 
 class RosterPostService:
@@ -303,22 +309,18 @@ class RosterPostService:
             page_count=page_count,
         )
 
-    async def fetch(self, post: RosterPost) -> discord.Message | None:
+    async def _fetch_message(self, post: RosterPost) -> discord.Message | None:
         channel = self._bot.get_channel(post.channel_id)
         if channel is None:
-            try:
-                channel = await self._bot.fetch_channel(post.channel_id)
-            except (discord.NotFound, discord.Forbidden):
-                await self.remove_deleted_message(post.message_id)
-                return None
-            except discord.HTTPException:
-                return None
+            channel = await self._bot.fetch_channel(post.channel_id)
         if not hasattr(channel, "fetch_message"):
-            await self.remove_deleted_message(post.message_id)
             return None
+        return await channel.fetch_message(post.message_id)
+
+    async def fetch(self, post: RosterPost) -> discord.Message | None:
         try:
-            return await channel.fetch_message(post.message_id)
-        except (discord.NotFound, discord.Forbidden):
+            return await self._fetch_message(post)
+        except discord.NotFound:
             await self.remove_deleted_message(post.message_id)
             return None
         except discord.HTTPException:
@@ -369,7 +371,7 @@ class RosterPostService:
                 embeds=embeds,
                 view=self.message_view(roster, page=page, page_count=page_count),
             )
-            if isinstance(result.error, (discord.NotFound, discord.Forbidden)):
+            if isinstance(result.error, discord.NotFound):
                 await self.remove_deleted_message(post.message_id)
 
     async def _retire_if_buried(
@@ -412,7 +414,9 @@ class RosterPostService:
             return False
 
         result = await self._edit_post_message(message, view=None)
-        if not result and not isinstance(result.error, (discord.NotFound, discord.Forbidden)):
+        if isinstance(result.error, discord.Forbidden):
+            return True
+        if not result and not isinstance(result.error, discord.NotFound):
             # Failed thread recovery must not trigger another edit in refresh.
             return isinstance(channel, discord.Thread) and (
                 result.error is None or (
@@ -476,35 +480,41 @@ class RosterPostService:
         self._persistent_views[message.id] = view
         self._bot.add_view(view, message_id=message.id)
 
-    async def disable_all(self, roster: Roster) -> tuple[int, ...]:
+    async def _restore_controls(self, roster: Roster, message: discord.Message) -> None:
+        try:
+            page, page_count = _message_pages(message, roster.id)
+            view = self.message_view(roster, page=page, page_count=page_count)
+            result = await self._edit_post_message(message, view=view)
+            if isinstance(result.error, discord.NotFound):
+                await self.remove_deleted_message(message.id)
+            elif not result:
+                LOGGER.warning("Could not restore roster controls message=%s", message.id)
+        except Exception:
+            LOGGER.exception("Could not restore roster controls message=%s", message.id)
+
+    async def disable_all(self, roster: Roster, rollback: AsyncExitStack) -> tuple[int, ...]:
         """Remove controls from every known post and return failures."""
         posts = await asyncio.to_thread(self._repository.list_posts, roster.id)
         failed_message_ids: list[int] = []
         for post in posts:
-            channel = self._bot.get_channel(post.channel_id)
-            if channel is None:
-                try:
-                    channel = await self._bot.fetch_channel(post.channel_id)
-                except discord.NotFound:
-                    await self.remove_deleted_message(post.message_id)
-                    continue
-                except (discord.Forbidden, discord.HTTPException):
-                    failed_message_ids.append(post.message_id)
-                    continue
-            if not hasattr(channel, "fetch_message"):
-                failed_message_ids.append(post.message_id)
-                continue
             try:
-                message = await channel.fetch_message(post.message_id)
+                message = await self._fetch_message(post)
             except discord.NotFound:
                 await self.remove_deleted_message(post.message_id)
                 continue
-            except (discord.Forbidden, discord.HTTPException):
+            except discord.HTTPException:
                 failed_message_ids.append(post.message_id)
+                continue
+            if message is None:
+                failed_message_ids.append(post.message_id)
+                continue
+            if not message.components:
                 continue
             result = await self._edit_post_message(message, view=None)
             if isinstance(result.error, discord.NotFound):
                 await self.remove_deleted_message(post.message_id)
             elif not result:
                 failed_message_ids.append(post.message_id)
+            else:
+                rollback.push_async_callback(self._restore_controls, roster, message)
         return tuple(failed_message_ids)

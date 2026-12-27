@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 import logging
 
 import discord
@@ -58,6 +59,7 @@ class RosterRoleSynchronizer:
         member_id: int,
         *,
         should_have: bool,
+        rollback: AsyncExitStack | None = None,
     ) -> bool:
         if roster.role_id is None:
             return True
@@ -75,6 +77,8 @@ class RosterRoleSynchronizer:
                 await member.add_roles(role, reason=f"Signed up for roster: {roster.name}")
             elif not should_have and role in member.roles and await self._can_remove(roster, member_id):
                 await member.remove_roles(role, reason=f"Left roster: {roster.name}")
+                if rollback is not None:
+                    rollback.push_async_callback(self._restore_role, member, role, roster)
             return True
         except (discord.Forbidden, discord.HTTPException):
             LOGGER.warning(
@@ -84,3 +88,13 @@ class RosterRoleSynchronizer:
                 roster.role_id,
             )
             return False
+
+    async def _restore_role(self, member: discord.Member, role: discord.Role, roster: Roster) -> None:
+        # A successful remove can still be present in Discord's member cache.
+        try:
+            await member.add_roles(role, reason=f"Signed up for roster: {roster.name}")
+        except Exception:
+            LOGGER.exception(
+                "Could not restore roster role guild=%s member=%s role=%s",
+                roster.guild_id, member.id, role.id,
+            )
