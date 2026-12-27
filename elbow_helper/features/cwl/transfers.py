@@ -29,6 +29,7 @@ from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.roles import CWL_HELPERS
 from elbow_helper.configuration.roles import LEAD_PLUS
+from elbow_helper.data.events import finish_on_cancel
 from elbow_helper.infrastructure.persistence.documents import read_document as read_json
 from elbow_helper.infrastructure.persistence.documents import write_document as write_json_atomic
 from .config import CLAN_LINKS
@@ -218,23 +219,21 @@ class CwlTransferMixin:
                 raise ValueError("Transfer reminder changed before execution")
             previous_entries = list(current_entries)
             unresolved = await self._delete_transfer_reminder_messages(previous_entries)
-            if prepared["status"] == "clear":
-                self.transfer_state["reminder_messages"] = unresolved
-                await asyncio.to_thread(self._save_transfer_state)
-                if unresolved:
+            clearing = prepared["status"] == "clear"
+            clear_failed = False
+            if previous_entries or clearing:
+                saved = await self._update_transfer_state(reminder_messages=unresolved)
+                clear_failed = bool(unresolved) or not saved
+            if clearing:
+                if clear_failed:
                     result_lines.append("I couldn't clear the previous reminder.")
-                return {"status": "partial" if unresolved else "complete",
+                return {"status": "partial" if clear_failed else "complete",
                         "result_lines": tuple(result_lines),
                         "message_ids": ()}
-            if unresolved:
-                self.transfer_state["reminder_messages"] = unresolved
-                await asyncio.to_thread(self._save_transfer_state)
+            if clear_failed:
                 result_lines.insert(0, "Couldn't clear the old reminder, so no new one was posted.")
                 return {"status": "partial", "result_lines": tuple(result_lines),
                         "message_ids": ()}
-            if previous_entries:
-                self.transfer_state["reminder_messages"] = []
-                await asyncio.to_thread(self._save_transfer_state)
             sent_messages: list[discord.Message] = []
             try:
                 for chunk in prepared["chunks"]:
@@ -252,8 +251,7 @@ class CwlTransferMixin:
                     unresolved_partial = await self._delete_transfer_reminder_messages(refs)
                     if unresolved_partial:
                         partial_visible = True
-                        self.transfer_state["reminder_messages"] = unresolved_partial
-                        await asyncio.to_thread(self._save_transfer_state)
+                        await self._update_transfer_state(reminder_messages=unresolved_partial)
                 if partial_visible:
                     message = (
                         "I couldn't post the full transfer reminder. Part of it may still be "
@@ -264,10 +262,11 @@ class CwlTransferMixin:
                 result_lines.insert(0, message)
                 return {"status": "partial", "result_lines": tuple(result_lines),
                         "message_ids": tuple(message.id for message in sent_messages)}
-            self.transfer_state["reminder_messages"] = self._build_transfer_reminder_message_refs(sent_messages)
-            await asyncio.to_thread(self._save_transfer_state)
-        result_lines.insert(0, "Transfer reminder posted.")
-        return {"status": "complete", "result_lines": tuple(result_lines),
+            refs = self._build_transfer_reminder_message_refs(sent_messages)
+            saved = await self._update_transfer_state(reminder_messages=refs)
+        result_lines.insert(0, "Transfer reminder posted." if saved else
+                            "The reminder was posted, but I couldn't save it for automatic removal.")
+        return {"status": "complete" if saved else "partial", "result_lines": tuple(result_lines),
                 "message_ids": tuple(message.id for message in sent_messages)}
 
     def _build_transfer_reminder_delete_at(self, now: Optional[datetime] = None) -> str:
@@ -289,7 +288,6 @@ class CwlTransferMixin:
 
     def _normalize_transfer_reminder_messages(self, raw_entries: Any) -> List[Dict[str, Any]]:
         reminders: List[Dict[str, Any]] = []
-        changed = False
         if not isinstance(raw_entries, list):
             return reminders
         for entry in raw_entries:
@@ -316,8 +314,6 @@ class CwlTransferMixin:
                     if delete_at is not None
                     else self._build_transfer_reminder_delete_at()
                 )
-                if delete_at is None or entry.get("delete_at") != normalized_delete_at:
-                    changed = True
                 reminders.append(
                     {
                         "channel_id": channel_id,
@@ -325,8 +321,6 @@ class CwlTransferMixin:
                         "delete_at": normalized_delete_at,
                     }
                 )
-        if changed:
-            self._transfer_state_needs_save = True
         return reminders
 
 
@@ -339,8 +333,9 @@ class CwlTransferMixin:
                 data = {}
         except (OSError, json.JSONDecodeError, TypeError) as e:
             LOGGER.exception("Failed to load transfer state: %s", e)
-            data = {}
-        if not isinstance(data, dict):
+            data = None
+        loaded = isinstance(data, dict)
+        if not loaded:
             data = {}
 
         hub_message_id: Optional[int] = None
@@ -371,17 +366,31 @@ class CwlTransferMixin:
             "released_roster_cycles": released_roster_cycles,
             "reminder_messages": reminder_messages,
         }
-        if data != canonical:
-            self._transfer_state_needs_save = True
+        if loaded and data != canonical:
+            self._save_transfer_state(canonical)
         return canonical
 
 
-    def _save_transfer_state(self) -> None:
-        # Persist reminder message references for replacement and cleanup.
+    def _save_transfer_state(self, state: Dict[str, Any]) -> bool:
         try:
-            write_json_atomic(TRANSFER_STATE_FILE, self.transfer_state, indent=2)
-        except (OSError, TypeError) as e:
+            write_json_atomic(TRANSFER_STATE_FILE, state, indent=2)
+        except (OSError, sqlite3.Error, TypeError, ValueError) as e:
             LOGGER.exception("Failed to save transfer state: %s", e)
+            return False
+        return True
+
+
+    async def _update_transfer_state(self, **changes) -> bool:
+        async def save():
+            async with self._transfer_state_lock:
+                updated = {**self.transfer_state, **changes}
+                saved = await asyncio.to_thread(self._save_transfer_state, updated)
+                # Keep visible reminders reachable for deletion even if the write failed.
+                if saved or changes.get("reminder_messages"):
+                    self.transfer_state = updated
+                return saved
+
+        return await finish_on_cancel(save())
 
 
     def _build_transfer_reminder_message_refs(
@@ -492,8 +501,7 @@ class CwlTransferMixin:
                 changed = True
 
             if changed or len(active_entries) != len(reminders):
-                self.transfer_state["reminder_messages"] = active_entries
-                await asyncio.to_thread(self._save_transfer_state)
+                await self._update_transfer_state(reminder_messages=active_entries)
 
 
     async def _resolve_cwl_transfers_channel(self) -> Optional[discord.abc.Messageable]:

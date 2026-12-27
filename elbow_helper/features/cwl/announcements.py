@@ -394,15 +394,16 @@ class CwlAnnouncementMixin:
         sent_messages = await self._send_chunked(channel, content)
         if sent_messages:
             await self._react_with_detected_emojis(sent_messages[-1], content)
-        await asyncio.to_thread(self._release_cwl_placements, cycles)
-        if await self.ensure_transfer_hub():
+        async with self._transfer_hub_lock:
+            released = await self._update_transfer_state(released_roster_cycles=dict(cycles))
+        if released and await self.ensure_transfer_hub():
             message = "The roster announcement is live."
         else:
             message = (
                 "The roster announcement is live, but **Where Am I Playing?** and "
                 "**CWL Channels** couldn't be enabled."
             )
-        return {"issue": None, "message": message,
+        return {"issue": None if released else message, "message": message,
                 "messages": tuple(sent_messages), "content": content,
                 "hub_url": hub_url, "cycles": cycles}
 

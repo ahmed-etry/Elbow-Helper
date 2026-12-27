@@ -149,10 +149,6 @@ class CwlTransferHubMixin:
         released_cycles = self.transfer_state.get("released_roster_cycles")
         return bool(current_cycles and current_cycles == released_cycles)
 
-    def _release_cwl_placements(self, roster_cycles: Dict[str, int]) -> None:
-        self.transfer_state["released_roster_cycles"] = dict(roster_cycles)
-        self._save_transfer_state()
-
     def _is_transfer_hub_message(self, message: discord.Message) -> bool:
         bot_user = self.bot.user
         return bool(
@@ -185,8 +181,8 @@ class CwlTransferHubMixin:
             release_status = await self._cwl_placements_release_status(channel.guild.id)
             placements_released = release_status is True
             if release_status is False and self.transfer_state.get("released_roster_cycles"):
-                self.transfer_state["released_roster_cycles"] = {}
-                await asyncio.to_thread(self._save_transfer_state)
+                if not await self._update_transfer_state(released_roster_cycles={}):
+                    return False
             embed = self._build_transfer_hub_embed(
                 channel.guild,
                 placements_released=placements_released,
@@ -199,20 +195,18 @@ class CwlTransferHubMixin:
                 try:
                     message = await channel.fetch_message(int(message_id))
                     result = await self.bot.publishing.edit_message(message, content=None, embed=embed, view=view)
-                    if isinstance(result.error, discord.NotFound):
-                        self.transfer_state["hub_message_id"] = None
-                        await asyncio.to_thread(self._save_transfer_state)
-                    else:
+                    if not isinstance(result.error, discord.NotFound):
                         return bool(result)
                 except discord.NotFound:
-                    self.transfer_state["hub_message_id"] = None
-                    await asyncio.to_thread(self._save_transfer_state)
+                    pass
                 except (discord.Forbidden, discord.HTTPException) as error:
                     LOGGER.warning(
                         "Could not update CWL transfer hub message %s: %s",
                         message_id,
                         error,
                     )
+                    return False
+                if not await self._update_transfer_state(hub_message_id=None):
                     return False
 
             try:
@@ -222,9 +216,7 @@ class CwlTransferHubMixin:
                     result = await self.bot.publishing.edit_message(message, content=None, embed=embed, view=view)
                     if not result:
                         return False
-                    self.transfer_state["hub_message_id"] = message.id
-                    await asyncio.to_thread(self._save_transfer_state)
-                    return True
+                    return await self._update_transfer_state(hub_message_id=message.id)
             except (discord.Forbidden, discord.HTTPException) as error:
                 LOGGER.warning("Could not look for an existing CWL transfer hub: %s", error)
                 return False
@@ -234,9 +226,7 @@ class CwlTransferHubMixin:
             except (discord.Forbidden, discord.HTTPException) as error:
                 LOGGER.warning("Could not post the CWL transfer hub: %s", error)
                 return False
-            self.transfer_state["hub_message_id"] = message.id
-            await asyncio.to_thread(self._save_transfer_state)
-            return True
+            return await self._update_transfer_state(hub_message_id=message.id)
 
     @commands.Cog.listener()
     async def on_roster_cycle_opened(self, roster: Roster) -> None:

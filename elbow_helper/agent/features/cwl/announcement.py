@@ -93,9 +93,17 @@ async def prepare_roster_announcement(
 
     async def run() -> ActionOutcome:
         result = await workflow.post_roster_announcement(prepared, channel)
-        if result["issue"]:
-            raise ActionRefused(result["issue"])
         messages = result["messages"]
+        if result["issue"]:
+            if not messages:
+                raise ActionRefused(result["issue"])
+            # The post is live even though its placement release could not be saved.
+            posted = {"status": "partial", "channel_id": channel.id,
+                      "message_ids": [message.id for message in messages]}
+            return ActionOutcome(
+                "complete", "private", text=result["issue"], result=posted,
+                after={**posted, "released_cycles": workflow.roster_announcement_release_state()},
+            )
         if not messages or not workflow.roster_announcement_released(cycles):
             raise OSError("CWL roster announcement could not be verified")
         return ActionOutcome(

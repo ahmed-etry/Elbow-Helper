@@ -129,6 +129,7 @@ class CwlManagement(
         self._season_cleanup_lock = asyncio.Lock()
         self._router_state_save_lock = asyncio.Lock()
         self.transfer_state = {}
+        self._transfer_state_lock = asyncio.Lock()
         self._transfer_reminder_lock = asyncio.Lock()
         self._transfer_hub_lock = asyncio.Lock()
         self.state = {}
@@ -147,9 +148,6 @@ class CwlManagement(
         self.load_data()
         self._sent_keys = set(self._load_sent_keys())
         self.transfer_state = self._load_transfer_state()
-        if getattr(self, "_transfer_state_needs_save", False):
-            self._save_transfer_state()
-            self._transfer_state_needs_save = False
         self.bonus_config.load()
         self.state = self._load_state()
         self.cwl_board_registry = self.state.setdefault("cwl_board_messages", {})
