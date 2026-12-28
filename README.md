@@ -40,9 +40,6 @@ family database, `domain/` has rules several features share, `configuration/`
 lists the server's clans, roles and channels, `core/` starts things up, and
 `infrastructure/` talks to Discord and the Clash API.
 
-The `data/` folder at the top of the repository holds the bot's saved data and
-is kept out of Git.
-
 ## Documentation
 
 - [Using the bot](docs/users/getting-started.md)
