@@ -29,6 +29,7 @@ from .report import format_card_report, format_run_report
 LOGGER = logging.getLogger(__name__)
 ACTION_TIMEOUT_SECONDS = 180
 STOP_BUTTON_DELAY_SECONDS = 5
+CARD_RESULT_GAP_SECONDS = 2
 
 
 class ActionPreconditionChanged(ValueError):
@@ -41,10 +42,15 @@ class StopActionRunView(discord.ui.View):
         self.repository = repository
         self.run_id = run_id
         self.owner_id = owner_id
+        self.last_edit: float | None = None
         button = discord.ui.Button(label=ACTION_STOP_BUTTON, style=discord.ButtonStyle.secondary)
         button.callback = self.stop_run
         self.button = button
         self.add_item(button)
+
+    async def edit_progress(self, message, **options) -> None:
+        await message.edit(view=self, **options)
+        self.last_edit = asyncio.get_running_loop().time()
 
     async def stop_run(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.owner_id:
@@ -204,7 +210,7 @@ class AgentActionRunner:
                 if index:
                     try:
                         status = await self._progress_text(action, index, len(actions))
-                        await progress.edit(**self._progress_options(status, confirmation), view=view)
+                        await view.edit_progress(progress, **self._progress_options(status, confirmation))
                     except discord.DiscordException:
                         LOGGER.warning("Agent action progress could not be posted: run=%s", run_id)
                 step_status = await self._run_step(
@@ -231,16 +237,21 @@ class AgentActionRunner:
                 stop_task.cancel()
                 await asyncio.gather(stop_task, return_exceptions=True)
             view.disable()
+            # Discord can broadcast a scanned copy of the progress embed after the result.
+            if confirmation and view.last_edit is not None:
+                remaining = view.last_edit + CARD_RESULT_GAP_SECONDS - asyncio.get_running_loop().time()
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
             await self._post_report(run_id, context, channel, progress, output,
                                     confirmation=confirmation)
             view.stop()
 
     @staticmethod
-    async def _show_progress(channel: Any, progress_message: Any, view: discord.ui.View,
+    async def _show_progress(channel: Any, progress_message: Any, view: StopActionRunView,
                              status: str, *, confirmation: bool):
         if progress_message is not None:
             try:
-                await progress_message.edit(**AgentActionRunner._progress_options(status, confirmation), view=view)
+                await view.edit_progress(progress_message, **AgentActionRunner._progress_options(status, confirmation))
                 return progress_message
             except discord.DiscordException:
                 LOGGER.warning("Agent preview could not show run progress")
@@ -267,7 +278,7 @@ class AgentActionRunner:
         await asyncio.sleep(STOP_BUTTON_DELAY_SECONDS)
         view.add_item(view.button)
         try:
-            await progress.edit(view=view)
+            await view.edit_progress(progress)
         except discord.DiscordException:
             LOGGER.warning("Agent action Stop button could not be posted: run=%s", run_id)
 
