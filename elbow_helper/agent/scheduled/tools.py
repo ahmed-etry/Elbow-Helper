@@ -359,7 +359,7 @@ async def prepare_save(
     local_time = isinstance(schedule, Mapping) and schedule.get("kind") in ("weekly", "monthly")
     zone = (values.get("timezone")
             or (schedule.get("timezone") if isinstance(schedule, Mapping) else None)
-            or repository.member_timezone(context.member.id))
+            or await asyncio.to_thread(repository.member_timezone, context.member.id))
     if local_time and not zone:
         return {"status": "needs_input", "missing": ["timezone"]}
     zone = timezone_name(zone) if zone else ""
@@ -385,7 +385,7 @@ async def prepare_save(
     if kind == "watcher":
         _validate_watcher(values, actions, registry_factory)
         await _watcher_destination(context, values, channel, registry_factory)
-    _check_spacing(context, values, times[0].timestamp())
+    await asyncio.to_thread(_check_spacing, context, values, times[0].timestamp())
     lines = _preview_lines(values, kind=kind, request=request,
                            times=times, channel=channel, actions=actions,
                            context=context)
@@ -488,8 +488,8 @@ async def prepare_save(
 
 async def list_standing(context: AgentRequestContext,
                         values: Mapping[str, Any]) -> Mapping[str, Any]:
-    records = _repository(context).list_standing(requester_id=context.member.id,
-                                                  kind=values.get("kind"))
+    records = await asyncio.to_thread(_repository(context).list_standing,
+                                      requester_id=context.member.id, kind=values.get("kind"))
     for record in records:
         context.state.source_channels.update(record["rule"].get("detail_sources", ()))
         context.state.required_access.update(record["rule"].get("detail_access", ()))
@@ -524,9 +524,11 @@ async def prepare_manage(context: AgentRequestContext,
         raise ActionRefused("That saved rule is unavailable.")
     target = "active" if operation == "resume" else ("paused" if operation == "pause" else "cancelled")
     if operation == "resume":
-        _check_spacing(context, {**current["rule"], "replace_id": identifier,
-                                 "destination_channel_id": current["destination_channel_id"]},
-                       current.get("next_run_at", current.get("next_check_at")))
+        await asyncio.to_thread(
+            _check_spacing, context, {**current["rule"], "replace_id": identifier,
+                                      "destination_channel_id": current["destination_channel_id"]},
+            current.get("next_run_at", current.get("next_check_at")),
+        )
     icon = "📅" if kind == "request" else "⏰"
     subject = {"request": "", "watcher": " the watcher for", "reminder": " the reminder"}[kind]
     description = f"{subject} “{current['rule']['request']}”"
@@ -628,13 +630,13 @@ def standing_tools(
         ),
     )
     listing = AgentToolDefinition(
-        "list_standing_rules", "List this member's saved requests and watchers.",
+        "list_standing_rules", "List this member's reminders, saved requests and watchers.",
         {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["request", "watcher", "reminder"]},
         }},
     )
     manage = AgentToolDefinition(
-        "manage_standing_rule", "Pause, resume or cancel a member's saved request or watcher.",
+        "manage_standing_rule", "Pause, resume or cancel this member's reminder, saved request or watcher.",
         {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["request", "watcher", "reminder"]},
             "id": {"type": "string"},
