@@ -589,19 +589,20 @@ class LoopRun:
                 f"{self.holders}\n\n{self.channels}\n\n"
                 + f"Request context\n{_asker_context(context)}\n" + (f"{built_by}\n" if built_by else ""))
 
-    async def _question_message(self, context, question, standing_scope=""):
+    async def _question_message(self, context, question, reply_to, standing_scope):
         combo = COMBO_AVAILABLE if context.state.reaction_combo_due else ""
         question = question_with_asker(
             question, context.asker_display_name or context.member.display_name, context.member.id)
         return (f"{await _question_context(context)}\n"
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
-                + (f"{standing_scope}\n\n" if standing_scope else "") + question)
+                + (f"{standing_scope}\n\n" if standing_scope else "")
+                + (f"{reply_to}\n" if reply_to else "") + question)
 
     async def answer(self, question, context, standing_scope=""):
         referenced = next((item for item in context.attachment_sources
                            if item.id != context.source_message.id), None)
-        context, prior = await prior_messages(context, referenced)
+        context, prior, reply_to = await prior_messages(context, referenced)
         # Replayed outputs keep their result ids, so new ids start after them.
         self.page_base = last_result_id(prior)
         # A remembered instruction quotes a message from its channel.
@@ -639,7 +640,8 @@ class LoopRun:
             tools[position:position] = [OFFER_TOOL, *resumes, *banter]
         fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
         session = self.service.model.create_agent_session(
-            system_prompt=system, prompt=await self._question_message(context, question, standing_scope), tools=tools,
+            system_prompt=system, prompt=await self._question_message(context, question, reply_to, standing_scope),
+            tools=tools,
             images=images, prior_messages=[{"role": "user", "content": self._stable_message(context)}, *prior],
             sent_reasoning_effort="high",
             max_output_tokens=limits.AGENT_MAX_OUTPUT_TOKENS,

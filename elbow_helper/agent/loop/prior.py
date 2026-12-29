@@ -21,10 +21,29 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def question_with_asker(question, display_name, member_id):
+def _member_label(display_name, member_id):
     identifier = f"(member_id={member_id})" if member_id is not None else ""
-    label = " ".join(filter(None, (display_name, identifier)))
+    return " ".join(filter(None, (display_name, identifier)))
+
+
+def question_with_asker(question, display_name, member_id):
+    label = _member_label(display_name, member_id)
     return f"{label}: {question}" if label else question
+
+
+def _retained_reply(anchor, history_labels):
+    """Point back into authorized history without replaying the whole turn again."""
+    turn = anchor.get("conversation")
+    if not turn:
+        return ""
+    author = _member_label(turn["requester_name"], turn["requester_id"])
+    target = f"Replying to {history_labels[anchor['message_id']]} {author}".rstrip()
+    # Only quote the selected Discord message. Another part may carry the text.
+    text = anchor.get("content")
+    if not text:
+        return target
+    quote = _json(text[:100] + ("…" if len(text) > 100 else ""))
+    return f"{target}: {quote}"
 
 
 async def resolve_reference(message):
@@ -81,10 +100,17 @@ async def prior_messages(context, referenced):
             outcomes.setdefault(data["proposal_request_id"], []).append(outcome)
     refused = await allowance_refusals(context, (turn_identity(turn)[0] for turn in authorized))
     prior = []
+    history_labels = {}
     for index, turn in enumerate(authorized):
         record = turn.record
         data = json.loads(turn.text)
         request_id, reply_ids = turn_identity(turn)
+        # Stable across branches, even if the same member got the same answer twice.
+        label = f"[{index + 1}]"
+        history_labels[request_id] = label
+        for part, reply_id in enumerate(reply_ids, 1):
+            position = f"part {part} of " if len(reply_ids) > 1 else ""
+            history_labels[reply_id] = f"{position}your answer to {label}"
         if record is None and (outcome := action_outcome(data)) is not None:
             if request_id is None and type(data.get("proposal_request_id")) is int:
                 request_id = data["proposal_request_id"]
@@ -96,8 +122,8 @@ async def prior_messages(context, referenced):
         images = pictures.get(index, ())
         if question or images:
             member_id = record.member_id if record else data.get("member_id")
-            message = {"role": "user",
-                       "content": question_with_asker(question or "", data.get("asker"), member_id)}
+            asker_line = question_with_asker(question or "", data.get("asker"), member_id)
+            message = {"role": "user", "content": f"{label} {asker_line}"}
             if request_id in refused:
                 message["content"] = _json(ALLOWANCE_REFUSED) + "\n" + message["content"]
             if images:
@@ -157,11 +183,7 @@ async def prior_messages(context, referenced):
     for turn in context.history:
         request_id, reply_ids = turn_identity(turn)
         known.update((request_id, *reply_ids))
-    allowed = set()
-    for turn in authorized:
-        request_id, reply_ids = turn_identity(turn)
-        allowed.update((request_id, *reply_ids))
-    if referenced is not None and referenced.id in known - allowed:
+    if referenced is not None and referenced.id in known and referenced.id not in history_labels:
         context = replace(context, attachment_sources=tuple(
             message for message in context.attachment_sources if message.id != referenced.id))
     await prepare_reply_context(context)
@@ -181,21 +203,27 @@ async def prior_messages(context, referenced):
                    "author": item.author.display_name, "content": content, "source": item.jump_url,
                    "timestamp": item.created_at.isoformat()}
             # Context in a user entry, never the model's own voice, so it can't copy this format into a reply.
-            label = f"You ({row['author']})" if own else f"{row['author']} (member_id={row['author_id']})"
-            linked.append((row, label))
+            label = f"You ({row['author']})" if own else _member_label(row["author"], row["author_id"])
             item = await resolve_reference(item)
+            if item is not None and item.id in history_labels:
+                label += f" (replying to {history_labels[item.id]})"
+            linked.append((row, label))
     refused = await allowance_refusals(context, (row["message_id"] for row, _ in linked))
     state.local_messages = []
+    reply_to = _retained_reply(state.reply_context, history_labels)
     for row, label in reversed(linked):
         status = ""
         if row["message_id"] in refused:
             row.update(ALLOWANCE_REFUSED)
             status = " " + _json(ALLOWANCE_REFUSED)
         state.local_messages.append(row)
+        if row["message_id"] == state.reply_context.get("message_id"):
+            reply_to = f"Replying to {label}{status}: {_json(row['content'])}"
+            continue
         prior.append({"role": "user", "content": (
             f"Earlier message in this reply chain, from {label}{status}: {row['content']}"
         )})
-    return context, prior
+    return context, prior, reply_to
 
 
 def last_result_id(prior):
