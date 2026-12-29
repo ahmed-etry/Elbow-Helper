@@ -2,37 +2,48 @@
 
 from __future__ import annotations
 
-SIGNUP_STATEMENT = """# CWL signups are open <@&1453392663222161532>!
-## Sign up above and you will get <@&1209095400301133824>  and we will make sure to find you a spot (*at least your main*) <:giga:1207390487284027502> 
-You will get assigned a clan to do CWL in that best suits your base development and skill <:stonks:1209861452492709938> 
-*(You might need to move to a different clan for CWL)*
-**Note** If you see <#1168637963526209546> that means you have signed up for CWL and here you will see your CWL clan when rosters are prepared 
+SIGNUP_STATEMENT = """# CWL signups are open {audience}!
+## Sign up above to receive {joining} and we'll make sure to find you a spot! <:giga:1207390487284027502>
 
-# <@&1251809406572826634>  
-Extra hands in CWL are always needed and can get reserved bonus medals if you do good work <:gigaPhone:1357320527248756817> 
-## Apply in <#1404198684501086381>  "**🏅CWL Helper**" button
-### We need help with (per clan):
-1x <@&1251809406572826634>  : 
-- Fill defensive CCs
-- Offer attacking advice when needed
--  Act as a bridge to <@&1179731484546973826>  to keep things running smoothly
+If you're planning to play on multiple accounts, make sure to sign up each one.
 
-# Loot Boost
-## Extra Wars are regular wars run during CWL, offering more **loot **and **ores** for participants <:letsgoooooo:1209861534080311386> 
-If you're interested, **sign up** and find all the **details** in <#1215398437504294932>.
-"""
+You'll be assigned to a clan that best suits your base development and attacking ability. <:stonks:1209861452492709938>
+*You may need to move to a different clan for CWL.*
 
-FIRST_REMINDER = """# <@&1453392663222161532> Last few days to sign up for CWL <:giga:1207390487284027502> 
+**Note:** Once you've signed up, you'll gain access to {transfers} (cwl-transfers), where we'll announce your CWL placements once the rosters are ready.
 
-Thanks to those who already opened a ticket for <@&1251809406572826634> <:hogGiga:1217147177063809054> 
-"""
+## Interested in becoming a CWL helper?
+We're always looking for members willing to lend a hand during CWL. As a helper, you'll be responsible for:
 
-SECOND_REMINDER_TEMPLATE = """# <@&1453392663222161532> CWL starts soon! Sign up here if you want to play <:myman:1266848709417766976>
-One signup covers every clan. We'll build all clan rosters from this list and do our best to include everyone who signs up <:salute:1310280565034848257>
+- Making sure everyone uses their attacks.
+- Filling defensive Clan Castles.
+- Offering attacking advice when needed.
+- Managing daily rotations when necessary.
+- Distributing bonus medals at the end of CWL.
 
-## A place is not guaranteed after signups close. <:careful:1328076913041739887>
-Check the earlier messages for full details. <:pray:1209861423963045928>
-"""
+Your efforts can also earn you reserved bonus medals. <:gigaPhone:1357320527248756817>
+
+To apply, head over to {portal} and select **🏅 Helper CWL**.
+
+## Extra Wars <:letsgoooooo:1209861534080311386>
+Want to earn some extra **loot and ores** during CWL? We also run regular wars alongside CWL, which you can participate in whether you're playing CWL or not.
+
+Head over to {extra_wars} for details and signups.
+
+**CWL signups close {deadline}.**"""
+
+FIRST_REMINDER = """# {audience} Signups close {deadline}! <:giga:1207390487284027502>
+
+If you're planning to participate in CWL this month, make sure to sign up above.
+
+Interested in helping out during CWL? Head over to {portal} and select **🏅 Helper CWL**. <:hogGiga:1217147177063809054>"""
+
+SECOND_REMINDER_TEMPLATE = """# {audience} Last chance to sign up! <:careful:1328076913041739887>
+## CWL signups close {deadline}.
+
+If you're planning to participate this month, please make sure you've signed up all the accounts you intend to play with.
+
+We'll start putting the rosters together once signups close, and **we can't guarantee a spot for late signups.** <:pray:1209861423963045928>"""
 
 ROSTER_SINGLE_DEADLINE_SECTION = """## When do I need to move?
 Move as early as you can so your CWL clan is ready.

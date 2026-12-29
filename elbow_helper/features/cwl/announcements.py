@@ -27,9 +27,10 @@ from elbow_helper.configuration.channels import CLAN_CWL_INFO_CHANNELS
 from elbow_helper.configuration.channels import CLAN_CWL_DISCUSSION_CHANNELS
 from elbow_helper.configuration.channels import CWL_TRANSFERS
 from elbow_helper.configuration.channels import CWL_SIGNUP
+from elbow_helper.configuration.channels import EXTRA_WAR_SIGNUP, PORTAL_ROOM
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_NAMES
-from elbow_helper.configuration.roles import LEAD_CWL_ROLE_ID
+from elbow_helper.configuration.roles import LEAD_CWL_ROLE_ID, NOT_IN_CWL_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
 from elbow_helper.data.events import finish_on_cancel
 from elbow_helper.domain.cwl_season import scheduled_start
@@ -553,7 +554,17 @@ class CwlAnnouncementMixin:
                         await asyncio.to_thread(self._save_scheduler_state)
                         return
                     try:
-                        message = await channel.send(content)
+                        content = content.format(
+                            audience=f"<@&{NOT_IN_CWL_ROLE_ID}>",
+                            joining=f"<@&{roster.role_id}>" if roster.role_id else "Joining CWL",
+                            transfers=f"<#{CWL_TRANSFERS}>",
+                            portal=f"<#{PORTAL_ROOM}>",
+                            extra_wars=f"<#{EXTRA_WAR_SIGNUP}>",
+                            deadline=discord.utils.format_dt(signup_window.closes_at, style="R"),
+                        )
+                        mentions = discord.AllowedMentions.none()
+                        mentions.roles = [discord.Object(id=NOT_IN_CWL_ROLE_ID)]
+                        message = await channel.send(content, allowed_mentions=mentions)
                     except Exception:
                         await self.roster_automation.release_event(
                             roster.id,
