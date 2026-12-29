@@ -19,7 +19,8 @@ ACCOUNT_FILTERS = {
     'ranked_tier_prefix':{'type':'string','minLength':1,'maxLength':100,
         'description':'Literal prefix of the API-owned leagueTier.name; never a player name or message.'},
 }
-COHORT_REF = {'type':'string','minLength':1,'maxLength':32}
+COHORT_REF = {'type':'string','minLength':1,'maxLength':32,
+              'description': 'A saved report_id selecting members or accounts, including recruitment applicants.'}
 PERFORMANCE = {'type':'object','properties':{
     'war_type':{'type':'string','enum':['REG','CWL','both']},
     'latest_completed':{'type':'integer','minimum':1,'maximum':100},
@@ -64,6 +65,15 @@ COHORT_FAMILIES = ('read_member_cohort', 'read_member_accounts', 'read_clan_rost
                    'read_cwl_results', 'read_war_participation')
 
 
+def cohort_subjects(report):
+    """Ticket messages have many authors. Only the verified applicant is the subject."""
+    data = json.loads(report.payload)
+    summary = data['summary']
+    if report.family == 'read_recruitment_pipeline' and summary.get('stage') == 'ticket_evidence':
+        return summary, [summary]
+    return summary, data['rows']
+
+
 async def cohort_selection(context, identifier, selector):
     report = context.state.reports.get(identifier)
     if report is None and identifier in context.state.unkept_reports:
@@ -75,8 +85,8 @@ async def cohort_selection(context, identifier, selector):
                 'cause': 'invalid_arguments', 'invalid_fields': ['cohort_ref']}
     if not isinstance(report,FamilyReport) or not await authorize_report(context,identifier):
         return {'error':'That cohort is no longer available here. Read it again.','cause':'report_unavailable'}
-    rows = json.loads(report.payload)['rows']
-    if json.loads(report.payload)['summary'].get('requester_id', context.member.id) != context.member.id:
+    summary, rows = cohort_subjects(report)
+    if summary.get('requester_id', context.member.id) != context.member.id:
         return {'error':'Read a new cohort for this request.','cause':'report_unavailable'}
     members = sorted({row.get('member_id') or row.get('applicant_member_id') for row in rows
                       if row.get('member_id') or row.get('applicant_member_id')})
@@ -99,7 +109,7 @@ async def cohort_selection(context, identifier, selector):
     if selector=='member_ids' and not values and tags:
         selector,values = 'account_tags',sorted(tags)
     if not values:
-        if json.loads(report.payload)['summary'].get('count_complete') is False:
+        if summary.get('count_complete') is False:
             return {'error': 'The source cohort could not be resolved completely.',
                     'cause': 'source_unavailable', 'cohort_ref': identifier}
         return {'error':'That cohort has no resolved '+('members' if selector=='member_ids' else 'accounts')+'.',

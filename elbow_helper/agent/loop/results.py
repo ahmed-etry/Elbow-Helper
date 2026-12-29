@@ -42,6 +42,12 @@ def shape(context, arguments, result, *, name=None):
                   if key not in ('next_cursor', 'next_offset')}
     if name in CHAT_LISTS and not _picks_messages(result):
         result = _chat(result, CHAT_LISTS[name])
+    elif result.get('family') == 'read_recruitment_pipeline' and result.get('stage') == 'ticket_evidence':
+        result = _chat(result, 'rows')
+        if result.get('channel_id') and 'message_link' in result:
+            for message in result['rows']:
+                if message.get('ticket_channel_id') == result['channel_id']:
+                    del message['ticket_channel_id']
     return named(_war_lists_once(result), labels, skip=skip)
 
 

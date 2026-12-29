@@ -90,19 +90,20 @@ async def recruitment(context, arguments):
                 if stage=='trial_followups':
                     row['followup_delivery_status'] = 'unverified; check ticket evidence'
     elif stage == 'ticket_evidence':
-        if not ticket or not arguments.get('after'):
-            return {'error': 'Which recruitment ticket and date window should I read?', 'cause': 'invalid_arguments',
-                    'missing_fields': [key for key in ('ticket_channel_id', 'after') if not arguments.get(key)]}
+        if not ticket:
+            return {'error': 'Which recruitment ticket should I read?', 'cause': 'invalid_arguments',
+                    'missing_fields': ['ticket_channel_id']}
         channel = await accessible_message_channel(context, ticket)
         if channel is None or getattr(channel, 'category_id', None) != RECRUITMENT_TICKET_CATEGORY:
             return {'error': 'That recruitment ticket is unavailable here.', 'cause': 'scope_refused'}
         result = await read_discord_channel_history(context, {'channel_id':ticket,
-            'after':arguments['after'], **({'before':arguments['before']} if arguments.get('before') else {}),
+            **{key: arguments[key] for key in ('after', 'before') if arguments.get(key)},
             **({'cursor':arguments['source_cursor']} if arguments.get('source_cursor') else {}), 'limit':100},
             complete_content=True)
         if 'error' not in result:
             messages = result.pop('messages', [])
             result = {**result, 'rows':[dict(row,ticket_channel_id=ticket) for row in messages],
+                      **await ticket_applicant(context, channel),
                       'source_next_cursor':result.get('coverage',{}).get('next_cursor'),
                       'coverage_note':'Ticket statements need interpretation; no decision is inferred from a reminder.'}
     else:
@@ -114,6 +115,7 @@ async def recruitment(context, arguments):
                     left_out.append({'ticket_channel_id':channel.id})
                     continue
                 rows.append({'ticket_channel_id':channel.id,'name':channel.name,
+                             **(await ticket_applicant(context, channel) if ticket else {}),
                              'acceptance_decision':None,'finalized':None})
                 context.state.source_channels.add(channel.id)
         result = {'rows':rows, 'coverage_note':'Accessible recruitment tickets; opening a ticket is not acceptance.'}
@@ -150,6 +152,9 @@ async def recruitment(context, arguments):
             period_meaning='Recorded workflow events, not a reconstruction of all historical applicants or decisions.')
     if stage == 'pipeline':
         result['rows'] = group_pipeline(result['rows'], dated='resolved_period' in result)
+    if (stage == 'ticket_evidence' and arguments.get('member_ids') and result.get('applicant_member_id')
+            and result['applicant_member_id'] not in arguments['member_ids']):
+        return {'rows': [], 'stage': stage, 'member_selection_complete': True}
     result['rows'] = [row for row in result['rows'] if (
         not ticket or row.get('ticket_channel_id') == ticket) and (
         not arguments.get('member_ids') or row.get('applicant_member_id',row.get('member_id')) is None
@@ -157,25 +162,53 @@ async def recruitment(context, arguments):
     result.update(hidden_matches(context, (row['ticket_channel_id'] for row in left_out if (
         not ticket or row['ticket_channel_id'] == ticket) and (
         not arguments.get('member_ids') or row.get('applicant_member_id') in arguments['member_ids']))))
+    subjects = [result] if stage == 'ticket_evidence' else result['rows']
     result['unresolved_member_selection_rows'] = sum(
-        row.get('applicant_member_id',row.get('member_id')) is None for row in result['rows']) if arguments.get('member_ids') else 0
+        row.get('applicant_member_id',row.get('member_id')) is None for row in subjects) if arguments.get('member_ids') else 0
     result['member_selection_complete'] = not result['unresolved_member_selection_rows']
     if arguments.get('include_accounts'):
         from elbow_helper.agent.reads.identity_reads import member_accounts
-        ids = sorted({row.get('member_id') or row.get('applicant_member_id') for row in result['rows']
+        ids = sorted({row.get('member_id') or row.get('applicant_member_id') for row in subjects
                       if row.get('member_id') or row.get('applicant_member_id')})
         accounts = await member_accounts(context,{'member_ids':ids}) if ids else {'rows':[]}
         result['members'] = accounts.get('members', [])
-        for row in result['rows']:
+        for row in subjects:
             identifier = row.get('member_id') or row.get('applicant_member_id')
             row['accounts'] = [account for account in accounts.get('rows',[]) if identifier and account.get('member_id')==identifier]
         result['account_coverage'] = accounts.get('error') or accounts.get('coverage') or 'No resolved applicant IDs.'
     performance = arguments.get('performance')
     if performance:
-        result['performance_coverage'] = await performance_projection(context, result['rows'], performance)
+        result['performance_coverage'] = await performance_projection(context, subjects, performance)
     return {**result, 'stage':stage,
             'history_complete':False,
-            'workflow_meaning':'A trial-end follow-up records that the trial ended; it is not a later accept, decline or finalize decision.'}
+            'workflow_meaning':'A follow-up only tells you the trial ended. Check separately whether the applicant stayed, left or was finalized.'}
+
+
+async def ticket_applicant(context, channel, owners=None):
+    """Resolve a readable ticket from its registration or its original bot opener."""
+    if owners is None:
+        owners = await registered_applicants(context, (channel.id,))
+    if owners.get(channel.id):
+        return {'applicant_member_id': owners[channel.id], 'ownership_basis': 'registered_applicant_id'}
+    try:
+        first = [msg async for msg in channel.history(limit=1, oldest_first=True)]
+    except (discord.HTTPException, OSError):
+        first = []
+    if first and getattr(first[0].author, 'bot', False) and len(getattr(first[0], 'mentions', ())) == 1:
+        return {'applicant_member_id': first[0].mentions[0].id, 'ownership_basis': 'bot_opener_member_mention',
+                'source': first[0].jump_url}
+    return {'applicant_member_id': None, 'ownership_basis': 'unknown'}
+
+
+async def registered_applicants(context, channel_ids):
+    if context.recruitment_queries is not None and channel_ids:
+        try:
+            snapshot = await asyncio.to_thread(context.recruitment_queries.active_trial_snapshot,
+                                               ticket_channel_ids=channel_ids)
+            return {row.ticket_channel_id: row.applicant_member_id for row in snapshot.trials}
+        except (ValueError, OSError):
+            pass  # The opener can still establish ownership independently.
+    return {}
 
 
 async def requester_tickets(context, arguments):
@@ -204,28 +237,11 @@ async def requester_tickets(context, arguments):
             candidates.append(channel)
         elif str(channel.id) in context.state.scope_audit.private_candidates:
             private_available = True
-    owners, missing = {}, []
-    if context.recruitment_queries is not None and candidates:
-        try:
-            snapshot = await asyncio.to_thread(context.recruitment_queries.active_trial_snapshot,
-                ticket_channel_ids=tuple(channel.id for channel in candidates))
-            owners = {row.ticket_channel_id: row.applicant_member_id for row in snapshot.trials}
-        except (ValueError, OSError):
-            pass  # The opener can still establish ownership independently.
-    rows = []
+    owners = await registered_applicants(context, tuple(channel.id for channel in candidates))
+    rows, missing = [], []
     for channel in candidates:
-        owner = owners.get(channel.id)
-        basis, opener = 'registered_applicant_id', None
-        if owner is None:
-            try:
-                first = [msg async for msg in channel.history(limit=1, oldest_first=True)]
-            except (discord.HTTPException, OSError):
-                first = []
-            if first and getattr(first[0].author, 'bot', False):
-                mentions = getattr(first[0], 'mentions', ())
-                if len(mentions) == 1:
-                    owner, opener = mentions[0].id, first[0]
-                    basis = 'bot_opener_member_mention'
+        applicant = await ticket_applicant(context, channel, owners)
+        owner = applicant['applicant_member_id']
         if owner is None:
             missing.append({'ticket_channel_id': channel.id, 'cause': 'ownership_unknown'})
             continue
@@ -233,9 +249,7 @@ async def requester_tickets(context, arguments):
             continue
         context.state.source_channels.add(channel.id)
         rows.append({'ticket_channel_id': channel.id, 'name': channel.name,
-                     'applicant_member_id': owner, 'ownership_basis': basis,
-                     'source': opener.jump_url if opener else
-                         f'https://discord.com/channels/{context.guild.id}/{channel.id}',
+                     'source': f'https://discord.com/channels/{context.guild.id}/{channel.id}', **applicant,
                      'acceptance_decision': None, 'finalized': None})
     members = []
     if arguments.get('include_accounts') and rows:
@@ -423,8 +437,8 @@ TICKET = {'type':'integer','minimum':1}
 WINDOWED = [None, 'pipeline', 'tickets', 'active_trials', 'trial_followups', 'ticket_reminders', 'lifecycle']
 WORKFLOW_PERIOD = 'Choose a timezone-aware start before the workflow window ends.'
 RECRUITMENT_RULES = (
-    {'when': {'stage': ['ticket_evidence']}, 'needs_all': ['ticket_channel_id', 'after'],
-     'error': 'Which recruitment ticket and date window should I read?'},
+    {'when': {'stage': ['ticket_evidence']}, 'needs_all': ['ticket_channel_id'],
+     'error': 'Which recruitment ticket should I read?'},
     {'when': {'stage': ['acceptance_history', 'ticket_log']}, 'needs_all': ['after'],
      'error': 'Choose a dated recruitment history window.'},
     {'when': {'stage': WINDOWED}, 'with': ['before'], 'needs': ['after'], 'error': WORKFLOW_PERIOD},
@@ -440,7 +454,9 @@ TOOLS = (
          'With include_accounts: leagues, trophies, donations, career war stars.'},
      'before':{'type':'string','format':'date-time'},'source_cursor':{'type':'string','maxLength':200}}, recruitment,
      rules=RECRUITMENT_RULES,
-     usage_note='requester_tickets: requester-owned readable tickets, no staff access. Other stages require recruitment access. Destination scope applies.',
+     usage_note='requester_tickets: own readable tickets. Other stages require recruitment access. '
+                'For a ticket_channel_id, tickets identifies the applicant, ticket_evidence also reads messages. '
+                'include_accounts adds linked accounts. Use applicant_member_id or player_tag for further reads.',
      whole=True),
  family_tool('read_hibernation','Read active hibernation, Discord join dates and observed activity since its start.',
     {'member_ids':IDS,'include_activity':{'type':'boolean'},

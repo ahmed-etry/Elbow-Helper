@@ -10,6 +10,7 @@ from .signups import LEAGUE_MONTHS_ONLY, WAR_SELECTORS as ROSTER_WAR_SELECTORS, 
 from .wars import participation_totals, current_war, period, selected_wars, single_selection, war_participation
 from .war_attacks import war_attacks
 from .war_measures import clan_participation, participation_status
+from .projections import COHORT_REF
 
 __all__ = ['TOOLS', 'participation_totals', 'current_war', 'period', 'selected_wars', 'single_selection',
            'participation_status', 'clan_participation', 'cwl_results']
@@ -138,13 +139,13 @@ TOOLS = (
       'sort': {'type': 'string', 'enum': ['missed', 'miss_rate', 'attacks_used', 'attacks_expected']},
       'unit': {'type': 'string', 'enum': ['account', 'member']},
       'member_ids': IDS, 'account_tags': TAGS,
-      'cohort_ref':{'type':'string','minLength':1,'maxLength':32}}, war_participation, required=('war_type',),
+      'cohort_ref': COHORT_REF}, war_participation, required=('war_type',),
      rules=PARTICIPATION_RULES,
      usage_note=PARTICIPATION_PERIOD_NOTE, whole=True),
  family_tool('read_war_attacks', 'Read individual stored war attacks: map positions and Town Halls, stars, destruction and order.',
      {**SELECTION, 'war_type': {'type': 'string', 'enum': ['REG', 'CWL', 'both']},
       'member_ids': IDS, 'account_tags': TAGS,
-      'cohort_ref': {'type': 'string', 'minLength': 1, 'maxLength': 32}}, war_attacks, required=('war_type',),
+      'cohort_ref': COHORT_REF}, war_attacks, required=('war_type',),
      rules=ATTACK_RULES,
      usage_note='Select the period as for read_war_participation.', whole=True),
  family_tool('read_cwl_results', 'Read CWL signup/assigned rosters, season results, ASS (7-attack projection), bonus and clan leagues.',
@@ -153,8 +154,9 @@ TOOLS = (
       'history_limit': {'type': 'integer', 'minimum': 1, 'maximum': 12,
                         'description': 'Recent completed seasons for participation, performance, MEGA ASS or league. Counts seasons, not wars. Use alone without another period selector.'}, 'account_tags': TAGS,
       'sheet_by': {'type': 'string', 'enum': ['clan_code']},
-      'cohort_ref':{'type':'string','minLength':1,'maxLength':32}}, cwl_results, rules=CWL_RULES,
-     usage_note='No period: 3 ended seasons, +latest for account performance; participation latest; ASS/bonus: several clans, latest per clan; league current. history_limit: seasons; latest_completed: wars. Clan tabs: sheet_by=clan_code.',
+      'cohort_ref': COHORT_REF}, cwl_results, rules=CWL_RULES,
+     usage_note='signup_pool checks entered accounts, assigned_rosters checks placements. Filter either by league month with season. '
+                'No period: 3 ended seasons, +latest for account performance; participation latest; ASS/bonus: several clans, latest per clan; league current. history_limit: seasons; latest_completed: wars. Clan tabs: sheet_by=clan_code.',
      whole=True),
  family_tool('read_current_war', 'Read current war state and unused attacks for family clans.',
      {'clan_codes': CLANS_INPUT, 'account_tags': TAGS,

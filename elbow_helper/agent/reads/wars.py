@@ -4,7 +4,6 @@ import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
 import re
 import sqlite3
 from typing import Literal
@@ -297,13 +296,13 @@ async def war_participation(context, arguments):
 
 async def participation_totals(context, arguments, *, separate_seasons=False, family=False):
     if arguments.get('cohort_ref'):
-        from .projections import cohort_selection
+        from .projections import cohort_selection, cohort_subjects
         selected = await cohort_selection(context,arguments['cohort_ref'],'account_tags')
         if 'error' in selected:
             return selected
         arguments = {**arguments,**selected}
         if arguments.get('unit') == 'member':
-            snapshot = json.loads(context.state.reports[arguments['cohort_ref']].payload)['rows']
+            _, snapshot = cohort_subjects(context.state.reports[arguments['cohort_ref']])
             members = sorted({row.get('member_id') or row.get('applicant_member_id') for row in snapshot
                               if row.get('member_id') or row.get('applicant_member_id')})
             if members:
@@ -452,8 +451,8 @@ async def participation_totals(context, arguments, *, separate_seasons=False, fa
                     'unconfirmed_opportunities count only wars whose misses are not known yet, such as one still under way.',
                 'counting': 'Distinct members within each clan; unlinked accounts counted separately. A member appearing in several clans is counted in each, so clan counts cannot be summed as unique people.'},
             'ownership_basis': 'current account links; earlier owners unknown',
-            'interpretation': 'Participation describes selected account-war opportunities, not a member reliability verdict. '
-                'Account purpose and expected participation remain unknown unless established separately.',
+            'interpretation': 'These figures show what each account did in the wars checked. '
+                'Check why it was in the lineup and whether it was expected to attack before judging the player.',
             'ordering': measure + ' descending, expected descending, identity ascending'}
 
 

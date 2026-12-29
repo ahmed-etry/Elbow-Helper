@@ -169,6 +169,10 @@ RESULT_FIELDS['read_cwl_results']['rosters'] = [{**names('roster_id,name,clan_co
 RESULT_FIELDS['read_recruitment_pipeline']['rows'][0].update(
     war_participation=RESULT_FIELDS['read_war_participation']['rows'][0],
     attack_performance={'REG': PERFORMANCE, 'CWL': PERFORMANCE})
+RESULT_FIELDS['read_recruitment_pipeline'].update(
+    **names('applicant_member_id,ownership_basis,source'),
+    **{field: RESULT_FIELDS['read_recruitment_pipeline']['rows'][0][field]
+       for field in ('accounts', 'war_participation', 'attack_performance')})
 RESULT_FIELDS['read_promotion_cases']['rows'][0].update(review=names('ticket_channel_id,review_channel_id,text'),
                                                       review_status=None, war_participation=RESULT_FIELDS['read_war_participation']['rows'][0])
 RESULT_FIELDS['read_hibernation']['rows'][0]['accounts'][0].update(names(
