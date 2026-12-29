@@ -147,7 +147,7 @@ def _welcome(owner, kind, roles):
 
 def _opening(cog, owner, kind, pace, answers, roles):
     content, guidance = _welcome(owner, kind, roles)
-    title = None if kind == "join" else BUTTONS[kind][0]
+    title = "Clan Application" if kind == "join" else BUTTONS[kind][0]
     form = discord.Embed(title=title, description=guidance, color=DEFAULT_EMBED_COLOR_HEX)
     if kind == "join":
         answers = {PLAY_STYLE_FIELD: pace, **answers}

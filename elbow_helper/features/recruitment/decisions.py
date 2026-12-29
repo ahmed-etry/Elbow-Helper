@@ -191,19 +191,11 @@ class RecruitmentDecisionMixin:
         if not account_linked:
             account_link_line = f"Also, please link all of your accounts in <#{GET_STARTED_CHANNEL}>.\n"
 
-        if account_linked:
-            followup_question = "Once you've read them, what questions do you have about the rules or expectations?"
-        else:
-            followup_question = (
-                "Once you've read the rules and completed the setup above, what questions do you have about "
-                "the rules or expectations?"
-            )
         additional_notes_block = f"\n\n**Additional Notes:** {additional_notes}" if additional_notes else ""
         message = CHECKUP_TEMPLATE.format(
             user_mention=applicant.mention,
             server_rules=SERVER_RULES,
             account_link_line=account_link_line,
-            followup_question=followup_question,
             additional_notes=additional_notes_block,
         )
         if not isinstance(channel, discord.TextChannel):

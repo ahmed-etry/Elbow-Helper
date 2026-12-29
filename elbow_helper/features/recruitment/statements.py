@@ -36,15 +36,15 @@ CHECKUP_TEMPLATE = (
     "Hey {user_mention}\n\n"
     "Thanks for filling out the application!\n\n"
     "We'll start your application process here by chatting. Brown Elbow is a clan family made up of seven "
-    "primary clans and two utility clans that we break out during CWL.\n"
+    "primary clans and three utility clans.\n"
     "With so many people to manage, we try our best to make sure each applicant is properly vetted before "
     "placing them in a clan.\n"
     "One of our main goals is to make sure the Brown Elbow family stays a fun and competitive place for all "
     "members <:giga:1207390487284027502>\n\n"
     "Before we continue, please make sure you have read <#{server_rules}>.\n\n"
     "{account_link_line}"
-    "{followup_question}\n\n"
-    "After that, we'll have a few questions for you."
+    "Once you've read through the rules, **please let us know if everything's clear or if you have any questions.**\n\n"
+    "We'll then have a few questions of our own."
     "{additional_notes}"
 )
 
