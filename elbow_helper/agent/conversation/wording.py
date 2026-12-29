@@ -153,6 +153,7 @@ _LOOKUPS = {
     "read_event_schedule": "Checking the event schedule",
     "read_discord_audit_log": "Checking the audit log",
     "search_approved_knowledge": "Reading my notes",
+    "search_web": "Checking the web",
     "read_bot_command_help": "Reading command help",
     "search_bot_code": "Reading my code",
     "read_bot_code": "Reading my code",
