@@ -54,7 +54,9 @@ async def roster_cohort(context, arguments):
                    if activity['war_source_status'] == 'not_checked' else {})})
     rows.sort(key=lambda row: (row['member_id'] is None, row['member_id'] or 0,
                                row['accounts'][0].get('player_tag') or ''))
-    if arguments.get('sort'):
+    if arguments.get('sort') == 'lifetime_messages' and activity:
+        sort_posting_totals(rows)
+    elif arguments.get('sort'):
         rows.sort(key=lambda row: joined_order(row, 'joined_at', arguments['sort'] == 'newest_first'))
     return {'rows': rows, 'basis': 'clan_rosters',
             **({'configured_role_groups': list(PROFILE_ROLE_GROUPS)} if arguments.get('include_roles') else {}),
@@ -90,6 +92,13 @@ def activity_fields(rows):
                    last_active_day=row['discord_activity']['last_active_day'],
                    active_streak_days=row['discord_activity']['active_streak_days'],
                    lifetime_messages=row['discord_activity']['lifetime_messages'])
+
+
+def sort_posting_totals(rows):
+    """Rank the complete cohort before report pages are selected."""
+    rows.sort(key=lambda row: (row['lifetime_messages'] is None,
+                               -(row['lifetime_messages'] or 0),
+                               row['member_id'] is None, row['member_id'] or 0))
 
 
 def war_measures(observed, *, unavailable=False, not_checked=False):

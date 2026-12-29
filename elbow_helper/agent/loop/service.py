@@ -94,11 +94,12 @@ WEB_TOOL = AgentToolDefinition(
     }, "required": ["query"], "additionalProperties": False},
 )
 PAGE_TOOL = AgentToolDefinition(
-    "read_result_page", "Results over 16 KB come in pages; read_result_page(result_id, page). "
-    "A result with kept:false can't be reused by report_id; read its pages now through read_result_page.",
+    "read_result_page", "Read another page of this lookup. The next call's arguments are in "
+    "result_page.read_result_page. Pages are available only during this request. "
+    "A result with kept:false can't be reused by report_id.",
     {"type": "object", "properties": {
-        "result_id": {"type": "string"}, "page": {"type": "integer", "minimum": 1},
-    }, "required": ["result_id", "page"], "additionalProperties": False},
+        "lookup": {"type": "integer", "minimum": 1}, "page": {"type": "integer", "minimum": 1},
+    }, "required": ["lookup", "page"], "additionalProperties": False},
 )
 OFFER_TOOL = AgentToolDefinition(
     "offer_full_answer",
@@ -171,7 +172,7 @@ def _retained_output(raw):
     page = result.get("result_page")
     if not isinstance(page, dict) or not page.get("total_pages", 1) > 1:
         return raw
-    page["next_page"] = None
+    page.pop("read_result_page", None)
     page["content"] = "This page is included below. The other pages are no longer held."
     return _json(result)
 
@@ -763,9 +764,9 @@ class LoopRun:
 
     def _lookup_subject(self, call, arguments):
         if call.name == PAGE_TOOL.name and isinstance(arguments, dict):
-            result_id = arguments.get("result_id")
-            if isinstance(result_id, str) and result_id in self.pages:
-                original = self.calls[int(result_id) - self.page_base - 1]
+            result_id = arguments.get("lookup")
+            if type(result_id) is int and result_id in self.pages:
+                original = self.calls[result_id - self.page_base - 1]
                 return original["capability"], original["arguments"]
         return call.name, arguments
 
@@ -798,7 +799,7 @@ class LoopRun:
         entry = {"capability": call.name, "arguments": call.arguments, "call_id": call.call_id,
                  "source": "page" if call.name == PAGE_TOOL.name else "live"}
         self.calls.append(entry)
-        result_id = str(self.page_base + len(self.calls))
+        result_id = self.page_base + len(self.calls)
         lookups.append(entry)
         context.operator_debug.tool_calls.append(entry)
         try:
@@ -914,7 +915,7 @@ class LoopRun:
             issue = argument_issue({name: RegisteredAgentTool(PAGE_TOOL, self._page)}, name, arguments)
             if issue is not None:
                 return _argument_error(issue)
-            return self._page(arguments["result_id"], arguments["page"])
+            return self._page(arguments["lookup"], arguments["page"])
         if name == OFFER_TOOL.name:
             if not private_check_available(context):
                 return _json({"error": "unavailable_lookup"})
@@ -1020,4 +1021,4 @@ class LoopRun:
         if not 1 <= number <= len(pages):
             return _json({"error": "unavailable_result_page"})
         info, content = pages[number - 1]
-        return _json({"result_page": {"result_id": result_id, **info}, **content})
+        return _json({"result_page": info, **content})

@@ -205,7 +205,7 @@ def last_result_id(prior):
             continue
         try:
             page = json.loads(message["output"]).get("result_page")
-            last = max(last, int(page["result_id"]))
+            last = max(last, int(page.get("lookup", page.get("result_id"))))
         except (TypeError, ValueError, KeyError, AttributeError):
             continue
     return last

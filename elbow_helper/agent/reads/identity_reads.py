@@ -577,11 +577,13 @@ async def member_cohort(context, arguments):
         performance = await performance_projection(context, rows, arguments['performance'], **scope)
     activity = None
     if arguments.get('include_activity'):
-        from elbow_helper.agent.reads.cohort_activity import activity_projection, activity_fields
+        from elbow_helper.agent.reads.cohort_activity import activity_projection, activity_fields, sort_posting_totals
         activity = await activity_projection(context, rows, arguments)
         if 'error' in activity:
             return activity
         activity_fields(rows)
+        if arguments.get('sort') == 'lifetime_messages':
+            sort_posting_totals(rows)
     return {'rows': rows, 'basis': basis,
             **({'configured_role_groups': list(PROFILE_ROLE_GROUPS)} if arguments.get('include_roles') else {}),
             'coverage': coverage, 'member_count': sum(row['member_id'] is not None for row in rows),
@@ -649,7 +651,9 @@ COHORT_RULES = (
     {'when': {'basis': ['role_holders']}, 'with': ['clan_role'], 'needs_all': ['clan_codes'],
      'error': 'clan_role requires clan_codes.'},
     {'unless': ['include_activity'], 'forbids': ['after', 'before'],
-     'error': 'after and before require include_activity.'})
+     'error': 'after and before require include_activity.'},
+    {'when': {'sort': ['lifetime_messages']}, 'needs_all': ['include_activity'],
+     'error': 'Sorting by lifetime messages requires include_activity.'})
 
 TOOLS = (
  family_tool('read_member_accounts', 'Look up names on a chosen side, then join linked accounts and owners.',
@@ -707,10 +711,11 @@ TOOLS = (
       'joined_after': DATE, 'joined_before': DATE,
       'accepted_after': DATE, 'accepted_before': DATE,
       'include_accounts':{'type':'boolean'}, 'performance':PERFORMANCE, **ACCOUNT_FILTERS,
-      'sort': {'type': 'string', 'enum': ['oldest_first', 'newest_first']}}, member_cohort, required=('basis',),
+      'sort': {'type': 'string', 'enum': ['oldest_first', 'newest_first', 'lifetime_messages'],
+               'description': 'Sort by join or acceptance date, or by Discord lifetime messages descending with include_activity.'}}, member_cohort, required=('basis',),
      rules=COHORT_RULES,
      contract=CapabilityContract(retained_fields=('cohort_ref',)),
-     usage_note='selected: member_ids or read_member_accounts cohort_ref. include_activity reads Discord posting totals; after adds selected-account war activity.',
+     usage_note='selected: member_ids or read_member_accounts cohort_ref. include_activity reads Discord posting totals; sort=lifetime_messages ranks most messages first across the selection. after adds selected-account war activity.',
      whole=Whole(restore=lambda result: result.get('basis') in ('clan_rosters', 'role_holders', 'joined_discord', 'selected'),
                  finishes=lambda result: result.get('basis') in ('clan_rosters', 'role_holders', 'joined_discord'))),
 )

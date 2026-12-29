@@ -153,25 +153,85 @@ def _numbered_row(row, numbers):
             for key, value in row.items()}
 
 
-def row_pages(result, page_bytes, *, result_id=''):
+def _war_type_totals(facts, fields):
+    return {
+        kind: {"wars": len({fact["war_id"] for fact in facts if fact["type"] == kind}),
+               **{key: sum(fact[key] for fact in facts if fact["type"] == kind) for key in fields}}
+        for kind in sorted({fact["type"] for fact in facts})}
+
+
+def _participation_totals(result):
+    """Put the row totals ahead of the full war records without changing them."""
+    rows = result.get("rows")
+    if not isinstance(rows, list) or not rows:
+        return result
+    fields = ("attacks_used", "attacks_expected", "missed")
+    totals = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return result
+        summary = {key: row[key] for key in (
+            "member_id", "member_name", "player_tag", "player_name", "account_tags", "unit",
+            "season", "clan_code", *fields, "unconfirmed_opportunities", "observation_status",
+            "totals_complete", "participation_status") if key in row}
+        performance = row.get("attack_performance", {})
+        summary.update({key: performance[key] for key in (
+            "wars", "stars", "stars_measured", "triples", "measurement_status") if key in performance})
+        facts = row.get("account_wars")
+        # A type split is valid only when the saved facts account for every
+        # distinct war and reproduce the confirmed figures on the row.
+        if (row.get("totals_complete") is True and isinstance(facts, list) and facts
+                and all(isinstance(fact, dict) and isinstance(fact.get("type"), str)
+                        and fact.get("war_id") is not None
+                        and all(type(fact.get(key)) is int for key in fields)
+                        for fact in facts)
+                and len({fact["war_id"] for fact in facts}) == summary.get("wars")
+                and all(sum(fact[key] for fact in facts) == row.get(key) for key in fields)):
+            if len({fact["type"] for fact in facts}) > 1:
+                summary["by_war_type"] = _war_type_totals(facts, fields)
+            if row.get("unit") == "member" and all(
+                    isinstance(fact.get("player_tag"), str)
+                    and fact["player_tag"] in row.get("account_tags", []) for fact in facts):
+                by_account = defaultdict(list)
+                for fact in facts:
+                    by_account[fact["player_tag"]].append(fact)
+                summary["by_account"] = [
+                    {"player_tag": tag, "player_name": records[0].get("player_name"),
+                     "wars": len({fact["war_id"] for fact in records}),
+                     **{key: sum(fact[key] for fact in records) for key in fields},
+                     "by_war_type": _war_type_totals(records, fields)}
+                    for tag, records in sorted(by_account.items())]
+        totals.append(summary)
+    return {"account_totals": totals, **result}
+
+
+def row_pages(result, page_bytes, *, result_id):
     """Page details once, then every list by whole items, including wire metadata."""
     if _size(result) <= page_bytes:
         return [(None, result)]
+    if result.get('family') == 'read_war_participation':
+        result = _participation_totals(result)
+    elif (result.get('family') == 'read_member_cohort'
+          and result.get('selection', {}).get('sort') == 'lifetime_messages' and result.get('rows')):
+        result = {**result, 'posting_totals': [
+            {key: row.get(key) for key in ('member_id', 'member_name', 'lifetime_messages')}
+            for row in result['rows']]}
     lists = [key for key, value in result.items() if isinstance(value, list) and value]
-    lists.sort(key=lambda key: (key != 'rows', -_size(result[key])))
+    priority = {'account_totals': 0, 'posting_totals': 0, 'rows': 1}
+    lists.sort(key=lambda key: (priority.get(key, 2), -_size(result[key])))
     details = {key: value for key, value in result.items() if key not in lists}
     # Every page contains at least one field or list item. This upper bound
     # reserves enough digits for the final page count before grouping items.
     maximum = len(details) + sum(len(result[key]) for key in lists)
 
     def info(number, total, label):
-        more = number < total
-        return {'page': number, 'total_pages': total, 'next_page': number + 1 if more else None,
-                'items': label, 'content': 'This page is included below' + ('; use next_page to continue.' if more else '.')}
+        page = {'lookup': result_id, 'page': number, 'total_pages': total, 'items': label}
+        if number < total:
+            page['read_result_page'] = {'lookup': result_id, 'page': number + 1}
+        return page
 
     def size(content, label):
-        return _size({'result_page': {'result_id': result_id,
-                      **info(maximum - 1, maximum, label)}, **content})
+        return _size({'result_page': info(maximum - 1, maximum, label), **content})
 
     # Each list keeps its own order, but can fill gaps left by earlier lists.
     # In particular a whole oversized row must not strand the other lists on
