@@ -11,8 +11,9 @@ from elbow_helper.agent.engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview, PreparedAction
 from elbow_helper.agent.actions.outcomes import ActionOutcome
+from elbow_helper.agent.actions.runner import ActionPreconditionChanged
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
-from elbow_helper.agent.conversation.wording import ACTION_RAFFLE_BUY_LINE, ACTION_RAFFLE_BUY_BALANCE, ACTION_RAFFLE_BUY_LABEL
+from elbow_helper.agent.conversation.wording import ACTION_RAFFLE_BUY_LINE, ACTION_RAFFLE_BUY_BALANCE, ACTION_RAFFLE_BUY_LABEL, ACTION_UNDO_CHANGED
 
 
 def raffle_purchase_tools() -> tuple[RegisteredAgentTool, ...]:
@@ -44,18 +45,22 @@ async def prepare_raffle_purchase(context: AgentRequestContext,
         ACTION_RAFFLE_BUY_BALANCE.format(new=balance, coin_word="coin" if balance == 1 else "coins"),
     )
 
-    async def recheck() -> str | None:
-        live = await workflow.raffle_purchase_state(context.member.id)
+    def check(live) -> str | None:
         if live["month_key"] != before["month_key"]:
             return "The raffle month rolled over."
         if live["cost"] != cost:
             return "The raffle ticket price changed."
+        if live["balance"] != before["balance"]:
+            return ACTION_UNDO_CHANGED
         return live["issue"]
 
+    async def recheck() -> str | None:
+        return check(await workflow.raffle_purchase_state(context.member.id))
+
     async def run() -> ActionOutcome:
-        ok, message = await workflow.buy_raffle_ticket(context.member.id)
+        ok, message = await workflow.buy_raffle_ticket(context.member.id, check=check)
         if not ok:
-            raise ActionRefused(message)
+            raise ActionPreconditionChanged(message)
         after = await workflow.raffle_purchase_state(context.member.id)
         return ActionOutcome("complete", "private", text=(
             f"Bought this month's raffle ticket for {context.member.mention} for {cost} {coin_word}."),

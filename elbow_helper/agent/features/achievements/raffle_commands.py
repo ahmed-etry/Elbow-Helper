@@ -10,7 +10,8 @@ from elbow_helper.features.help.discovery import ParameterInfo
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview, PreparedAction
 from elbow_helper.agent.conversation.wording import ACTION_RAFFLE_PRIZE_LABEL, ACTION_RAFFLE_PRIZE_UNDO_LABEL, ACTION_RAFFLE_PRIZE_VALUE, ACTION_RAFFLE_WINNERS_VALUE, ACTION_UNDO_CHANGED, ACTION_RAFFLE_CLEAR_LINE, ACTION_RAFFLE_CLEAR_TICKETS_LINE, ACTION_RAFFLE_CLEAR_WINNER, ACTION_RAFFLE_CLEAR_TICKET, ACTION_RAFFLE_CLEAR_NONE, ACTION_RAFFLE_CLEAR_LABEL, ACTION_RAFFLE_DRAW_ELIGIBLE, ACTION_RAFFLE_DRAW_OLD, ACTION_RAFFLE_DRAW_PRIOR, ACTION_RAFFLE_DRAW_COLLECT, ACTION_RAFFLE_DRAW_HISTORY, ACTION_RAFFLE_DRAW_LABEL, ACTION_RAFFLE_REROLL_LABEL, ACTION_RAFFLE_WINNER_ONE, ACTION_RAFFLE_WINNER_MANY, ACTION_RAFFLE_NO_PRIZE
 from elbow_helper.agent.actions.outcomes import ActionOutcome
-from elbow_helper.agent.commands.registry import CommandAdapter
+from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
+from elbow_helper.agent.actions.runner import ActionPreconditionChanged
 from elbow_helper.agent.features.achievements.commands import achievement_workflow
 
 
@@ -87,7 +88,7 @@ def _draw_month(workflow: Any, values: Mapping[str, Any], *, reroll: bool) -> in
 
 
 async def _prepare_draw(context: Any, values: Mapping[str, Any], *,
-                        reroll: bool) -> ChangePreview:
+                        reroll: bool) -> PreparedCommandChange:
     workflow, channel, state = await _draw_state(context, values, reroll=reroll)
     count = state["winners_count"]
     winner_word = ACTION_RAFFLE_WINNER_ONE if count == 1 else ACTION_RAFFLE_WINNER_MANY
@@ -109,54 +110,71 @@ async def _prepare_draw(context: Any, values: Mapping[str, Any], *,
     if not reroll:
         lines.append(ACTION_RAFFLE_DRAW_COLLECT.format(contact=RAFFLE_COLLECTION_CONTACT))
 
-    async def recheck() -> str | None:
-        current, _ = await _draw_target(context, values)
-        month_key = _draw_month(current, values, reroll=reroll)
-        if month_key != state["month_key"]:
+    def check(live) -> str | None:
+        if reroll and live["month_key"] != state["month_key"]:
             return "The raffle month rolled over."
-        live = await current.raffle_draw_state(context.guild.id, month_key)
+        if not reroll and not values.get("month") and live["current_month_key"] != state["month_key"]:
+            return "The raffle month rolled over."
         if live["reward"] != state["reward"]:
             return "The raffle prize changed."
         if live["winners_count"] != state["winners_count"]:
             return "The number of winners to draw changed."
         if live["active_winners"] != state["active_winners"]:
             return "The active raffle winners changed."
-        return current.raffle_draw_issue(live, reroll=reroll)
+        if live["winners"] != state["winners"] or set(live["eligible"]) != set(state["eligible"]):
+            return ACTION_UNDO_CHANGED
+        return workflow.raffle_draw_issue(live, reroll=reroll)
 
-    return ChangePreview(
-        tuple(lines), recheck,
-        summary=(ACTION_RAFFLE_REROLL_LABEL if reroll else ACTION_RAFFLE_DRAW_LABEL),
-        count=count, before={"raffle_state": state},
+    async def recheck() -> str | None:
+        current, _ = await _draw_target(context, values)
+        month_key = _draw_month(current, values, reroll=reroll)
+        if month_key != state["month_key"]:
+            return "The raffle month rolled over."
+        return check(await current.raffle_draw_state(context.guild.id, month_key))
+
+    async def run() -> ActionOutcome:
+        return await _run_draw(context, values, reroll=reroll, expected=state, check=check)
+
+    return PreparedCommandChange(
+        ChangePreview(tuple(lines), recheck,
+                      summary=(ACTION_RAFFLE_REROLL_LABEL if reroll else ACTION_RAFFLE_DRAW_LABEL),
+                      count=count, before={"raffle_state": state}), run,
     )
 
 
 async def prepare_raffle_draw(context: Any,
-                              values: Mapping[str, Any]) -> ChangePreview:
+                              values: Mapping[str, Any]) -> PreparedCommandChange:
     return await _prepare_draw(context, values, reroll=False)
 
 
 async def prepare_raffle_reroll(context: Any,
-                                values: Mapping[str, Any]) -> ChangePreview:
+                                values: Mapping[str, Any]) -> PreparedCommandChange:
     return await _prepare_draw(context, values, reroll=True)
 
 
 async def _run_draw(context: Any, values: Mapping[str, Any], *,
-                    reroll: bool) -> ActionOutcome:
-    workflow, channel, state = await _draw_state(context, values, reroll=reroll)
+                    reroll: bool, expected=None, check=None) -> ActionOutcome:
+    if expected is None:
+        workflow, channel, state = await _draw_state(context, values, reroll=reroll)
+    else:
+        workflow, channel = await _draw_target(context, values)
+        state = expected
     mentions = discord.AllowedMentions(users=True, roles=False, everyone=False)
     if reroll:
         async def post(embed):
             return await channel.send(embed=embed, allowed_mentions=mentions)
 
-        ok, _result = await workflow.reroll_raffle_winners(context.guild.id, post)
+        ok, _result = await workflow.reroll_raffle_winners(context.guild.id, post, check=check)
     else:
         async def post(content):
             return await channel.send(content, allowed_mentions=mentions)
 
         ok, _result = await workflow.draw_raffle_winners(
-            context.guild.id, state["month_key"], post,
+            context.guild.id, state["month_key"], post, expected=expected, check=check,
         )
     if not ok:
+        if check is not None:
+            raise ActionPreconditionChanged(_result)
         return ActionOutcome.unavailable()
     after = await workflow.raffle_draw_state(context.guild.id, state["month_key"])
     if (not after["active_winners"] or

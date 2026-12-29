@@ -104,15 +104,16 @@ class AchievementRaffleMixin:
                 eligible.append(user_id)
         return tickets, eligible
 
-    async def draw_raffle_winners(self, guild_id: int, month_key: int, post):
+    async def draw_raffle_winners(self, guild_id: int, month_key: int, post, *, expected=None, check=None):
         ok, winners, info = await self._retry_db_operation(
-            self._draw_raffle_internal, guild_id, month_key,
+            self._draw_raffle_internal, guild_id, month_key, check,
         )
         if not ok:
             return False, info
         before = info
         winner_mentions = ", ".join(f"<@{uid}>" for uid in winners)
-        reward = await self._retry_db_operation(self._get_meta, f"reward_{month_key}")
+        reward = (expected["reward"] if expected is not None else
+                  await self._retry_db_operation(self._get_meta, f"reward_{month_key}"))
         reward_text = reward.strip() if isinstance(reward, str) and reward.strip() else "Prize not set"
         announcement = (
             f"Congratulations, {winner_mentions}! You won this month's raffle prize: **{reward_text}**. "
@@ -127,10 +128,10 @@ class AchievementRaffleMixin:
         await self.update_raffle_hub_message()
         return True, announcement
 
-    async def reroll_raffle_winners(self, guild_id: int, post):
+    async def reroll_raffle_winners(self, guild_id: int, post, *, check=None):
         month_key = self._month_key()
         ok, winners, info = await self._retry_db_operation(
-            self._raffle_reroll_internal, guild_id,
+            self._raffle_reroll_internal, guild_id, check,
         )
         if not ok:
             return False, info
@@ -543,14 +544,19 @@ class AchievementRaffleMixin:
                 "balance": balance, "has_ticket": last_ticket_month == month_key,
                 "issue": issue}
 
-    async def buy_raffle_ticket(self, user_id: int):
+    async def buy_raffle_ticket(self, user_id: int, *, check=None):
         """Purchase a ticket for the panel and agent."""
-        ok, message = await self._retry_db_operation(self._buy_ticket_internal, user_id)
+        ok, message = await self._retry_db_operation(self._buy_ticket_internal, user_id, check)
         if ok:
             await self.update_raffle_hub_message()
         return ok, message
 
-    async def _buy_ticket_internal(self, cursor, user_id: int):
+    async def _buy_ticket_internal(self, cursor, user_id: int, check=None):
+        if check is not None:
+            cursor.execute("BEGIN IMMEDIATE")
+            reason = check(await self._raffle_purchase_state_internal(cursor, user_id))
+            if reason:
+                return False, reason
         await self._ensure_coin_row(cursor, user_id)
         month_key = self._month_key()
         is_open, status_msg = await self._raffle_is_open_internal(cursor, month_key)
@@ -587,10 +593,13 @@ class AchievementRaffleMixin:
         ''', (user_id, 'ticket_grant', reason, None, int(datetime.now(timezone.utc).timestamp())))
         return True, "Ticket granted for this month."
 
-    async def _raffle_reroll_internal(self, cursor, guild_id: int):
+    async def _raffle_reroll_internal(self, cursor, guild_id: int, check=None):
+        if check is not None:
+            cursor.execute("BEGIN IMMEDIATE")
         month_key = self._month_key()
         state = await self._raffle_draw_state_internal(cursor, guild_id, month_key)
-        issue = self.raffle_draw_issue(state, reroll=True)
+        issue = check(state) if check is not None else None
+        issue = issue or self.raffle_draw_issue(state, reroll=True)
         if issue:
             return False, None, issue
         eligible = state["eligible"]
@@ -677,13 +686,16 @@ class AchievementRaffleMixin:
         return cursor.fetchall(), reward, winners_raw
 
 
-    async def _draw_raffle_internal(self, cursor, guild_id: int, month_key: Optional[int] = None):
+    async def _draw_raffle_internal(self, cursor, guild_id: int, month_key: Optional[int] = None, check=None):
+        if check is not None:
+            cursor.execute("BEGIN IMMEDIATE")
         current_month_key = self._month_key()
         target_month_key = month_key if month_key is not None else current_month_key
         state = await self._raffle_draw_state_internal(
             cursor, guild_id, target_month_key,
         )
-        issue = self.raffle_draw_issue(state)
+        issue = check(state) if check is not None else None
+        issue = issue or self.raffle_draw_issue(state)
         if issue:
             return False, None, issue
         eligible = state["eligible"]
