@@ -294,13 +294,13 @@ class ElbowHelperBot(commands.Bot):
             f"Connected as: {self.user}",
         ]
 
-        await update_bot_avatar(self, self.paths)
-        await self.change_presence(
-            activity=discord.CustomActivity(name="Tag me if you need something")
-        )
-
         boot_elapsed_seconds = time.perf_counter() - self._boot_started_at
         boot_lines.append(f"Slash commands synced: {self.synced_command_count}")
         boot_lines.append(f"Ready. Boot time: {boot_elapsed_seconds:.2f}s")
         log_box(LOGGER, boot_lines)
+        # Claim this ready event before yielding. Visual updates must not block collectors or backups.
         self.boot_complete.set()
+        await update_bot_avatar(self, self.paths)
+        await self.change_presence(
+            activity=discord.CustomActivity(name="Tag me if you need something")
+        )
