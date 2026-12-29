@@ -11,7 +11,7 @@ from elbow_helper.configuration.channels import (
 )
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import LEAD, RECRUITERS
-from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX, DEFAULT_THUMBNAIL_URL
+from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
 from elbow_helper.infrastructure.discord.interactions import deny, fail, warn
 
@@ -22,7 +22,7 @@ LOGGER = logging.getLogger(__name__)
 
 PANELS = {
     GET_STARTED_CHANNEL: ("join", "question"),
-    PORTAL_ROOM: ("question", LEADERSHIP, *PROMOTION_TICKET_TYPES, CWL),
+    PORTAL_ROOM: (LEADERSHIP, CWL, "question", *PROMOTION_TICKET_TYPES),
     SPECIALISATIONS_CHANNEL: (
         "orator", "host", "recruiter", "diplomat", "oracle", "examiner", "clan_mom", "coach", "general",
     ),
@@ -69,6 +69,7 @@ JOIN_HINTS = (
 
 PATHS = {
     "BE Competitive": (
+        "<:giga:1207390487284027502> BE Competitive",
         "You're already a strong attacker for your Town Hall and enjoy playing alongside others who "
         "take wars seriously. You participate in most wars, put thought into your attacks and hold "
         "yourself to a higher standard.\n\n"
@@ -79,6 +80,7 @@ PATHS = {
         "their attacks reviewed and receiving constructive criticism."
     ),
     "BE Casual": (
+        "<:stonks:1209861452492709938> BE Casual / Developmental",
         "You’d rather play with less pressure on results. You don’t have to be a strong attacker to "
         "join, and we’re happy for you to improve at your own pace. That improvement still needs to "
         "happen, though. You could spend months upgrading your account and still be the same "
@@ -98,23 +100,33 @@ def _entry_embed(channel_id: int) -> discord.Embed:
         title = "Get set up in the server"
         description = "Ready to apply or have a question? Open a ticket and we'll help you there."
     elif channel_id == PORTAL_ROOM:
-        title = "Access & Assistance"
-        description = "Select the option that fits your needs, and we’ll guide you from there."
+        title = "Member requests"
+        description = (
+            "Looking to move up to another clan, become an Elder or help run the family? "
+            "Open a ticket below. Got a question instead? We’re happy to help."
+        )
     else:
         title = "🦺 Internship Applications"
         description = "Click on the intern role that best aligns with your preferences if you're looking to help out!"
-    embed = discord.Embed(title=title, description=description, color=DEFAULT_EMBED_COLOR_HEX)
-    if channel_id == GET_STARTED_CHANNEL:
-        embed.set_thumbnail(url=DEFAULT_THUMBNAIL_URL)
-    return embed
+    return discord.Embed(title=title, description=description, color=DEFAULT_EMBED_COLOR_HEX)
 
 
 def _expectations_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="What we expect from everyone",
+        title="Step 1 of 2 · What we expect from everyone",
         description=(
+            "Before you apply, we'd like you to take a moment to read through what we expect from "
+            "our members. Our clans cater to different play styles, but some expectations are "
+            "shared across the family. On the next page, you'll choose between two groups based on "
+            "how you like to play. Your choice helps us find the right clan for you.\n\n"
             "Regardless of which clan you join, **we expect everyone in Brown Elbow to take the "
-            "initiative to improve as an attacker.**\n\n"
+            "initiative to improve as an attacker.**\n\u200b"
+        ),
+        color=DEFAULT_EMBED_COLOR_HEX,
+    )
+    embed.add_field(
+        name="⚔️ Improving your attacks",
+        value=(
             "You don't need to have everything figured out when you join. We've all had to learn at "
             "some point, and making mistakes is part of that.\n\n"
             "Say you've one-starred a base because your army went around the outside instead of "
@@ -128,12 +140,12 @@ def _expectations_embed() -> discord.Embed:
             "different bases.\n\n"
             "We have experienced attackers, coaches and detailed strategy guides available to you. "
             "Nobody expects you to magically know what you're doing. **What we do expect is that "
-            "you're willing to find out and put what you learn into practice.**"
+            "you're willing to find out and put what you learn into practice.**\n\u200b"
         ),
-        color=DEFAULT_EMBED_COLOR_HEX,
+        inline=False,
     )
     embed.add_field(
-        name="Life comes first",
+        name="<:pray:1209861423963045928> Life comes first",
         value=(
             "Many of us have jobs, studies, families and other commitments outside of Clash. That "
             "includes the people playing in our most competitive clans.\n\n"
@@ -146,26 +158,26 @@ def _expectations_embed() -> discord.Embed:
         ),
         inline=False,
     )
-    return embed.set_footer(text="1/2")
+    return embed
 
 
 def _pace_embed() -> discord.Embed:
-    embed = discord.Embed(title="Which sounds more like you?", color=DEFAULT_EMBED_COLOR_HEX)
-    for label, detail in PATHS.items():
-        name = "BE Casual / Developmental" if label == "BE Casual" else label
-        embed.add_field(name=name, value=detail, inline=False)
+    embed = discord.Embed(title="Step 2 of 2 · Which sounds more like you?", color=DEFAULT_EMBED_COLOR_HEX)
+    for heading, detail in PATHS.values():
+        embed.add_field(name=heading, value=detail + "\n\u200b", inline=False)
     embed.add_field(
-        name="Somewhere in between?",
+        name="<:myman:1266848709417766976> Somewhere in between?",
         value=(
             "You might be returning after a long break, still learning the game or working towards "
             "becoming a competitive player. Choose whichever best reflects how you'd like to play "
             "right now and tell us about your longer-term goals in your application.\n\n"
             "Your choice isn't permanent. There's room to move between clans as your account, "
-            "availability and performance change."
+            "availability and performance change.\n\n"
+            "Choose a group below to open the five application questions."
         ),
         inline=False,
     )
-    return embed.set_footer(text="2/2")
+    return embed
 
 
 def _can_apply(interaction: discord.Interaction, origin: int, kind: str) -> bool:
@@ -261,6 +273,7 @@ class PanelButton(discord.ui.Button):
             emoji = discord.utils.get(guild.emojis, name="BE") if guild else None
         super().__init__(
             label=label, emoji=emoji, custom_id=f"ticket_panel:{channel_id}:{kind}",
+            row=1 if channel_id == PORTAL_ROOM and kind in PROMOTION_TICKET_TYPES else None,
             style=discord.ButtonStyle.primary if kind == "join" else discord.ButtonStyle.secondary,
         )
         self.cog, self.origin, self.kind = cog, channel_id, kind
