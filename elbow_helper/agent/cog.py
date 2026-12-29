@@ -30,6 +30,7 @@ from elbow_helper.agent.conversation.identity import agent_identity, member_iden
 from .conversation.wording import FAILURE_MESSAGE, OUT_OF_CREDIT_MESSAGE
 from .engine.tool_call import AgentOutOfCreditError, AgentUnavailableError
 from .loop import LoopService
+from .loop.prior import resolve_reference
 from .discord_actions.gifs import GIF_CONTEXT_MESSAGES, channel_gif_history
 from .discord_actions.gif_library import channel_gif_urls, own_message_text
 from .discord_actions.reactions import channel_reaction_history, reaction_key
@@ -436,7 +437,7 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
             )
             from elbow_helper.agent.safety.disclosure import request_scope
             await request_scope(context)
-            referenced = await self._resolve_referenced_message(message)
+            referenced = await resolve_reference(message)
             context = replace(context, attachment_sources=tuple(
                 item for item in (message, referenced) if item is not None
             ))
@@ -625,31 +626,6 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
                 for target in targets
             )
         return "\n".join(line for line in lines if line).strip()
-
-    async def _resolve_referenced_message(
-        self,
-        message: discord.Message,
-    ) -> discord.Message | None:
-        reference = message.reference
-        if reference is None or reference.message_id is None:
-            return None
-        if (
-            reference.channel_id is not None
-            and reference.channel_id != message.channel.id
-        ):
-            return None
-        if isinstance(reference.resolved, discord.Message):
-            resolved = reference.resolved
-            if (
-                getattr(getattr(resolved, "guild", None), "id", None) == message.guild.id
-                and getattr(getattr(resolved, "channel", None), "id", None) == message.channel.id
-            ):
-                return resolved
-            return None
-        try:
-            return await message.channel.fetch_message(reference.message_id)
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            return None
 
 
 def _local_message_record(

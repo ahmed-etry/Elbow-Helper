@@ -67,7 +67,7 @@ def _ended_with_reply(output):
     return isinstance(result, dict) and ("sent" in result or "asked" in result)
 
 
-async def prior_messages(context, referenced, resolve_reference):
+async def prior_messages(context, referenced):
     await require_evidence_access(context)
     state = context.state
     authorized = state.authorized_history or ()

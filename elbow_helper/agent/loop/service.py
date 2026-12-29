@@ -59,7 +59,7 @@ from elbow_helper.agent.conversation.identity import guild_identity
 
 from .banter import GIF_NAME, Banter, banter_definition
 from .community_map import load_meanings
-from .prior import last_result_id, prior_messages, question_with_asker, resolve_reference
+from .prior import last_result_id, prior_messages, question_with_asker
 from .results import row_pages, shape
 from .progress import PROGRESS_SYSTEM, take_progress, with_progress
 from .structure import Server, Structure
@@ -652,7 +652,7 @@ class LoopRun:
     async def answer(self, question, context, standing_scope=""):
         referenced = next((item for item in context.attachment_sources
                            if item.id != context.source_message.id), None)
-        context, prior = await prior_messages(context, referenced, resolve_reference)
+        context, prior = await prior_messages(context, referenced)
         # Replayed outputs keep their result ids, so new ids start after them.
         self.page_base = last_result_id(prior)
         # A remembered instruction quotes a message from its channel.
