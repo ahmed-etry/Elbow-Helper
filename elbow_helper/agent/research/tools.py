@@ -10,7 +10,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import AgentAccessLost
-from elbow_helper.agent.safety.access import accessible_message_channel
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable
 from elbow_helper.agent.safety.access import require_evidence_access
 from ..reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
@@ -343,7 +343,7 @@ async def read_discord_research_job(
     if scope is None:
         return {"error": "That research job is not available in this conversation."}
     if await accessible_message_channel(context, scope.source_channel_id) is None:
-        return {"error": "The research source is no longer accessible.", "cause": "access_denied"}
+        return message_channel_unavailable(context, scope.source_channel_id)
     context.state.source_channels.add(scope.source_channel_id)
     await require_evidence_access(context)
     job = await asyncio.to_thread(
@@ -379,7 +379,7 @@ async def retain_discord_research_report(
     if scope is None:
         return {"error": "That research job is not available in this conversation."}
     if await accessible_message_channel(context, scope.source_channel_id) is None:
-        return {"error": "The research source is no longer accessible.", "cause": "access_denied"}
+        return message_channel_unavailable(context, scope.source_channel_id)
     context.state.source_channels.add(scope.source_channel_id)
     await require_evidence_access(context)
     job = await asyncio.to_thread(

@@ -10,7 +10,9 @@ from elbow_helper.features.help.discovery import discover_commands
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import ACCESS_ROLE_SETS, has_lookup_access, has_access_requirements, require_evidence_access
+from elbow_helper.agent.safety.access import (
+    ACCESS_ROLE_SETS, has_lookup_access, has_access_requirements, private_lookup_refusal, require_evidence_access,
+)
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 
 
@@ -121,7 +123,6 @@ async def read_bot_command_help(
         "next_offset": offset + limit if offset + limit < len(matches) else None,
         "source": "/help",
         "visibility": "role_and_destination_permitted",
-        **({'error': 'Matching command help is outside this destination scope.',
-            'cause': 'scope_refused', 'available_privately': True, 'selection_complete': False}
+        **({**private_lookup_refusal(), 'selection_complete': False}
            if scope_blocked and not entries else {}),
     }

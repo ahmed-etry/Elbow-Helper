@@ -11,7 +11,10 @@ from elbow_helper.agent.reads.snapshots import family_tool, IDS
 from elbow_helper.agent.reads.identity_reads import member_fields
 from elbow_helper.agent.reads.projections import PERFORMANCE, performance_projection
 from elbow_helper.agent.reads.workflow_events import workflow_events, event_order, group_pipeline
-from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel, hidden_matches, has_lookup_access, require_evidence_access, ACCESS_RECRUITMENT, ACCESS_PROMOTION
+from elbow_helper.agent.safety.access import (
+    ACCESS_RECRUITMENT, ACCESS_PROMOTION, accessible_message_channel, can_access_message_channel,
+    hidden_matches, has_lookup_access, message_channel_unavailable, require_evidence_access,
+)
 from elbow_helper.agent.features.hibernation.reads import read_active_hibernation
 from elbow_helper.agent.features.examination.promotion_route import read_promotion_review
 from elbow_helper.agent.features.member_lifecycle.reads import read_member_lifecycle
@@ -52,7 +55,7 @@ async def recruitment(context, arguments):
     if arguments.get('stage') == 'requester_tickets':
         return await requester_tickets(context, arguments)
     if not has_lookup_access(context, {ACCESS_RECRUITMENT}):
-        return {'error': 'This needs recruitment access.', 'cause': 'scope_refused',
+        return {'error': 'This needs recruitment access.', 'cause': 'access_denied',
                 'required_access': [ACCESS_RECRUITMENT]}
     context.state.required_access.add(ACCESS_RECRUITMENT)
     stage = arguments.get('stage', 'pipeline')
@@ -94,8 +97,10 @@ async def recruitment(context, arguments):
             return {'error': 'Which recruitment ticket should I read?', 'cause': 'invalid_arguments',
                     'missing_fields': ['ticket_channel_id']}
         channel = await accessible_message_channel(context, ticket)
+        if channel is None:
+            return message_channel_unavailable(context, ticket)
         if not is_application_ticket(context.bot, channel):
-            return {'error': 'That recruitment ticket is unavailable here.', 'cause': 'scope_refused'}
+            return {'error': 'That channel is not a recruitment application.', 'cause': 'invalid_arguments'}
         result = await read_discord_channel_history(context, {'channel_id':ticket,
             **{key: arguments[key] for key in ('after', 'before') if arguments.get(key)},
             **({'cursor':arguments['source_cursor']} if arguments.get('source_cursor') else {}), 'limit':100},
@@ -226,7 +231,7 @@ async def requester_tickets(context, arguments):
     never ownership evidence. The original bot opener is a structured source.
     """
     if arguments.get('member_ids') not in (None, [context.member.id]):
-        return {'error': 'That recruitment ticket is unavailable here.', 'cause': 'scope_refused'}
+        return {'error': "This lookup only covers the asker's own applications.", 'cause': 'invalid_arguments'}
     unsupported = [key for key in ('performance', 'after', 'before', 'source_cursor') if arguments.get(key)]
     if unsupported:
         return {'error': 'Requester tickets do not support performance, dates or source_cursor.',
@@ -303,7 +308,7 @@ async def active_trial_rows(context, ticket=None):
     continues to require channel access in the ticket_evidence stage.
     """
     if not has_lookup_access(context, {ACCESS_RECRUITMENT}):
-        return {'error': 'This needs recruitment access.', 'cause': 'scope_refused',
+        return {'error': 'This needs recruitment access.', 'cause': 'access_denied',
                 'required_access': [ACCESS_RECRUITMENT]}
     context.state.required_access.add(ACCESS_RECRUITMENT)
     if context.recruitment_queries is None:
@@ -413,7 +418,7 @@ async def hibernation(context, arguments):
 
 async def promotion(context, arguments):
     if not has_lookup_access(context, {ACCESS_PROMOTION}):
-        return {'error': 'This needs promotion access.', 'cause': 'scope_refused',
+        return {'error': 'This needs promotion access.', 'cause': 'access_denied',
                 'required_access': [ACCESS_PROMOTION]}
     context.state.required_access.add(ACCESS_PROMOTION)
     if context.examination_queries is None:

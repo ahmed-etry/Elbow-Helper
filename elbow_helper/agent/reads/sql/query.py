@@ -479,10 +479,11 @@ async def query_context(context, sql, params=None, max_rows=DEFAULT_QUERY_ROWS):
     if "required_access" in result:
         if CLOSED in result["required_access"]:
             return {"error": "That data is unavailable through SQL.", "cause": "access_denied"}
-        for level in result["required_access"]:
-            exclude_source(context, "dataset:" + level, "role_scope", relevant=has_reader_access_requirements(
-                context.guild, context.member.id, {level}))
-        if context.state.scope_audit.private_candidates:
+        required = frozenset(result["required_access"])
+        requester_allowed = bool(required) and has_reader_access_requirements(context.guild, context.member.id, required)
+        for level in required:
+            exclude_source(context, "dataset:" + level, "role_scope", relevant=requester_allowed)
+        if requester_allowed:
             result = {**result, "available_privately": True}
     # Decoder errors can name a value from a row, so their sources must survive
     # too and be checked again before any result leaves this handler.

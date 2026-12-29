@@ -12,7 +12,10 @@ from elbow_helper.configuration.roles import LEAD_PLUS
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
+from elbow_helper.agent.safety.access import (
+    accessible_message_channel, hidden_matches, message_channel_unavailable, private_lookup_refusal,
+    require_evidence_access,
+)
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.features.clan_reporting.report import MissingElderReport
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
@@ -100,7 +103,12 @@ async def read_missing_elder_accounts(
             omitted.append(clan_code)
         else:
             accessible.append(clan_code)
+    private = hidden_matches(context, (CLAN_LEADERSHIP_CHANNELS[code] for code in omitted))
     if not accessible:
+        if len(omitted) == 1:
+            return message_channel_unavailable(context, CLAN_LEADERSHIP_CHANNELS[omitted[0]])
+        if private:
+            return private_lookup_refusal()
         return {
             "error": "No selected clan leadership source is accessible.",
             "cause": "access_denied",
@@ -132,8 +140,7 @@ async def read_missing_elder_accounts(
             ),
         }
     try:
-        return {**_page(report, arguments, context.guild),
-                **hidden_matches(context, (CLAN_LEADERSHIP_CHANNELS[code] for code in omitted))}
+        return {**_page(report, arguments, context.guild), **private}
     except ValueError as error:
         context.state.reports.pop(report.report_id, None)
         return {"error": str(error)}

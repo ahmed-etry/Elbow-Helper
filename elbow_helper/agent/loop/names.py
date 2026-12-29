@@ -51,7 +51,7 @@ ASS_PROFILE_NAMES = {profile.key: profile.label for profile in ASS_PROFILES}
 ASS_MISSED_NAMES = {profile.missed_mode: f"{profile.label} missed-star adjustment" for profile in ASS_PROFILES}
 # Causes and status words; any other snake_case one reads as its words.
 PHRASES = {
-    "access_denied": "no access", "scope_refused": "not readable here", "needs_input": "needs more input",
+    "access_denied": "no access", "scope_refused": "not everyone here has access", "needs_input": "needs more input",
     "missing_setup": "not set up", "missing_history": "no stored history", "missing_report": "saved result not found",
     "report_unavailable": "saved result unavailable", "capacity": "too large",
     "sql_schema_error": "unknown table or column", "ownership_unknown": "owner unknown",

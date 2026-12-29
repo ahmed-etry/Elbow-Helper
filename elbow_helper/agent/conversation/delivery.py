@@ -228,8 +228,8 @@ class AgentDeliveryMixin:
                 await assert_answer_scope(context, context.state.preview_reply)
             log_scope(context)
             attachments = await publish_spreadsheet(context, attachments)
-            if private_check_offered(context):
-                response = "\n\n".join(filter(None, (response, AGENT_PRIVATE_OFFER)))
+            if private_check_offered(context) and not response.strip() and not attachments and not has_preview:
+                response = AGENT_PRIVATE_OFFER
         response = spreadsheet_response(response, attachments)
         if any(image_attachment(item) for item in attachments):
             response = ""

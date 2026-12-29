@@ -58,14 +58,21 @@ def read_context(context):
 def merge_reads(state, reads):
     """Keep evidence in call order, applying the conversation's report budget once."""
     previous = state.reports.copy()
+    audit = state.scope_audit
+    baseline = deepcopy(audit)
     for read in reads:
         state.source_channels.update(read.source_channels)
         state.source_access.update(read.source_access)
         state.required_access.update(read.required_access)
         state.help_requester_access.update(read.help_requester_access)
         state.knowledge_sources.update(read.knowledge_sources)
-        state.scope_audit.excluded.update(read.scope_audit.excluded)
-        state.scope_audit.private_candidates.update(read.scope_audit.private_candidates)
+        # An untouched copy must not restore a decision another lookup just cleared.
+        checked = read.scope_audit
+        for key in baseline.excluded.keys() - checked.excluded.keys():
+            audit.excluded.pop(key, None)
+        audit.excluded.update(checked.excluded.items() - baseline.excluded.items())
+        audit.private_candidates.difference_update(baseline.private_candidates - checked.private_candidates)
+        audit.private_candidates.update(checked.private_candidates - baseline.private_candidates)
         state.feedback_lookup_problem |= read.feedback_lookup_problem
         state.history_cursors.update(read.history_cursors)
         state.resolved_members.update(read.resolved_members)

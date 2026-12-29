@@ -9,7 +9,7 @@ from elbow_helper.configuration.channels import OVERSEEING_TERRACE
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.features.hibernation.report import HibernationReport
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
@@ -57,7 +57,7 @@ async def read_active_hibernation(
     if context.hibernation_queries is None:
         return {"error": "Hibernation status evidence is not available."}
     if await accessible_message_channel(context, OVERSEEING_TERRACE) is None:
-        return {"error": "Hibernation status evidence is not accessible from this conversation.", "cause": "access_denied"}
+        return message_channel_unavailable(context, OVERSEEING_TERRACE)
     try:
         snapshot = context.hibernation_queries.active_snapshot()
     except ValueError:

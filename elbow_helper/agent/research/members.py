@@ -13,7 +13,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
 from ..discord_actions.safety import can_ping_role
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.conversation.member_names import duplicate_names, identity_fields
 from elbow_helper.agent.engine.validation import invalid_arguments
@@ -84,7 +84,7 @@ async def read_discord_members(
         if not isinstance(report, HibernationReport) or report.guild_id != context.guild.id:
             return invalid_arguments("Read active hibernation to obtain a report for this conversation.", "hibernation_report_id")
         if await accessible_message_channel(context, report.source_channel_id) is None:
-            return {"error": "Hibernation status evidence is not accessible from this conversation.", "cause": "access_denied"}
+            return message_channel_unavailable(context, report.source_channel_id)
         context.state.source_channels.add(report.source_channel_id)
         # Select from the complete retained snapshot, never the visible page or role count.
         identifiers = [row.member_id for row in report.snapshot.records]

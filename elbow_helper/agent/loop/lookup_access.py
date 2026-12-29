@@ -40,10 +40,6 @@ async def disclosure_issue(
             "required_access": sorted(contract.required_access), "cause": "access_denied"})
     for channel_id in channels:
         if await accessible_message_channel(context, channel_id) is None:
-            result = message_channel_unavailable(context, channel_id)
-            result.setdefault("cause", "access_denied" if str(channel_id) in context.state.scope_audit.excluded
-                              else "unavailable")
-            result.setdefault("available_privately", False)
-            return result
+            return message_channel_unavailable(context, channel_id)
 
     return {}

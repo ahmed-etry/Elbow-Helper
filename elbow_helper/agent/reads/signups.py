@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.domain.cwl import league_month_from_signup
 from elbow_helper.features.rosters.config import CWL_SIGNUP_ROSTER_ID
-from elbow_helper.agent.safety.access import accessible_message_channel
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, private_lookup_refusal
 
 # Selectors that pick wars or dates; a roster cycle is one league month.
 WAR_SELECTORS = ('after', 'before', 'war_ids', 'latest_completed', 'history_limit')
@@ -65,6 +65,7 @@ async def cwl_rosters(context, arguments):
          and roster.role_id == CLAN_CWL_ROLE_IDS[roster.clan_code])
         and (pool or not arguments.get('clan_codes') or roster.clan_code in arguments['clan_codes'])]
     rows, rosters, missing = [], [], []
+    withheld = []
     for roster in selected:
         current = await context.roster_queries.snapshot(context.guild.id, roster.id)
         if current is None:
@@ -76,7 +77,8 @@ async def cwl_rosters(context, arguments):
                 posts.append({'channel_id': post.channel_id, 'message_id': post.message_id})
                 context.state.source_channels.add(post.channel_id)
         if not posts:
-            missing.append({'roster_id': roster.id, 'cause': 'scope_refused'})
+            withheld.extend(post.channel_id for post in current.posts)
+            missing.append({'roster_id': roster.id, 'cause': 'source_unavailable'})
             continue
         snapshots = [current]
         if seasons:
@@ -109,8 +111,11 @@ async def cwl_rosters(context, arguments):
                 'clan_code': member.clan_code if pool else roster.clan_code,
                 'signed_up_ts': member.signed_up_ts}
                 for member in snapshot.members)
+    private = hidden_matches(context, withheld)
     if not rosters and not any(item['cause'] == 'missing_history' for item in missing):
-        return {'error': 'No selected CWL roster is accessible here.', 'cause': 'scope_refused',
+        if private:
+            return private_lookup_refusal()
+        return {'error': 'No matching CWL roster could be verified.', 'cause': 'source_unavailable',
                 'missing_sources': missing}
     population = len(rows)
     rows = [row for row in rows if (
@@ -123,7 +128,7 @@ async def cwl_rosters(context, arguments):
         'metric': arguments['metric'], 'rosters': rosters,
         'roster_population': population, 'selected_population': selected_count,
         'unobserved_accounts': unobserved,
-        'missing_sources': missing, 'selection_complete': not missing,
+        'missing_sources': missing, 'selection_complete': not missing, **private,
         'coverage': ('Everyone signs up together. Members choose accounts. The clan shown beside each account '
                      'is the one last seen on its Clash profile. Check the announced rosters for placements.'
                      if pool else

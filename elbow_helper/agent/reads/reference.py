@@ -2,7 +2,7 @@
 from dataclasses import replace
 import discord
 from elbow_helper.agent.reads.snapshots import family_tool, Whole, IDS, DATE
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from ..files.attachment_tools import list_supported_attachments, import_text_attachment
 from ..files.attachments import attachment_metadata
 from ..conversation.replay import replay_answer
@@ -20,7 +20,7 @@ async def conversation_evidence(context, arguments):
                         'missing_fields': [key for key in ('channel_id', 'message_id') if not arguments.get(key)]}
             channel = await accessible_message_channel(context, arguments['channel_id'])
             if channel is None:
-                return {'error': 'That attachment source is unavailable here.', 'cause': 'scope_refused'}
+                return message_channel_unavailable(context, arguments['channel_id'])
             fetch = getattr(channel, 'fetch_message', None)
             if not callable(fetch):
                 return {'error': 'That attachment message cannot be read.', 'cause': 'source_unavailable'}
@@ -30,9 +30,10 @@ async def conversation_evidence(context, arguments):
                 return {'error': 'That attachment message cannot be read.', 'cause': 'source_unavailable'}
             if (message.id != arguments['message_id']
                     or getattr(getattr(message, 'guild', None), 'id', None) != context.guild.id
-                    or getattr(getattr(message, 'channel', None), 'id', None) != arguments['channel_id']
-                    or await accessible_message_channel(context, arguments['channel_id']) is None):
-                return {'error': 'That attachment source is unavailable here.', 'cause': 'scope_refused'}
+                    or getattr(getattr(message, 'channel', None), 'id', None) != arguments['channel_id']):
+                return {'error': 'That attachment message cannot be verified.', 'cause': 'source_unavailable'}
+            if await accessible_message_channel(context, arguments['channel_id']) is None:
+                return message_channel_unavailable(context, arguments['channel_id'])
             context.state.source_channels.add(channel.id)
             context = replace(context, attachment_sources=(message,))
         projection = arguments.get('projection', 'media')

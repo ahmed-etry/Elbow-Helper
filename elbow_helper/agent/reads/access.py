@@ -2,7 +2,9 @@
 
 import discord
 
-from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel
+from elbow_helper.agent.safety.access import (
+    accessible_message_channel, can_access_message_channel, message_channel_unavailable,
+)
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.reads.snapshots import IDS, family_tool
 
@@ -47,7 +49,7 @@ async def discord_access(context, arguments):
             'channel_ids', [context.source_message.channel.id]):
         channel = await accessible_message_channel(context, identifier)
         if channel is None:
-            return {'error': 'That channel is outside this destination scope.', 'cause': 'scope_refused'}
+            return message_channel_unavailable(context, identifier)
         if isinstance(channel, discord.Thread):
             return {'error': 'Choose a guild channel; thread access also depends on thread membership.',
                     'cause': 'invalid_arguments'}

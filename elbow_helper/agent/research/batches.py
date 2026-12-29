@@ -9,7 +9,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import AgentAccessLost
-from elbow_helper.agent.safety.access import accessible_message_channel
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable
 from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
 from .contracts import (
@@ -310,7 +310,7 @@ async def _load_scoped_jobs(
         scopes.append(scope)
     for scope in scopes:
         if await accessible_message_channel(context, scope.source_channel_id) is None:
-            return None, {"error": "A research source is no longer accessible.", "cause": "access_denied"}
+            return None, message_channel_unavailable(context, scope.source_channel_id)
         context.state.source_channels.add(scope.source_channel_id)
     await require_evidence_access(context)
     jobs = []

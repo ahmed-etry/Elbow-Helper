@@ -259,14 +259,30 @@ def _clear_channel_exclusion(context, channel_id):
     audit.private_candidates.discard(str(channel_id))
 
 
-def message_channel_unavailable(context, channel_id, *, error="That conversation is not available here."):
-    """Describe a destination-only refusal without returning excluded evidence."""
-    result = {"error": error}
+def private_lookup_refusal():
+    """The requester may check this source, but the whole audience may not."""
+    return {
+        "error": "The asker can check this privately. Some people here can't see the source.",
+        "cause": "scope_refused",
+        "available_privately": True,
+    }
+
+
+def message_channel_unavailable(context, channel_id):
+    """Describe the failed check without revealing the source or its contents."""
+    key = str(channel_id)
     audit = context.state.scope_audit
-    if (str(channel_id) in audit.private_candidates
-            and audit.excluded.get(str(channel_id)) in ("per_person", "role_scope")):
-        result.update(cause="access_denied", available_privately=True)
-    return result
+    reason = audit.excluded.get(key)
+    if key in audit.private_candidates and reason in ("per_person", "role_scope"):
+        return private_lookup_refusal()
+    if reason in ("requester", "role_scope"):
+        return {"error": "The asker doesn't have access to that conversation.",
+                "cause": "access_denied", "available_privately": False}
+    if reason == "bot":
+        return {"error": "The bot cannot read that conversation.",
+                "cause": "unavailable", "available_privately": False}
+    return {"error": "Couldn't verify that conversation or its access.",
+            "cause": "unavailable", "available_privately": False}
 
 
 def hidden_matches(context, channel_ids):
@@ -292,10 +308,15 @@ async def can_access_message_channel(
     bot_member = context.guild.me
     if member is None or bot_member is None:
         return False
+    from elbow_helper.agent.safety.disclosure import request_scope, source_access_levels, personal_source_allowed, exclude_source
     permissions = permissions_for(bot_member)
     if not (permissions.view_channel and permissions.read_message_history):
+        # Don't confirm a hidden source to someone who can't see it either.
+        if relevant and not isinstance(channel, discord.Thread):
+            personal = permissions_for(member)
+            if personal.view_channel and personal.read_message_history:
+                exclude_source(context, channel.id, "bot")
         return False
-    from elbow_helper.agent.safety.disclosure import request_scope, source_access_levels, personal_source_allowed, exclude_source
     scope = await request_scope(context)
     if channel.id == scope.destination_id:
         return True
@@ -332,6 +353,8 @@ async def can_access_message_channel(
         return False
     permissions = permissions_for(member)
     if not (permissions.view_channel and permissions.read_message_history):
+        if relevant:
+            exclude_source(context, channel.id, "requester")
         return False
     if (isinstance(channel, discord.Thread) and channel.is_private()
             and not getattr(permissions, "manage_threads", False)):

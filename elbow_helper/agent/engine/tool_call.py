@@ -16,7 +16,7 @@ from ..actions.discord_failure import DiscordFailure, discord_failure
 from elbow_helper.agent.conversation.wording import ACTION_UNAVAILABLE
 from elbow_helper.agent.safety.access import AgentAccessLost, LookupAccessDenied
 from elbow_helper.agent.safety.access import has_access_requirements, has_lookup_access, has_reader_access_requirements
-from elbow_helper.agent.safety.access import require_evidence_access
+from elbow_helper.agent.safety.access import private_lookup_refusal, require_evidence_access
 from .capability_contract import CapabilityBindError
 from .capability_contract import require_source_provenance
 from ..research.member_provenance import member_target_issue
@@ -26,7 +26,6 @@ from .lookup_health import lookup_problem
 LOGGER = logging.getLogger(__name__)
 # A lookup that raised or broke its own result contract: the cause is in the log, not the data.
 BOT_ERROR = "That lookup failed because of a bot error."
-CHANNEL_SCOPE_ERROR = "This data is hidden from this channel's audience. The asker can get it in a private answer."
 
 
 def channel_scope_refusal(context, payload):
@@ -36,10 +35,12 @@ def channel_scope_refusal(context, payload):
     is told to offer a private answer. Anything else keeps its payload.
     """
     required = frozenset(payload.get("required_access") or ())
-    if not required or not has_reader_access_requirements(context.guild, context.member.id, required):
+    if not required:
         return payload
+    if not has_reader_access_requirements(context.guild, context.member.id, required):
+        return {**payload, "cause": "access_denied", "available_privately": False}
     scoped = {key: value for key, value in payload.items() if key != "required_access"}
-    return {**scoped, "error": CHANNEL_SCOPE_ERROR, "cause": "scope_refused", "available_privately": True}
+    return {**scoped, **private_lookup_refusal()}
 
 
 class AgentUnavailableError(RuntimeError):
@@ -64,7 +65,6 @@ async def execute_tool(
     started_at = time.monotonic()
     outcome = "failed"
     result_characters = 0
-    private_before = set(context.state.scope_audit.private_candidates)
     failure_text = BOT_ERROR if action_class is ActionClass.READ else ACTION_UNAVAILABLE
     try:
         await require_evidence_access(context)
@@ -90,12 +90,10 @@ async def execute_tool(
             payload = await handler(context, arguments)
         if not isinstance(payload, Mapping):
             raise CapabilityBindError("The lookup did not return a structured result.")
-        refused_here = (context.state.scope_audit.private_candidates - private_before
-                        or any("access:" + level in context.state.scope_audit.private_candidates
-                               for level in payload.get("required_access", ())))
-        denied = payload.get('cause') in ('scope_refused', 'access_denied')
-        if refused_here and denied and "error" in payload:
-            payload = channel_scope_refusal(context, {**payload, "available_privately": True})
+        # A different source in the same lookup may have been private.
+        if (action_class is ActionClass.READ and "error" in payload and payload.get("required_access")
+                and payload.get("cause") in ("scope_refused", "access_denied")):
+            payload = channel_scope_refusal(context, payload)
         failed = "error" in payload or payload.get("flags", {}).get("status") == "failed"
         if not failed:
             context.state.required_access.update(required_access)
@@ -121,7 +119,7 @@ async def execute_tool(
         restore_tool_state(context, snapshot)
         return json.dumps(channel_scope_refusal(context, {
             "error": str(error), "required_access": sorted(error.requirements), "cause": "access_denied",
-            "available_privately": bool(context.state.scope_audit.private_candidates)}))
+            "available_privately": False}))
     except ActionRefused as error:
         outcome = "refused"
         restore_tool_state(context, snapshot)

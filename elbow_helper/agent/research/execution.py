@@ -10,7 +10,9 @@ import discord
 
 from elbow_helper.infrastructure.discord.message_search import DiscordMessageSearchError
 
-from elbow_helper.agent.safety.access import AgentAccessLost, accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import (
+    AgentAccessLost, accessible_message_channel, message_channel_unavailable, require_evidence_access,
+)
 from .repository import ResearchJobBusy, ResearchJobConflict
 from elbow_helper.agent.engine.models import AgentRequestContext
 from .history import read_discord_channel_history
@@ -34,7 +36,7 @@ async def advance_discord_research_job(
     if scope is None:
         return {"error": "That research job is not available in this conversation."}
     if await accessible_message_channel(context, scope.source_channel_id) is None:
-        return {"error": "The research source is no longer accessible.", "cause": "access_denied"}
+        return message_channel_unavailable(context, scope.source_channel_id)
     context.state.source_channels.add(scope.source_channel_id)
     await require_evidence_access(context)
     try:

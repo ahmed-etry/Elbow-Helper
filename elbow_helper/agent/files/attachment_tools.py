@@ -6,7 +6,7 @@ from uuid import uuid4
 from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from ..reports.base import ArtifactCapacityError, retain_report
 from .contracts import (
     AttachmentValidationError,
@@ -151,24 +151,30 @@ async def list_supported_attachments(
             "coverage": "Supported files on the request and its replied message."}
 
 
-async def import_csv_attachment(
-    context: AgentRequestContext, arguments: Mapping[str, Any],
-) -> Mapping[str, Any]:
+async def _attachment_source(context, attachment_id):
     await require_evidence_access(context)
     matches = [
         message for message in context.attachment_sources
-        if any(getattr(item, "id", None) == arguments["attachment_id"]
+        if any(getattr(item, "id", None) == attachment_id
                for item in getattr(message, "attachments", ()))
     ]
     if len(matches) != 1:
-        return {"error": "That attachment ID is missing or ambiguous in the authorized messages."}
+        return None, {"error": "That attachment ID is missing or ambiguous in the authorized messages."}
     source = matches[0]
-    if (
-        getattr(getattr(source, "guild", None), "id", None) != context.guild.id
-        or await accessible_message_channel(context, source.channel.id) is None
-    ):
-        return {"error": "That attachment source is no longer accessible.", "cause": "access_denied"}
+    if getattr(getattr(source, "guild", None), "id", None) != context.guild.id:
+        return None, {"error": "That attachment source is no longer accessible.", "cause": "access_denied"}
+    if await accessible_message_channel(context, source.channel.id) is None:
+        return None, message_channel_unavailable(context, source.channel.id)
     context.state.source_channels.add(source.channel.id)
+    return source, None
+
+
+async def import_csv_attachment(
+    context: AgentRequestContext, arguments: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    source, issue = await _attachment_source(context, arguments["attachment_id"])
+    if issue:
+        return issue
     try:
         report = await acquire_csv_attachment(
             source, arguments["attachment_id"], report_id=uuid4().hex,
@@ -200,21 +206,9 @@ async def read_csv_import(
 async def import_xlsx_attachment(
     context: AgentRequestContext, arguments: Mapping[str, Any],
 ) -> Mapping[str, Any]:
-    await require_evidence_access(context)
-    matches = [
-        message for message in context.attachment_sources
-        if any(getattr(item, "id", None) == arguments["attachment_id"]
-               for item in getattr(message, "attachments", ()))
-    ]
-    if len(matches) != 1:
-        return {"error": "That attachment ID is missing or ambiguous in the authorized messages."}
-    source = matches[0]
-    if (
-        getattr(getattr(source, "guild", None), "id", None) != context.guild.id
-        or await accessible_message_channel(context, source.channel.id) is None
-    ):
-        return {"error": "That attachment source is no longer accessible.", "cause": "access_denied"}
-    context.state.source_channels.add(source.channel.id)
+    source, issue = await _attachment_source(context, arguments["attachment_id"])
+    if issue:
+        return issue
     try:
         report = await acquire_xlsx_attachment(
             source, arguments["attachment_id"], report_id=uuid4().hex,
@@ -253,28 +247,9 @@ async def read_xlsx_import(
 async def import_text_attachment(
     context: AgentRequestContext, arguments: Mapping[str, Any],
 ) -> Mapping[str, Any]:
-    await require_evidence_access(context)
-    matches = [
-        message for message in context.attachment_sources
-        if any(
-            getattr(item, "id", None) == arguments["attachment_id"]
-            for item in getattr(message, "attachments", ())
-        )
-    ]
-    if len(matches) != 1:
-        return {
-            "error": (
-                "That attachment ID is missing or ambiguous in the authorized "
-                "messages."
-            )
-        }
-    source = matches[0]
-    if (
-        getattr(getattr(source, "guild", None), "id", None) != context.guild.id
-        or await accessible_message_channel(context, source.channel.id) is None
-    ):
-        return {"error": "That attachment source is no longer accessible.", "cause": "access_denied"}
-    context.state.source_channels.add(source.channel.id)
+    source, issue = await _attachment_source(context, arguments["attachment_id"])
+    if issue:
+        return issue
     try:
         report = await acquire_text_attachment(
             source, arguments["attachment_id"], report_id=uuid4().hex,

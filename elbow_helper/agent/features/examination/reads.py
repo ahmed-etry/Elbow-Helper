@@ -12,7 +12,7 @@ from elbow_helper.features.examination.queries import CASE_TYPES, WORKFLOW_STATU
 from elbow_helper.agent.engine.tool_factory import read_tools
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, require_evidence_access
+from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.features.examination.report import ExaminationCaseReport
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
@@ -84,11 +84,7 @@ async def read_accessible_examination_cases(
     if context.examination_queries is None:
         return {"error": "Examination case status is not available."}
     if await accessible_message_channel(context, EXAMINATION_ROOM) is None:
-        return {
-            "error": (
-                "Examination case status is not accessible from this conversation."
-            ), "cause": "access_denied",
-        }
+        return message_channel_unavailable(context, EXAMINATION_ROOM)
     selected_ticket_id = arguments.get("ticket_channel_id")
     if selected_ticket_id is not None and (
         type(selected_ticket_id) is not int or selected_ticket_id <= 0
@@ -115,7 +111,7 @@ async def read_accessible_examination_cases(
         ):
             accessible_ids.append(registration.ticket_channel_id)
     if selected_ticket_id is not None and not accessible_ids:
-        return {"error": "That examination case is not accessible.", "cause": "access_denied"}
+        return message_channel_unavailable(context, selected_ticket_id)
     try:
         snapshot = context.examination_queries.case_snapshot(
             ticket_channel_ids=tuple(accessible_ids),

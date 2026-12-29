@@ -11,7 +11,9 @@ from elbow_helper.features.recruitment.helpers import is_application_ticket
 from elbow_helper.agent.engine.tool_factory import read_tools
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
-from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, require_evidence_access
+from elbow_helper.agent.safety.access import (
+    accessible_message_channel, hidden_matches, message_channel_unavailable, require_evidence_access,
+)
 from elbow_helper.agent.reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.features.recruitment.report import RecruitmentTrialReport
@@ -86,10 +88,11 @@ async def read_active_recruitment_trials(
     selected_channel = None
     if selected_ticket_id is not None:
         selected_channel = await accessible_message_channel(context, selected_ticket_id)
-        if (selected_channel is None
-                or not is_application_ticket(context.bot, selected_channel)
+        if selected_channel is None:
+            return message_channel_unavailable(context, selected_ticket_id)
+        if (not is_application_ticket(context.bot, selected_channel)
                 or getattr(selected_channel, "type", None) != discord.ChannelType.text):
-            return {"error": "That recruitment trial is not accessible.", "cause": "access_denied"}
+            return {"error": "That channel is not a recruitment application.", "cause": "invalid_arguments"}
     try:
         registrations = tuple(
             row for row in context.recruitment_queries.active_trial_registrations()

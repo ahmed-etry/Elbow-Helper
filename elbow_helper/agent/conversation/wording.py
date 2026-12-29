@@ -921,6 +921,6 @@ ACTION_SCHEDULE_DESTINATION_LIMIT = (
 
 # Destination-scoped evidence and the optional requester-only check.
 AGENT_SCOPE_EMPTY = "The details for this aren't visible to everyone here."
-AGENT_PRIVATE_OFFER = "Some details aren't visible to everyone here. You can see the full answer privately."
+AGENT_PRIVATE_OFFER = "Not everyone here can see that."
 AGENT_PRIVATE_CHECK_BUTTON = "Show full answer"
 ACTION_POST_HERE_BUTTON = "Post here"
