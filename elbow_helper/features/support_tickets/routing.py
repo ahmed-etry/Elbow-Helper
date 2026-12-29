@@ -11,6 +11,7 @@ from elbow_helper.configuration.channels import SUPPORT_TICKET_CATEGORY
 from elbow_helper.infrastructure.discord.message_text import normalize_message
 
 from .config import SCAN_RETRY_COUNT, SCAN_RETRY_DELAY_SECONDS, STARTUP_SCAN_DELAY_SECONDS, TICKET_TYPES
+from .publishing import sync_panels
 
 LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +91,9 @@ class RoutingMixin:
 
     async def scan_existing_tickets(self):
         await self.bot.wait_until_ready()
+        await sync_panels(self)
+        await self.recover_ticket_closures()
+        await self.resume_panel_intake()
         try:
             for guild in self.bot.guilds:
                 category = discord.utils.get(guild.categories, id=SUPPORT_TICKET_CATEGORY)

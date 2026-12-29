@@ -1,4 +1,4 @@
-"""Ticket Tool intake and application record lifecycle."""
+"""Application intake and record lifecycle."""
 
 from __future__ import annotations
 
@@ -44,7 +44,17 @@ def facts_from_starter(message: discord.Message) -> Facts | None:
     return Facts(kinds[0], next(iter(users))) if len(kinds) == 1 else None
 
 
+def _active_application(rows: list[dict], facts: Facts) -> bool:
+    return any(row["stage"] not in DONE_STAGES
+               and Facts(row["kind"], row["applicant"]) == facts for row in rows)
+
+
 class ApplicationIntakeMixin:
+    async def native_guidance_issue(self, kind: str, applicant: discord.Member) -> bool:
+        """Caller holds the intake lock until the corresponding record is saved."""
+        return ((kind in CASE_KINDS and _already_in_role(kind, applicant))
+                or _active_application(await self.development.list(), Facts(kind, applicant.id)))
+
     async def start_ticket_guidance(self, starter: discord.Message) -> None:
         """Save a record for a new ticket opened by Ticket Tool."""
         facts, channel = facts_from_starter(starter), starter.channel
@@ -57,11 +67,9 @@ class ApplicationIntakeMixin:
             LOGGER.warning("Could not record a new ticket in #%s", channel.name, exc_info=True)
 
     async def _create(self, channel: discord.TextChannel, facts: Facts) -> dict | None:
-        for existing in await self.development.list():
-            if existing["key"] == str(channel.id) or (
-                existing["stage"] not in DONE_STAGES and Facts(existing["kind"], existing["applicant"]) == facts
-            ):
-                return None
+        rows = await self.development.list()
+        if any(row["key"] == str(channel.id) for row in rows) or _active_application(rows, facts):
+            return None
         stage = "open"
         if facts.kind in CASE_KINDS:
             try:

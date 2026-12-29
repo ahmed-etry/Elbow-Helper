@@ -1,0 +1,254 @@
+"""Open private tickets from the public panels and start the appropriate workflow."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import nullcontext
+from datetime import datetime, timezone
+
+import discord
+
+from elbow_helper.configuration.channels import (
+    EXAMINATION_TICKET_CATEGORY,
+    RECRUITMENT_TICKET_CATEGORY,
+    SUPPORT_TICKET_CATEGORY,
+)
+from elbow_helper.configuration.roles import (
+    CO_LEADER_ROLE_ID,
+    CORE,
+    CORE_LEADERSHIP_ROLE_ID,
+    EXAMINERS,
+    LEAD,
+    LEAD_PLUS,
+    MAIN_RECRUITER_ROLE_ID,
+    RECRUITERS,
+    RECRUITER_ROLE_ID,
+)
+from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
+from elbow_helper.data.events import finish_on_cancel
+from elbow_helper.features.recruitment.config import TICKET_BASE_PREFIX, TICKET_OPEN
+
+from .applications.access import CASE_KINDS
+from .applications.intake import Facts, facts_from_starter
+from .applications.roles import LEADERSHIP, TRACKS
+from .config import TICKET_TOOL_ID, TICKET_TYPES
+from .panels import BUTTONS, RecruitmentCloseView
+
+LOGGER = logging.getLogger(__name__)
+EXAMS = {"clan_promo", "elder_promo"}
+APPLICATIONS = CASE_KINDS | TRACKS.keys()
+
+
+def _destination(kind):
+    if kind == "join":
+        return "recruitment", RECRUITMENT_TICKET_CATEGORY, "Recruitment"
+    if kind in EXAMS:
+        return "examination", EXAMINATION_TICKET_CATEGORY, "Examination"
+    return "panel", SUPPORT_TICKET_CATEGORY, None
+
+
+def _teams(kind):
+    """Roles who can see the ticket, and the subset notified in the opener."""
+    if kind == "join":
+        return LEAD | RECRUITERS, (MAIN_RECRUITER_ROLE_ID, RECRUITER_ROLE_ID)
+    if kind in EXAMS:
+        return LEAD_PLUS | EXAMINERS, ()
+    if kind in TRACKS:
+        track = TRACKS[kind]
+        return LEAD | CORE | {track.full, track.main}, (track.full, track.main)
+    if kind == LEADERSHIP:
+        return LEAD | CORE, (CORE_LEADERSHIP_ROLE_ID, CO_LEADER_ROLE_ID)
+    if kind in CASE_KINDS:
+        return LEAD | CORE, (CO_LEADER_ROLE_ID,)
+    return LEAD, (CO_LEADER_ROLE_ID,)
+
+
+def _overwrites(guild, owner, kind):
+    staff, notify = _teams(kind)
+    overwrites = {
+        guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        guild.me: discord.PermissionOverwrite(
+            view_channel=True, send_messages=True, read_message_history=True,
+            embed_links=True, attach_files=True, manage_channels=True, manage_roles=True,
+        ),
+        owner: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+    }
+    for role_id in staff:
+        role = guild.get_role(role_id)
+        if role is None:
+            raise RuntimeError(f"Missing ticket role {role_id}")
+        overwrites[role] = discord.PermissionOverwrite(
+            view_channel=True, send_messages=True, read_message_history=True,
+        )
+    return overwrites, [guild.get_role(role_id) for role_id in notify]
+
+
+def _ticket_name(kind: str, owner: discord.Member) -> str:
+    if kind == "join":
+        return f"{TICKET_OPEN}{TICKET_BASE_PREFIX}{owner.name}"
+    key = "intern" if kind in TRACKS else "join_leadership" if kind == LEADERSHIP else kind
+    details = TICKET_TYPES[key]
+    return f"{details['emoji']}｜{details['short']}-{owner.name}"
+
+
+def _opening(cog, owner, kind, pace, answers, roles):
+    title = BUTTONS[kind][0]
+    contact = " ".join(role.mention for role in roles)
+    content = f"{owner.mention} {title}"
+    if contact:
+        content = f"{owner.mention} {contact} will help you here."
+    form = discord.Embed(color=DEFAULT_EMBED_COLOR_HEX)
+    if kind == "join":
+        form.add_field(name="Play style", value=pace, inline=False)
+    else:
+        form.title = title
+    for question, answer in answers.items():
+        form.add_field(name=question, value=answer, inline=False)
+    embeds = [form]
+    if kind == "join":
+        embeds.insert(0, discord.Embed(title=title, color=DEFAULT_EMBED_COLOR_HEX))
+    return {
+        "content": content,
+        "embeds": embeds,
+        "view": RecruitmentCloseView(cog) if kind == "join" else cog.build_close_view(),
+        "allowed_mentions": discord.AllowedMentions(users=[owner], roles=roles, everyone=False),
+    }
+
+
+async def _unregistered_ticket(category, owner, kind, registered):
+    """Cover existing Ticket Tool channels and an interrupted Discord create."""
+    for channel in category.text_channels:
+        if str(channel.id) in registered:
+            continue
+        if not channel.overwrites_for(owner).view_channel or not channel.permissions_for(owner).send_messages:
+            continue
+        if channel.topic == _topic(owner, kind):
+            return channel
+        async for message in channel.history(limit=1, oldest_first=True):
+            if message.author.id != TICKET_TOOL_ID or owner.id not in message.raw_mentions:
+                continue
+            if kind == "join":
+                return channel
+            if kind in APPLICATIONS:
+                facts = facts_from_starter(message)
+                if facts and facts.kind == kind:
+                    return channel
+            elif TICKET_TYPES[kind]["trigger"] in message.content.casefold():
+                return channel
+    return None
+
+
+def _topic(owner, kind):
+    return f"{BUTTONS[kind][0]} · {owner.mention}"
+
+
+class PanelIntakeMixin:
+    async def _existing_ticket(self, category, owner, kind):
+        for key, info in tuple(self.ticket_state.state.items()):
+            if (info.get("owner") != owner.id or info.get("kind") != kind
+                    or info.get("_status", "open") != "open"):
+                continue
+            channel = category.guild.get_channel(int(key))
+            if channel is None:
+                try:
+                    channel = await category.guild.fetch_channel(int(key))
+                except discord.NotFound:
+                    await self.ticket_state.channel_deleted(int(key))
+                    continue
+            return channel
+        return await _unregistered_ticket(category, owner, kind, self.ticket_state.state)
+
+    async def open_panel_ticket(self, interaction, kind, pace, answers):
+        guild, owner = interaction.guild, interaction.user
+        source, category_id, workflow_name = _destination(kind)
+        category = guild.get_channel(category_id)
+        workflow = self.bot.get_cog(workflow_name) if workflow_name else None
+        if not isinstance(category, discord.CategoryChannel) or (workflow_name and workflow is None):
+            await interaction.edit_original_response(content="I couldn’t open this ticket. Please contact leadership.")
+            return
+        lock = self._intake_locks.setdefault((owner.id, kind), asyncio.Lock())
+        async with lock, self._dev_lock if kind in APPLICATIONS else nullcontext():
+            existing = await self._existing_ticket(category, owner, kind)
+            if existing is not None:
+                text = (f"You already have a ticket open in {existing.mention}."
+                        if existing.permissions_for(owner).view_channel else "You already have a ticket open.")
+                await interaction.edit_original_response(content=text)
+                return
+            if kind in APPLICATIONS and await self.native_guidance_issue(kind, owner):
+                await interaction.edit_original_response(
+                    content="You already have this role or an application for it.",
+                )
+                return
+
+            channel, starter = await finish_on_cancel(
+                self._create_panel_ticket(category, owner, kind, source, pace, answers)
+            )
+            if kind in APPLICATIONS:
+                await self._start_panel_workflow(channel, starter, kind, owner.id)
+
+        try:
+            await interaction.edit_original_response(content=f"Your ticket is ready in {channel.mention}.")
+        except discord.HTTPException:
+            LOGGER.warning("Could not return the link to ticket %s", channel.id)
+        if workflow is not None:
+            await self._start_panel_workflow(channel, starter, kind, owner.id)
+
+    async def _create_panel_ticket(self, category, owner, kind, source, pace, answers):
+        guild = category.guild
+        overwrites, roles = _overwrites(guild, owner, kind)
+        opening = _opening(self, owner, kind, pace, answers, roles)
+        channel = await guild.create_text_channel(
+            _ticket_name(kind, owner), category=category, topic=_topic(owner, kind), overwrites=overwrites,
+        )
+        try:
+            saved = await self.ticket_state.register(channel.id, {
+                "owner": owner.id, "source": source, "kind": kind, "panel": BUTTONS[kind][0],
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "_intake_pending": kind in APPLICATIONS or source != "panel",
+            }, actor_id=owner.id, via="button")
+            if not saved:
+                raise RuntimeError("Ticket registration already exists")
+            starter = await channel.send(**opening)
+        except Exception:
+            try:
+                await self.ticket_state.delete_channel(channel, actor_id=owner.id)
+            except discord.HTTPException:
+                LOGGER.exception("Incomplete ticket %s could not be removed", channel.id)
+            raise
+        return channel, starter
+
+    async def _start_panel_workflow(self, channel, starter, kind, owner_id):
+        try:
+            if kind in APPLICATIONS:
+                if await self._row(str(channel.id)) is None:
+                    row = await self._create(channel, Facts(kind, owner_id))
+                    if row is None:
+                        LOGGER.warning("No application created for ticket %s", channel.id)
+                        return
+            else:
+                workflow = self.bot.get_cog(_destination(kind)[2])
+                if workflow is None:
+                    return
+                await workflow.start_native_ticket(channel, starter)
+            await self.ticket_state.finish_intake(channel.id)
+        except Exception:
+            # Keep the submitted answers and pending handoff if a workflow is unavailable.
+            LOGGER.exception("Could not start %s workflow for ticket %s", kind, channel.id)
+
+    async def resume_panel_intake(self):
+        for key, info in tuple(self.ticket_state.state.items()):
+            if not info.get("_intake_pending") or info.get("_status", "open") != "open":
+                continue
+            kind = info["kind"]
+            channel = self.bot.get_channel(int(key))
+            if channel is None or channel.category_id != _destination(kind)[1]:
+                continue
+            try:
+                async with self._dev_lock if kind in APPLICATIONS else nullcontext():
+                    async for message in channel.history(limit=10, oldest_first=True):
+                        if message.author.id == self.bot.user.id and message.embeds and info["owner"] in message.raw_mentions:
+                            await self._start_panel_workflow(channel, message, kind, info["owner"])
+                            break
+            except discord.HTTPException:
+                LOGGER.exception("Could not read the opener for ticket %s", channel.id)

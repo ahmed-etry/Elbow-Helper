@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 
 import discord
 from discord.ext import commands
@@ -12,13 +13,14 @@ from .applications import ApplicationsMixin
 from .applications.records import Development
 from .commands import SupportCommandMixin
 from .config import TICKET_TOOL_ID
+from .intake import PanelIntakeMixin
 from .queries import SupportTicketQueries
 from .routing import RoutingMixin
 from .state import TicketState
 from .views import SupportTicketCloseView, SupportTicketConfirmView
 
 
-class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, ApplicationsMixin):
+class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, ApplicationsMixin, PanelIntakeMixin):
     """Support ticket open/close flow and ticket rename automation."""
 
     def __init__(
@@ -34,6 +36,7 @@ class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, Applicatio
         self._scan_task = None
         self._dev_task = None
         self._dev_lock = asyncio.Lock()
+        self._intake_locks = weakref.WeakValueDictionary()
 
     async def cog_load(self):
         await self.ticket_state.startup()
