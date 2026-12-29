@@ -85,43 +85,7 @@ class PersistentEndTrialView(BaseTimeoutView):
         )
 
 
-class AcceptConfirmationView(BaseTimeoutView):
-    def __init__(
-        self,
-        cog: "Recruitment",
-        *,
-        payload: dict[str, Any],
-    ):
-        super().__init__(timeout=300)
-        self.cog = cog
-        self.payload = payload
-
-        confirm_button = discord.ui.Button(
-            label="Confirm",
-            style=discord.ButtonStyle.success,
-        )
-        confirm_button.callback = self._confirm
-        self.add_item(confirm_button)
-
-        cancel_button = discord.ui.Button(
-            label="Cancel",
-            style=discord.ButtonStyle.secondary,
-        )
-        cancel_button.callback = self._cancel
-        self.add_item(cancel_button)
-
-    async def _confirm(self, interaction: discord.Interaction) -> None:
-        if not any(role.id in (LEAD | RECRUITERS) for role in getattr(interaction.user, "roles", [])):
-            await deny(interaction)
-            return
-        await interaction.response.edit_message(view=None)
-        await self.cog.complete_accept_confirmation(interaction, self.payload)
-
-    async def _cancel(self, interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(content="Acceptance cancelled. No changes were made.", embed=None, view=None)
-
-
-class FinalizeConfirmationView(BaseTimeoutView):
+class _RecruitmentConfirmation(BaseTimeoutView):
     def __init__(self, cog: "Recruitment", *, payload: dict[str, Any]):
         super().__init__(timeout=300)
         self.cog = cog
@@ -141,15 +105,37 @@ class FinalizeConfirmationView(BaseTimeoutView):
         cancel_button.callback = self._cancel
         self.add_item(cancel_button)
 
-    async def _confirm(self, interaction: discord.Interaction) -> None:
-        if not any(role.id in (CORE | RECRUITERS) for role in getattr(interaction.user, "roles", [])):
+    async def _claim(self, interaction: discord.Interaction) -> bool:
+        # Discord can dispatch both clicks before the first button edit finishes.
+        if self.is_finished():
+            await interaction.response.defer()
+            return False
+        if not any(role.id in self.allowed_roles for role in getattr(interaction.user, "roles", [])):
             await deny(interaction)
-            return
-        # Stop first so a second click cannot run the finalize again.
+            return False
         self.stop()
-        await interaction.response.edit_message(view=None)
-        await self.cog.complete_finalize_confirmation(interaction, self.payload)
+        return True
 
     async def _cancel(self, interaction: discord.Interaction) -> None:
-        self.stop()
-        await interaction.response.edit_message(content="Finalizing cancelled. No changes were made.", embed=None, view=None)
+        if await self._claim(interaction):
+            await interaction.response.edit_message(content=self.cancel_message, embed=None, view=None)
+
+
+class AcceptConfirmationView(_RecruitmentConfirmation):
+    allowed_roles = LEAD | RECRUITERS
+    cancel_message = "Acceptance cancelled. No changes were made."
+
+    async def _confirm(self, interaction: discord.Interaction) -> None:
+        if await self._claim(interaction):
+            await interaction.response.edit_message(view=None)
+            await self.cog.complete_accept_confirmation(interaction, self.payload)
+
+
+class FinalizeConfirmationView(_RecruitmentConfirmation):
+    allowed_roles = CORE | RECRUITERS
+    cancel_message = "Finalizing cancelled. No changes were made."
+
+    async def _confirm(self, interaction: discord.Interaction) -> None:
+        if await self._claim(interaction):
+            await interaction.response.edit_message(view=None)
+            await self.cog.complete_finalize_confirmation(interaction, self.payload)
