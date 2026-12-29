@@ -11,18 +11,31 @@ from discord.ext import commands
 from elbow_helper.core.background import start_resilient_loop
 from elbow_helper.configuration.guild import GUILD_ID
 
+from .acceptance import AcceptanceMixin
 from .ai import AIMixin
 from .commands import RecruitmentCommandMixin
+from .decisions import RecruitmentDecisionMixin
 from .helpers import HelperMixin
 from .state import RecruitmentState
 from .queries import RecruitmentQueries
 from .tickets import TicketMixin
+from .trial_reminders import TrialReminderMixin
 from .trials import TrialMixin
 from .views import PersistentEndNowView
 from .views import PersistentEndTrialView
 
 
-class Recruitment(HelperMixin, TrialMixin, TicketMixin, AIMixin, RecruitmentCommandMixin, commands.Cog):
+class Recruitment(
+    HelperMixin,
+    TrialMixin,
+    TrialReminderMixin,
+    TicketMixin,
+    AIMixin,
+    RecruitmentDecisionMixin,
+    AcceptanceMixin,
+    RecruitmentCommandMixin,
+    commands.Cog,
+):
 
     def __init__(
         self,
@@ -174,4 +187,3 @@ class Recruitment(HelperMixin, TrialMixin, TicketMixin, AIMixin, RecruitmentComm
             except (TypeError, ValueError, discord.HTTPException):
                 self.logger.exception("Failed to register End Trial view for %s", ticket_id)
         self._persistent_views_added = True
-
