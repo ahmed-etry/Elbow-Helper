@@ -19,7 +19,7 @@ from .applications.roles import CWL, LEADERSHIP, TRACKS
 LOGGER = logging.getLogger(__name__)
 
 PANELS = {
-    GET_STARTED_CHANNEL: ("join", "alliance_member", "question"),
+    GET_STARTED_CHANNEL: ("join", "question"),
     PORTAL_ROOM: ("question", LEADERSHIP, "clan_promo", "elder_promo", CWL),
     SPECIALISATIONS_CHANNEL: (
         "orator", "host", "recruiter", "diplomat", "oracle", "examiner", "clan_mom", "coach", "general",
@@ -41,7 +41,7 @@ BUTTONS = {
 
 QUESTIONS = {
     "join": (
-        "Why this pace? How often can you war?",
+        "Why this group? How often can you war?",
         "What kind of member are you?",
         "Why do you plan to leave your previous clan?",
         "What do you find dumb and/or cringe?",
@@ -59,7 +59,7 @@ QUESTIONS = {
 }
 
 JOIN_HINTS = (
-    "Think about a normal month for you, including regular wars outside CWL.",
+    "What do you want from clan wars outside CWL? Tell us if your accounts or future plans differ.",
     "Give an example of how you help your clan or work on your attacks.",
     "If you’re coming back after a break or this is your first clan, just say so.",
     None,
@@ -68,23 +68,23 @@ JOIN_HINTS = (
 
 PATHS = {
     "BE Competitive": (
-        "Play most wars and push for stronger results. Plan for each base and keep looking for ways "
-        "to improve, even when your attacks are going well."
+        "You want tougher wars and expect to play in most of them. Results matter to you. Even after a triple, "
+        "you look for what could go wrong against a stronger base and practise how to handle it.\n\n"
+        "You can be rusty or still learning and want this kind of challenge. There’s no family-wide triple rate to hit."
     ),
     "BE Casual": (
-        "A few regular wars a month is fine. There’s no fixed quota. Sign up when you can, "
-        "think through your attacks and use feedback to improve at your own pace."
+        "You want room to experiment and improve at your own pace. A few regular wars a month is reasonable, "
+        "with no fixed quota. If the same part of your attack keeps failing, we expect you to try something "
+        "different or ask for help.\n\n"
+        "You can war every day and still prefer Casual if you want less pressure on results."
     ),
 }
 
 
 def _entry_embed(channel_id: int) -> discord.Embed:
     if channel_id == GET_STARTED_CHANNEL:
-        title = "Join the clan family"
-        description = (
-            "Link your Clash accounts above, then press **Join the clan family** to choose how you’d like to play.\n\n"
-            "Already in an allied clan? Choose **Alliance member**. For anything else, use **Questions**."
-        )
+        title = "Get set up in the server"
+        description = "Ready to apply or have a question? Open a ticket and we'll help you there."
     elif channel_id == PORTAL_ROOM:
         title = "Access & Assistance"
         description = "Select the option that fits your needs, and we’ll guide you from there."
@@ -99,15 +99,25 @@ def _entry_embed(channel_id: int) -> discord.Embed:
 
 def _pace_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="How do you want to play?",
+        title="Which clan environment suits you?",
         description=(
-            "Pick the pace that fits you. Both groups play regular wars and work on their attacks. "
-            "CWL, raids and donations alone won’t cover that."
+            "In both groups, you sign up for regular wars without waiting to be asked, plan your attacks "
+            "and take feedback seriously. Tell us on Discord when life or upgrades get in the way. "
+            "Playing CWL alone usually won’t be enough."
         ),
         color=DEFAULT_EMBED_COLOR_HEX,
     )
     for label, detail in PATHS.items():
-        embed.add_field(name=label, value=detail, inline=False)
+        name = "BE Casual / Developmental" if label == "BE Casual" else label
+        embed.add_field(name=name, value=detail, inline=False)
+    embed.add_field(
+        name="If both sound like you",
+        value=(
+            "Pick what suits you right now. Tell us in the form if you’re working towards the other group "
+            "or want different things for different accounts. Your recruiter will help you find a trial clan."
+        ),
+        inline=False,
+    )
     return embed
 
 
