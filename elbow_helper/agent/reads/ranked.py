@@ -22,11 +22,9 @@ SELECTOR_ERROR = 'Choose members, accounts or clans.'
 SEASON_ERROR = 'season and membership_basis apply only to clan_tags that include a CWL-only clan.'
 COVERAGE_FIELDS = ('clan_code', 'name', 'tag', 'basis', 'season', 'status', 'observed_at',
                    'cohort_accounts', 'included_accounts', 'excluded_accounts', 'unknown_filter_accounts')
-LIMITATIONS = ["selection_rank_uses_last_stored_trophies_within_selected_accounts",
-               "attacks_used_counts_stored_ranked_and_legend_attacks_including_losses",
-               "log_coverage_gaps_can_hide_battles", "attack_quota_unavailable",
-               "daily_counts_use_battle_timestamp_UTC",
-               "owner_is_current_bot_link_and_clan_is_membership_at_battle_time"]
+LIMITATIONS = ["Ranks compare these accounts by their last known trophies.",
+               "Ranked and Legend attacks include losses. The daily attack allowance is unknown.",
+               "Days follow battle times in UTC."]
 
 
 @dataclass(frozen=True)
@@ -186,14 +184,13 @@ async def read_ranked(context, arguments, *, selection_maximum=200, starts=None)
     if reasons:
         result.update(complete=False, history_coverage={
             'status': 'empty' if 'empty_ranked_history' in reasons else 'partial',
-            'message': ('Stored ranked history is empty for this selection.' if 'empty_ranked_history' in reasons
-                        else 'Stored ranked history is incomplete for the requested window.'),
+            'message': ('No ranked battles found for this period.' if 'empty_ranked_history' in reasons
+                        else 'Some ranked battles may be missing from this period.'),
             'requested_after': request.after.isoformat(), 'requested_before': request.before.isoformat(), 'reasons': reasons})
     result.update(source_complete=result['complete'], collection_limits=result['limitations'])
-    result['coverage_note'] = ('Stored samples only: battles the family record holds from battle-log reads, '
-        'including those the old ranked collector kept. log_coverage gaps show where a log was not read; '
-        'a gap or an unread log cannot prove zero activity. Owners are current bot links; a battle\'s clan is '
-        'the recorded clan membership at that time, or the clan the old collector first saw it under.')
+    result['coverage_note'] = ('Only battles seen in the battle log count. Gaps can hide attacks, so they '
+        'cannot prove inactivity. Account links are current. The clan is the one at battle time or, '
+        'for older battles, the first clan the bot saw the battle under.')
     resolved = {'account_tags': sorted(row['player_tag'] for row in rows), 'after': result['after'],
                 'before': result['before'], 'mode': request.mode, 'direction': request.direction, 'metric': request.metric}
     result['resolved_selection'] = resolved

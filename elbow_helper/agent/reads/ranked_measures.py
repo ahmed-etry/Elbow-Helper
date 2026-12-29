@@ -60,7 +60,7 @@ def account_measures(battles, after, before, mode):
                 'offset': 0, 'next_offset': None, 'selection_complete': True,
                 'unknown_direction_rows': sum(type(b['payload'].get('attack')) is not bool for _, b in selected),
                 'unknown_mode_rows': 0}
-    measures = {direction: {'selection': ('ranked_' if mode == 'ranked_and_legend' else mode + '_') + direction,
+    measures = {direction: {'selection': mode + '_' + direction,
                         **metrics(grouped[attack]), 'coverage': {
                             **coverage, 'excluded_rows': len(selected) - len(grouped[attack])}}
             for attack, direction in ((True, 'attacks'), (False, 'defenses'))}
@@ -71,7 +71,7 @@ def cohort_measure(rows, direction, mode, after, before):
     available = [row['observed_' + direction] for row in rows if row.get('observed_' + direction) is not None]
     totals = {field: sum(Decimal(str(row[field])) for row in available) for field in TOTALS}
     totals = {key: float(value) if key == 'destruction_total' else int(value) for key, value in totals.items()}
-    return {'selection': ('ranked_' if mode == 'ranked_and_legend' else mode + '_') + direction,
+    return {'selection': mode + '_' + direction,
             'direction': direction, 'mode': mode, **ratios(totals),
             'coverage': {'scope': 'collected_ranked_history', 'history_complete': False,
                          'requested_after': after.isoformat(), 'requested_before': before.isoformat(),
