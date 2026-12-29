@@ -65,7 +65,7 @@ class EventStatsCog(EventStatsCommandsMixin, EventStatsChannelsMixin, commands.C
         self.queries = EventStatsQueries(
             lambda: tuple(self.events),
             event_phase=self._event_phase,
-            recurring_range=self._recurring_range,
+            recurring_range=self._recurring_status_range,
             recurring_point=self._recurring_point,
         )
         self._startup_task = start_resilient_loop(self._startup)

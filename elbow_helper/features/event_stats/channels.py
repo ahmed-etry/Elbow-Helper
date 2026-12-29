@@ -48,6 +48,16 @@ class EventStatsChannelsMixin:
     def _recurring_range(self, event: dict[str, Any], reference: datetime) -> tuple[datetime, datetime]:
         return event["range_fn"](reference)
 
+    def _recurring_status_range(self, event: dict[str, Any], reference: datetime) -> tuple[datetime, datetime]:
+        current = self._recurring_range(event, reference)
+        if current[0] <= reference < current[1]:
+            return current
+        grace = timedelta(hours=int(event.get("grace_period_hours", DEFAULT_GRACE_HOURS)))
+        previous = self._recurring_range(event, reference - grace)
+        if previous[1] <= reference < previous[1] + grace:
+            return previous
+        return current
+
     def _recurring_point(self, event: dict[str, Any], reference: datetime) -> datetime:
         return event["point_fn"](reference)
 
@@ -130,7 +140,7 @@ class EventStatsChannelsMixin:
                 return f"Soon {self._countdown_text(remaining)}"
             return self._countdown_text(remaining)
 
-        start, end = self._recurring_range(event, now)
+        start, end = self._recurring_status_range(event, now)
         grace = timedelta(hours=int(event.get("grace_period_hours", DEFAULT_GRACE_HOURS)))
 
         if now < start:
@@ -171,7 +181,7 @@ class EventStatsChannelsMixin:
         if self._recurring_schedule_shape(event) == "point":
             return "upcoming"
 
-        start, end = self._recurring_range(event, now)
+        start, end = self._recurring_status_range(event, now)
         grace = timedelta(hours=int(event.get("grace_period_hours", DEFAULT_GRACE_HOURS)))
         if now < start:
             return "upcoming"
