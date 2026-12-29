@@ -66,10 +66,7 @@ class TicketMixin:
 
         if not await self.recruitment_state.change(claim):
             return
-        try:
-            await self._process_applicant_ticket(channel, opener_message)
-        finally:
-            await self.organize_tickets()
+        await self._process_applicant_ticket(channel, opener_message)
 
     def _build_inactive_ticket_reminder_embed(
         self,
@@ -106,6 +103,9 @@ class TicketMixin:
             return
         if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
             return
+        if _is_ticket_channel(channel):
+            await self.organize_tickets()
+            return
         if not channel.name.startswith(TICKET_BASE_PREFIX):
             return
         await asyncio.sleep(15)
@@ -138,31 +138,29 @@ class TicketMixin:
             self._start_applicant_ticket_processing(channel)
 
 
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after):
+        # A queued rename only changes the visible order once Discord applies it.
+        if not isinstance(after, discord.TextChannel) or after.category_id != RECRUITMENT_TICKET_CATEGORY:
+            return
+        if before.category_id == after.category_id and before.name[:1] == after.name[:1]:
+            return
+        if _is_ticket_channel(after):
+            await self.organize_tickets()
+
+
     @tasks.loop(minutes=15)
     async def organize_tickets(self):
         category = self.bot.get_channel(RECRUITMENT_TICKET_CATEGORY)
         if not isinstance(category, discord.CategoryChannel):
-            await self._apply_ticket_order()
-            return
-        tickets = [channel for channel in category.text_channels if _is_ticket_channel(channel)]
-        order = tuple(channel.id for channel in sorted(tickets, key=_ticket_sort_key))
-        await self.bot.publishing.reorder(
-            category.guild.id, (category.id, "text"), order, self._apply_ticket_order,
-        )
-
-    async def _apply_ticket_order(self):
-        # Keep ticket ordering stable by status prefix then creation time.
-        category = self.bot.get_channel(RECRUITMENT_TICKET_CATEGORY)
-        if not isinstance(category, discord.CategoryChannel):
             self.logger.warning("Ticket category %s not found or invalid.", RECRUITMENT_TICKET_CATEGORY)
-            return False
-        return await reorder_ticket_channels(
+            return
+        await reorder_ticket_channels(
             category,
-            self.bot.user,
+            self.bot,
             is_ticket=_is_ticket_channel,
             sort_key=_ticket_sort_key,
             reason="Organize recruitment tickets",
-            logger=self.logger,
             warn=self._warn_ticket_reorder_issue,
             clear=self._clear_ticket_reorder_issue,
         )

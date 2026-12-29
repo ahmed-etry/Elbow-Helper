@@ -270,45 +270,22 @@ class Examination(
 
     @tasks.loop(minutes=15)
     async def organize_tickets(self):
-        category = await self._exam_ticket_category()
-        if category is None:
-            return
-        tickets = [channel for channel in category.text_channels if self._is_exam_ticket_channel(channel)]
-        order = tuple(channel.id for channel in sorted(tickets, key=self._exam_ticket_sort_key))
-        await self.bot.publishing.reorder(
-            category.guild.id, (category.id, "text"), order, self._apply_ticket_order,
-        )
-
-    async def _exam_ticket_category(self) -> Optional[discord.CategoryChannel]:
         category = self.bot.get_channel(EXAMINATION_TICKET_CATEGORY)
         if not isinstance(category, discord.CategoryChannel):
             try:
                 category = await self.bot.fetch_channel(EXAMINATION_TICKET_CATEGORY)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                return None
-        return category if isinstance(category, discord.CategoryChannel) else None
-
-    async def _apply_ticket_order(self):
-        category = await self._exam_ticket_category()
-        if category is None:
-            self.logger.warning(
-                "Examination ticket category %s not found or invalid.",
-                EXAMINATION_TICKET_CATEGORY,
-            )
-            return False
-        return await reorder_ticket_channels(
+                return
+        if not isinstance(category, discord.CategoryChannel):
+            return
+        await reorder_ticket_channels(
             category,
-            self.bot.user,
+            self.bot,
             is_ticket=self._is_exam_ticket_channel,
             sort_key=self._exam_ticket_sort_key,
             reason="Organize exam tickets",
-            logger=self.logger,
             warn=self._warn_ticket_reorder_issue,
             clear=self._clear_ticket_reorder_issue,
-            # Channel position edits hit a heavily rate-limited Discord route,
-            # so pace them and carry on past a channel the bot may not edit.
-            pause_seconds=1.0,
-            skip_forbidden=True,
         )
 
 
@@ -334,6 +311,7 @@ class Examination(
         if channel.category_id != EXAMINATION_TICKET_CATEGORY:
             return
         if self._get_exam_ticket_type_from_name(channel.name):
+            await self.organize_tickets()
             return
         for attempt in range(1, 21):
             if attempt > 1:
@@ -341,6 +319,16 @@ class Examination(
             await self.process_ticket_channel(channel)
             if str(channel.id) in self._get_cases():
                 break
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel) -> None:
+        if not isinstance(after, discord.TextChannel) or after.category_id != EXAMINATION_TICKET_CATEGORY:
+            return
+        if (before.category_id == after.category_id
+                and self._get_exam_ticket_type_from_name(before.name) == self._get_exam_ticket_type_from_name(after.name)):
+            return
+        if self._is_exam_ticket_channel(after):
+            await self.organize_tickets()
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
@@ -395,7 +383,7 @@ class Examination(
                         await self.process_ticket_channel(channel)
                         await asyncio.sleep(1.5)
                 if has_exam_tickets:
-                    await self.organize_tickets.coro(self)
+                    await self.organize_tickets()
             await self._reconcile_promo_route_controls()
         except (discord.Forbidden, discord.HTTPException, RuntimeError, TypeError, ValueError):
             self.logger.exception("Existing exam ticket scan failed")
