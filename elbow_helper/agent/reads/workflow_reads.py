@@ -201,14 +201,22 @@ async def ticket_applicant(context, channel, owners=None):
 
 
 async def registered_applicants(context, channel_ids):
+    owners = {}
+    workflow = context.bot.get_cog('SupportActions')
+    if workflow is not None:
+        for channel_id in channel_ids:
+            info = workflow.support_ticket_registration(channel_id)
+            if info and info.get('source') == 'recruitment' and type(info.get('owner')) is int:
+                owners[channel_id] = info['owner']
     if context.recruitment_queries is not None and channel_ids:
         try:
             snapshot = await asyncio.to_thread(context.recruitment_queries.active_trial_snapshot,
                                                ticket_channel_ids=channel_ids)
-            return {row.ticket_channel_id: row.applicant_member_id for row in snapshot.trials}
+            for row in snapshot.trials:
+                owners.setdefault(row.ticket_channel_id, row.applicant_member_id)
         except (ValueError, OSError):
             pass  # The opener can still establish ownership independently.
-    return {}
+    return owners
 
 
 async def requester_tickets(context, arguments):

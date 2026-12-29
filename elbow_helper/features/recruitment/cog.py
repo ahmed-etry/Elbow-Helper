@@ -50,6 +50,7 @@ class Recruitment(HelperMixin, TrialMixin, TicketMixin, AIMixin, RecruitmentComm
         self._reminder_lock = asyncio.Lock()
         self._ticket_reminder_lock = asyncio.Lock()
         self._applicant_ai_lock = asyncio.Lock()
+        self._ticket_closure_lock = asyncio.Lock()
         self._applicant_ticket_tasks: set[asyncio.Task[None]] = set()
         self.ticket_reminders = {}
         self.applicant_ai_messages = {}

@@ -170,7 +170,8 @@ class RecruitmentCommandMixin:
                 "applicant_id": applicant_id, "due_at": due_at,
             }
             return ()
-        await self.recruitment_state.change(edit)
+        async with self._ticket_closure_lock:
+            await self.recruitment_state.change(edit)
         return due_at
 
     async def complete_finalize_confirmation(

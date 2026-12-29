@@ -19,8 +19,20 @@ def new_ticket_name(name: str, prefixes: list[tuple[str, str]]) -> Optional[str]
 
 class HelperMixin:
 
+    def _native_registration(self, channel: discord.TextChannel):
+        support = self.bot.get_cog("SupportActions")
+        registration = support.ticket_state.registration(channel.id) if support else None
+        return registration if registration and registration.get("source") == "recruitment" else None
+
+    def _native_applicant_id(self, channel: discord.TextChannel) -> Optional[int]:
+        registration = self._native_registration(channel)
+        owner = registration.get("owner") if registration else None
+        return owner if isinstance(owner, int) and not isinstance(owner, bool) and owner > 0 else None
+
     async def _resolve_applicant_id(self, channel: discord.TextChannel) -> Optional[int]:
         """Find the applicant mention from the first few messages in the ticket."""
+        if self._native_registration(channel) is not None:
+            return self._native_applicant_id(channel)
         first_msg = None
         try:
             async for msg in channel.history(limit=10, oldest_first=True):

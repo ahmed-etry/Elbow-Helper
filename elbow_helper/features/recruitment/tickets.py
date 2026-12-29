@@ -39,6 +39,39 @@ def _ticket_sort_key(channel: discord.TextChannel) -> tuple[int, float]:
 
 
 class TicketMixin:
+    async def _forget_native_review(self, channel_id: int) -> None:
+        def forget(state):
+            reviews = state.get("native_reviews", {})
+            if str(channel_id) not in reviews:
+                return None
+            del reviews[str(channel_id)]
+            return ()
+        await self.recruitment_state.change(forget)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel):
+        if str(channel.id) in self.recruitment_state.state.get("native_reviews", {}):
+            await self._forget_native_review(channel.id)
+
+    async def start_native_ticket(self, channel: discord.TextChannel, opener_message: discord.Message) -> None:
+        if channel.category_id != RECRUITMENT_TICKET_CATEGORY or opener_message.channel.id != channel.id:
+            raise ValueError("Invalid recruitment ticket opener")
+
+        def claim(state):
+            started = state.setdefault("native_reviews", {})
+            key = str(channel.id)
+            if key in started:
+                return None
+            started[key] = opener_message.id
+            return ()
+
+        if not await self.recruitment_state.change(claim):
+            return
+        try:
+            await self._process_applicant_ticket(channel, opener_message)
+        finally:
+            await self.organize_tickets()
+
     def _build_inactive_ticket_reminder_embed(
         self,
         channel: discord.TextChannel,
@@ -159,11 +192,15 @@ class TicketMixin:
                     messages = [msg async for msg in channel.history(limit=20, oldest_first=False)]
                     if not messages:
                         continue
-                    first_msg = [msg async for msg in channel.history(limit=1, oldest_first=True)][0]
-                    mention_match = re.match(r"^<@!?(?P<id>\d+)>", first_msg.content.strip())
-                    if not mention_match:
-                        continue
-                    applicant_id = int(mention_match.group("id"))
+                    applicant_id = self._native_applicant_id(channel)
+                    if applicant_id is None:
+                        if self._native_registration(channel) is not None:
+                            continue
+                        first_msg = [msg async for msg in channel.history(limit=1, oldest_first=True)][0]
+                        mention_match = re.match(r"^<@!?(?P<id>\d+)>", first_msg.content.strip())
+                        if not mention_match:
+                            continue
+                        applicant_id = int(mention_match.group("id"))
                     last_msg = messages[0]
                     if last_msg.author.id != applicant_id:
                         continue
@@ -339,30 +376,62 @@ class TicketMixin:
         return due
 
     async def _close_finalized_ticket(self, channel_id: int, entry: dict) -> None:
+        async with self._ticket_closure_lock:
+            current = self.recruitment_state.closures().get(str(channel_id))
+            if current != entry:
+                return
+            await self._close_ticket_locked(channel_id, entry)
+
+    async def close_native_ticket(self, channel: discord.TextChannel, owner_id: int, actor_id: int) -> bool:
+        if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+            raise ValueError("Invalid recruitment ticket")
+        async with self._ticket_closure_lock:
+            key = str(channel.id)
+
+            def schedule(state):
+                closures = state.setdefault("closures", {})
+                entry = closures.get(key)
+                if entry is None:
+                    entry = {"applicant_id": owner_id}
+                    closures[key] = entry
+                elif int(entry["applicant_id"]) != owner_id:
+                    raise ValueError("Ticket owner does not match scheduled closure")
+                entry["due_at"] = int(time.time())
+                return ()
+
+            await self.recruitment_state.change(schedule)
+            entry = self.recruitment_state.closures()[key]
+            return await self._close_ticket_locked(channel.id, entry, actor_id=actor_id)
+
+    async def _close_ticket_locked(self, channel_id: int, entry: dict, *, actor_id: int | None = None) -> bool:
         channel = self.bot.get_channel(channel_id)
         if channel is None:
             try:
                 channel = await self.bot.fetch_channel(channel_id)
             except discord.NotFound:
                 await self._finish_closure(channel_id, entry)
-                return
-        if not isinstance(channel, discord.TextChannel):
-            self.logger.warning("Finalized ticket %s is not a text channel; dropping it", channel_id)
+                await self._forget_native_review(channel_id)
+                return True
+        if not isinstance(channel, discord.TextChannel) or channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+            self.logger.warning("Channel %s is no longer a recruitment ticket; cancelling closure", channel_id)
             await self._finish_closure(channel_id, entry)
-            return
+            return False
         if entry.get("log_message_id") is None:
             log_message_id = await self._post_closure_transcript(channel, entry)
             if log_message_id is None:
-                return
+                return False
             # Saved before the delete, so a failed delete retries without posting the transcript again.
             if not await self._update_closure(channel_id, entry, {"log_message_id": log_message_id}):
-                return
+                return False
             entry = {**entry, "log_message_id": log_message_id}
         try:
-            await channel.delete(reason="Trial finalized")
+            reason = f"Recruitment ticket closed by {actor_id}" if actor_id else "Trial finalized"
+            await channel.delete(reason=reason)
         except discord.NotFound:
             pass
         await self._finish_closure(channel_id, entry)
+        await self._forget_native_review(channel_id)
+        return True
 
     async def _post_closure_transcript(self, channel: discord.TextChannel, entry: dict) -> int | None:
         """Post the transcript file to the ticket log; None means nothing was posted and the entry stays."""
