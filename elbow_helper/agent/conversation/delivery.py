@@ -43,7 +43,7 @@ from elbow_helper.agent.conversation.text import chunk_response as _chunk_respon
 
 LOGGER = logging.getLogger(__name__)
 MAX_RESPONSE_CHARACTERS = 12_000
-AI_NOTICE_INTERVAL = 5
+AI_NOTICE_INTERVAL = 10
 _USER_MENTION = re.compile(r"<@!?(\d+)>")
 
 
