@@ -21,7 +21,7 @@ def social_reply_definition(registry):
     if "react_to_request" in registry:
         forms.extend(("text_reactions", "text_reaction_combo"))
     return AgentToolDefinition(
-        SOCIAL_REPLY_NAME, "Respond to the social exchange in the persona's crude register. "
+        SOCIAL_REPLY_NAME, "Reply like a regular in this conversation. "
                            "A meme that lands alone is your reply to the member you answer; one that adds to your line follows it. "
                            "Reactions go on the member's message. "
                            "Your reply answers the asker's message unless you set a reply target; "
