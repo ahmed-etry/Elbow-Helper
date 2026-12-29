@@ -476,8 +476,12 @@ class RosterMembershipService:
                 changed=True, affected_tags=tuple(removed), notices=tuple(dict.fromkeys(notices)),
             )
 
-    async def clear(self, roster_id: int) -> MembershipResult:
+    async def clear(self, roster_id: int, recheck=None) -> MembershipResult:
         async with self._lock_for(roster_id):
+            if recheck is not None:
+                reason = await recheck()
+                if reason is not None:
+                    return MembershipResult(reason)
             roster = await asyncio.to_thread(self._repository.get_roster, roster_id)
             if roster is None:
                 return MembershipResult("That roster no longer exists.")

@@ -452,8 +452,34 @@ class Rosters(commands.Cog):
             "history": tuple(history),
         }
 
-    async def delete_roster(self, roster: Roster) -> None:
-        await self.service.delete(roster)
+    async def roster_deletion_issue(self, state, check_members=None) -> str | None:
+        expected = state["roster"]
+        current = await self.service.get(expected.id)
+        if current is None or current.guild_id != expected.guild_id:
+            return "That roster no longer exists."
+        if current.name != expected.name:
+            return "The roster was renamed after the card was shown."
+        if current.role_id != expected.role_id:
+            return "The roster's signup role changed after the card was shown."
+        if current.active_cycle_id != expected.active_cycle_id:
+            return "The roster is now using a different signup cycle."
+        live = await self.roster_deletion_state(current)
+        if live["history"] != state["history"]:
+            return "The signup history that would be deleted changed."
+        if live["posts"] != state["posts"]:
+            return "The roster posts that would be removed changed."
+        if check_members is not None:
+            return await check_members(current, live["member_ids"])
+        return None
+
+    async def delete_roster(self, state, check_members=None) -> str | None:
+        """Both confirmation routes recheck the same snapshot inside the signup lock."""
+        roster = state["roster"]
+        async with self._lock(roster.id):
+            issue = await self.roster_deletion_issue(state, check_members)
+            if issue is None:
+                await self.service.delete(roster)
+            return issue
 
     def roster_edit_changes(self, *, name: str | None,
                             clan_code: str | None, role_id: int | None,
@@ -510,11 +536,13 @@ class Rosters(commands.Cog):
         return (opens and cycle_key is not None and cycle_key != roster.last_open_cycle_key
                 and roster.reset_on_open)
 
-    async def change_roster_management(self, roster_id: int, action: str) -> str:
+    async def change_roster_management(self, roster_id: int, action: str, recheck=None) -> str:
         """Apply a roster management control and return its existing reply text."""
         if action not in {"open", "close", "toggle_buttons"}:
             raise ValueError("Unknown roster management action")
         async with self._lock(roster_id):
+            if recheck is not None:
+                await recheck()
             roster = await self.service.get(roster_id)
             if roster is None:
                 return "That roster no longer exists."
@@ -533,9 +561,9 @@ class Rosters(commands.Cog):
             roster = await self.service.toggle_buttons(roster)
             return "Buttons shown." if not roster.buttons_hidden else "Buttons hidden."
 
-    async def clear_roster_signups(self, roster_id: int):
+    async def clear_roster_signups(self, roster_id: int, recheck=None):
         """Clear current signups for both the panel and agent."""
-        return await self.membership.clear(roster_id)
+        return await self.membership.clear(roster_id, recheck)
 
     @staticmethod
     def roster_capacity_issue(current_count: int) -> str:
@@ -1196,9 +1224,14 @@ class Rosters(commands.Cog):
             await deny(interaction, action="manage this roster")
             return
         if action == "clear":
+            async with self._lock(roster_id):
+                state = await self.roster_management_state(roster_id)
+            if state is None:
+                await interaction.response.edit_message(content="That roster no longer exists.", view=None)
+                return
             await interaction.response.edit_message(
                 content="Clear all current signups from this roster?",
-                view=ConfirmClearView(self, roster_id),
+                view=ConfirmClearView(self, roster_id, state),
             )
             return
         if action == "export":
@@ -1223,12 +1256,23 @@ class Rosters(commands.Cog):
                 else "That roster action isn't available.")
         await interaction.edit_original_response(content=text, view=None)
 
-    async def confirm_clear(self, interaction: discord.Interaction, roster_id: int) -> None:
+    async def confirm_clear(self, interaction: discord.Interaction, roster_id: int, state) -> None:
         await interaction.response.edit_message(
             content=await loading_status(self.bot, "Clearing signups"),
             view=None,
         )
-        result = await self.clear_roster_signups(roster_id)
+        async def recheck():
+            current = await self.roster_management_state(roster_id)
+            if current is None:
+                return "That roster no longer exists."
+            if current["roster"].role_id != state["roster"].role_id:
+                return "The roster's signup role changed after the card was shown."
+            if (current["roster"].active_cycle_id != state["roster"].active_cycle_id
+                    or current["accounts"] != state["accounts"]):
+                return "The signups that would be cleared changed after the card was shown."
+            return None
+
+        result = await self.clear_roster_signups(roster_id, recheck)
         await interaction.edit_original_response(content=result.message, view=None)
 
     async def _send_roster_export(
@@ -1634,39 +1678,41 @@ class Rosters(commands.Cog):
         target = await self._resolve_roster(interaction, roster)
         if target is None:
             return
+        async with self._lock(target.id):
+            target = await self.service.get(target.id)
+            if target is None:
+                await warn(interaction, "That roster no longer exists.")
+                return
+            state = await self.roster_deletion_state(target)
         await interaction.response.send_message(
             f"Delete **{target.name}** and all of its signup history?",
-            view=ConfirmDeleteView(self, target.id),
+            view=ConfirmDeleteView(self, state),
             ephemeral=True,
         )
 
-    async def confirm_delete(self, interaction: discord.Interaction, roster_id: int) -> None:
+    async def confirm_delete(self, interaction: discord.Interaction, state) -> None:
         await interaction.response.defer()
-        async with self._lock(roster_id):
-            roster = await self.service.get(roster_id)
-            if roster is None:
-                await interaction.edit_original_response(
-                    content="That roster no longer exists.",
-                    view=None,
-                )
+        roster = state["roster"]
+        try:
+            reason = await self.delete_roster(state)
+            if reason is not None:
+                await interaction.edit_original_response(content=reason, view=None)
                 return
-            try:
-                await self.delete_roster(roster)
-            except RosterDeleteCleanupError as error:
-                LOGGER.warning(
-                    "Roster deletion cleanup incomplete roster_id=%s members=%s messages=%s",
-                    roster.id,
-                    error.member_ids,
-                    error.message_ids,
-                )
-                await interaction.edit_original_response(
-                    content=(
-                        f"**{roster.name}** was not deleted because one or more "
-                        "signup roles or roster posts could not be removed. Try again."
-                    ),
-                    view=None,
-                )
-                return
+        except RosterDeleteCleanupError as error:
+            LOGGER.warning(
+                "Roster deletion cleanup incomplete roster_id=%s members=%s messages=%s",
+                roster.id,
+                error.member_ids,
+                error.message_ids,
+            )
+            await interaction.edit_original_response(
+                content=(
+                    f"**{roster.name}** was not deleted because one or more "
+                    "signup roles or roster posts could not be removed. Try again."
+                ),
+                view=None,
+            )
+            return
         await interaction.edit_original_response(
             content=roster_setup_confirmation("delete", roster),
             view=None,

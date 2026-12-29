@@ -748,17 +748,17 @@ class RosterTargetMemberView(BaseTimeoutView):
 
 
 class ConfirmDeleteView(BaseTimeoutView):
-    def __init__(self, cog: "Rosters", roster_id: int):
+    def __init__(self, cog: "Rosters", state):
         super().__init__(timeout=60)
         self.cog = cog
-        self.roster_id = roster_id
+        self.state = state
 
     @discord.ui.button(label="Delete roster", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not self.cog.is_lead(interaction.user):
             await deny(interaction, action="delete this roster")
             return
-        await self.cog.confirm_delete(interaction, self.roster_id)
+        await self.cog.confirm_delete(interaction, self.state)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -766,17 +766,18 @@ class ConfirmDeleteView(BaseTimeoutView):
 
 
 class ConfirmClearView(BaseTimeoutView):
-    def __init__(self, cog: "Rosters", roster_id: int):
+    def __init__(self, cog: "Rosters", roster_id: int, state):
         super().__init__(timeout=60)
         self.cog = cog
         self.roster_id = roster_id
+        self.state = state
 
     @discord.ui.button(label="Clear current signups", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
         if not self.cog.is_lead(interaction.user):
             await deny(interaction, action="manage this roster")
             return
-        await self.cog.confirm_clear(interaction, self.roster_id)
+        await self.cog.confirm_clear(interaction, self.roster_id, self.state)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:

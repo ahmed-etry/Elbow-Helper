@@ -10,6 +10,7 @@ from elbow_helper.features.rosters import settings as roster_settings
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
 from elbow_helper.agent.conversation.wording import ACTION_ROSTER_CREATE_CLAN, ACTION_ROSTER_CREATE_LABEL, ACTION_ROSTER_CREATE_LINE, ACTION_ROSTER_CREATE_LIMIT, ACTION_SIGNUP_ROLE, ACTION_ROSTER_CLONE_CONTROLS, ACTION_ROSTER_CLONE_LABEL, ACTION_ROSTER_CLONE_LINE, ACTION_ROSTER_CLONE_MINIMUM, ACTION_ROSTER_CLONE_RESET, ACTION_ROSTER_CLONE_SCHEDULE, ACTION_ROSTER_CLONE_START, ACTION_ROSTER_NO_ROLE, ACTION_VALUE_YES, ACTION_VALUE_NO, ACTION_VALUE_HIDDEN, ACTION_VALUE_VISIBLE, ACTION_VALUE_OFF, ACTION_ROSTER_DELETE_LABEL, ACTION_ROSTER_DELETE_LINE, ACTION_MEMBER_LINE, ACTION_ROSTER_DELETE_POST, ACTION_ROSTER_DELETE_ROLE, ACTION_ROSTER_CYCLE_ONE, ACTION_ROSTER_CYCLE_MANY, ACTION_ROSTER_SIGNUP_ONE, ACTION_ROSTER_SIGNUP_MANY, ACTION_FIELD_CHANGE, ACTION_ROSTER_EDIT_FIELDS, ACTION_ROSTER_EDIT_LABEL, ACTION_ROSTER_EDIT_LINE
 from elbow_helper.agent.actions.outcomes import ActionOutcome
+from elbow_helper.agent.actions.runner import ActionPreconditionChanged
 from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
 
 
@@ -216,30 +217,19 @@ async def prepare_roster_delete(context: Any,
     lines.extend(ACTION_ROSTER_DELETE_POST.format(
         channel=f"<#{channel_id}>", ) for channel_id, message_id in state["posts"])
 
-    run_roster = roster
-
-    async def recheck() -> str | None:
-        nonlocal run_roster
-        current = await workflow.get_roster(roster_id)
-        if current is None or current.guild_id != context.guild.id:
-            return "That roster is no longer available in this server."
-        if current.name != roster.name:
-            return "The roster was renamed after the card was shown."
-        if current.role_id != roster.role_id:
-            return "The roster's signup role changed after the card was shown."
-        live = await workflow.roster_deletion_state(current)
-        if live["history"] != state["history"]:
-            return "The signup history that would be deleted changed."
-        if tuple(channel_id for channel_id, _ in live["posts"]) != tuple(channel_id for channel_id, _ in state["posts"]):
-            return "The roster posts that would be removed changed."
-        check_targets(live["member_ids"])
-        if await role_losses(current, live["member_ids"]) != losing_role:
+    async def check_members(current, member_ids):
+        check_targets(member_ids)
+        if await role_losses(current, member_ids) != losing_role:
             return "The members who would lose the signup role changed."
-        run_roster = current
         return None
 
+    async def recheck() -> str | None:
+        return await workflow.roster_deletion_issue(state, check_members)
+
     async def run() -> ActionOutcome:
-        await workflow.delete_roster(run_roster)
+        reason = await workflow.delete_roster(state, check_members)
+        if reason is not None:
+            raise ActionPreconditionChanged(reason)
         if await workflow.get_roster(roster_id) is not None:
             raise OSError("Roster deletion could not be verified")
         return ActionOutcome(
@@ -247,12 +237,11 @@ async def prepare_roster_delete(context: Any,
             after={"roster_id": roster.id, "deleted": True},
         )
 
-    return PreparedCommandChange(
-        ChangePreview(tuple(lines), recheck,
-                      summary=ACTION_ROSTER_DELETE_LABEL,
-                      before={"roster_id": roster.id}),
-        run,
+    preview = ChangePreview(
+        tuple(lines), recheck, summary=ACTION_ROSTER_DELETE_LABEL,
+        before={"roster_id": roster.id},
     )
+    return PreparedCommandChange(preview, run)
 
 
 async def run_roster_delete(context: Any,

@@ -13,6 +13,7 @@ from elbow_helper.agent.engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import ACCESS_LEAD_PLUS, has_access_requirements, require_evidence_access
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview, PreparedAction
 from elbow_helper.agent.actions.outcomes import ActionOutcome
+from elbow_helper.agent.actions.runner import ActionPreconditionChanged
 from elbow_helper.agent.actions.values import display_value
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.conversation.wording import ACTION_ROSTER_POST_REFRESH, ACTION_ROSTER_CONTROL_OPEN, ACTION_ROSTER_CONTROL_CLOSE, ACTION_ROSTER_CONTROL_SHOW, ACTION_ROSTER_CONTROL_HIDE, ACTION_ROSTER_CONTROL_CLEAR, ACTION_FIELD_CHANGE, ACTION_ROSTER_LAYOUT_LINE, ACTION_ROSTER_LAYOUT_LABEL, ACTION_ROSTER_REFRESH_LINE, ACTION_ROSTER_REFRESH_MEMBER, ACTION_ROSTER_REFRESH_LABEL, ACTION_ROSTER_LAYOUT_FIELDS
@@ -402,6 +403,8 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
                 if workflow.manual_open_resets_signups(item) != resets:
                     return "Opening the roster would now clear or keep signups differently."
         if operation == "clear" or resets:
+            if item.active_cycle_id != roster.active_cycle_id:
+                return "The roster is now using a different signup cycle."
             if item.role_id != roster.role_id:
                 return "The roster's signup role changed after the card was shown."
             if current["accounts"] != state["accounts"]:
@@ -413,12 +416,20 @@ async def _prepare(context: AgentRequestContext, values: Mapping[str, Any],
         return None
 
     async def run() -> ActionOutcome:
+        async def recheck_locked():
+            reason = await recheck()
+            if reason is not None:
+                raise ActionPreconditionChanged(reason)
+            return None
+
         if operation == "clear":
-            result = await workflow.clear_roster_signups(roster_id)
+            result = await workflow.clear_roster_signups(roster_id, recheck_locked)
             text = ("\n".join((f"Cleared {count} {noun} from {name_text}.", *result.notices))
                     if result.changed else result.message)
         else:
-            text = await workflow.change_roster_management(roster_id, operation)
+            text = await workflow.change_roster_management(
+                roster_id, operation, recheck_locked if operation == "open" else None,
+            )
             updated = await workflow.get_roster(roster_id)
             if updated is None:
                 raise ActionRefused(text)
