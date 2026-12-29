@@ -1,4 +1,3 @@
-
 """Spreadsheet export and CWL handoff for clan health."""
 
 from __future__ import annotations
@@ -8,7 +7,7 @@ import io
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, Set, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
 import discord
@@ -34,6 +33,303 @@ class PreparedHealthExport:
     workbook_data: bytes | None
 
 
+_INTEGER_HEADERS = {
+    "members",
+    "needs review",
+    "watch",
+    "healthy",
+    "th",
+    "hero sum",
+    "pet sum",
+    "equipment sum",
+    "troop sum",
+    "spell sum",
+    "th delta",
+    "hero delta",
+    "pet delta",
+    "equipment delta",
+    "troop delta",
+    "spell delta",
+    "capital delta",
+    "clan games score",
+    "clan games delta",
+    "cg gain",
+    "warnings",
+    "total players",
+}
+_DECIMAL_MARKERS = ("actual", "expected", "delta", "adjustment", "destruction", "score", "ratio")
+_WRAPPED_TEXT_HEADERS = {
+    "reason",
+    "why",
+    "read",
+    "readability",
+    "flags",
+    "interpretation",
+    "top signals",
+    "computation",
+    "why it is used",
+    "note",
+    "context",
+    "what it shows",
+    "how to read it",
+    "how it was judged",
+    "target / expectation",
+    "example",
+    "primary warning",
+    "next step",
+    "top concerns",
+    "recommended focus",
+    "score interpretation",
+    "notes",
+    "temperature",
+    "penalty / context",
+}
+_TAB_COLOR_MAP = {
+    "overview": "FF2F5597",
+    "review grid": "FF0F766E",
+    "guide": "FF7F8C8D",
+    "timeline": "FF6C5CE7",
+    "history": "FF6C5CE7",
+    "clan history": "FF6C5CE7",
+    "clan games": "FFF39C12",
+    "signals": "FFF39C12",
+    "breakdown": "FFF39C12",
+    "war log": "FFC0392B",
+    "war": "FFC0392B",
+    "wars": "FFC0392B",
+    "cwl": "FFD4AF37",
+    "raid log": "FF8E44AD",
+    "raids": "FF8E44AD",
+    "roster fit": "FF1F618D",
+    "war intel": "FFC0392B",
+    "raid intel": "FF8E44AD",
+    "clan games intel": "FFF39C12",
+    "activity": "FF16A085",
+    "context": "FF2980B9",
+    "progression": "FF16A085",
+    "donations": "FF2980B9",
+    "trend intel": "FF6C5CE7",
+    "signals used": "FFF39C12",
+    "metadata": "FF7F8C8D",
+    "summary": "FF2F5597",
+    "metrics": "FF16A085",
+    "signal coverage": "FFF39C12",
+    "trend history": "FF6C5CE7",
+    "clan movement": "FF0984E3",
+}
+_SCORE_HEATMAP_HEADERS = {
+    "overall score",
+    "war score",
+    "raid score",
+    "clan games score",
+    "progress score",
+    "support score",
+    "donation score",
+    "final delta",
+}
+
+
+def _is_blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _is_banner(row: List[Any]) -> bool:
+    return len(row) >= 2 and not _is_blank(row[0]) and all(_is_blank(value) for value in row[1:])
+
+
+def _column_xml(rows: List[List[Any]], headers: Dict[int, str], max_cols: int) -> str:
+    widths: Dict[int, int] = {}
+    for row in rows:
+        # Long banner text overflows into the empty columns beside it.
+        if _is_banner(row):
+            continue
+        for idx, value in enumerate(row, start=1):
+            text = "" if value is None else str(value)
+            widths[idx] = max(widths.get(idx, 0), len(text))
+
+    minimums = {"verdict": 14, "player": 22, "name": 22, "why": 48}
+    parts = ["<cols>"]
+    for idx in range(1, max_cols + 1):
+        minimum = minimums.get(headers.get(idx, ""), 10)
+        width = min(62, max(minimum, widths.get(idx, 10) + 2))
+        parts.append(f'<col min="{idx}" max="{idx}" width="{width}" customWidth="1"/>')
+    parts.append("</cols>")
+    return "".join(parts)
+
+
+def _is_section_header(values: List[str]) -> bool:
+    if not values:
+        return False
+    if values[0] == "clan":
+        return "health" in values or "player" in values
+    return values[0] == "verdict" and "player" in values
+
+
+def _section_headers(rows: List[List[Any]]) -> Dict[int, Dict[int, str]]:
+    sections = {}
+    for idx, row in enumerate(rows, start=1):
+        if not row or row[0] is None:
+            continue
+        headers = {
+            col: str(value).strip().lower()
+            for col, value in enumerate(row, start=1)
+            if value is not None
+        }
+        if _is_section_header(list(headers.values())):
+            sections[idx] = headers
+    return sections
+
+
+def _text_style(header: str, text: str) -> int | None:
+    if header in {"status", "health", "verdict", "confidence", "result"}:
+        if text in {"needs review", "below", "empty", "no records", "insufficient sample", "low"}:
+            return 8
+        if text in {
+            "watch", "monitor next window", "not tracked", "insufficient data",
+            "expected", "partial", "not started", "medium",
+        }:
+            return 9
+        if text in {"healthy", "good", "no action needed", "good fit", "strong", "high", "available"}:
+            return 10
+        if header == "result":
+            return {"ok": 10, "did not participate": 8, "no activity": 8, "not enough data": 9}.get(text)
+        if header == "health":
+            return {"at risk": 8, "monitor": 9}.get(text)
+    if header in {
+        "participation", "performance", "progression", "support", "donations",
+        "war hit rate", "raid hit rate", "clan games active rate", "participation score",
+        "performance score", "progress score", "support score", "donation score",
+    }:
+        if text.startswith("strong"):
+            return 10
+        if text.startswith("mixed") or text == "no data":
+            return 9
+        if text.startswith("weak"):
+            return 8
+    if header in {"support band", "donation band", "donations"}:
+        if text in {"strong", "target met", "excellent"}:
+            return 10
+        if text in {"moderate", "near target", "low volume", "no baseline", "insufficient baseline"}:
+            return 9
+        if text in {"low", "below target", "low contribution", "no activity (0/0)"}:
+            return 8
+    if header == "fit":
+        return {"poor fit": 8, "borderline": 9, "good fit": 10}.get(text)
+    if header == "priority":
+        return {"high": 8, "medium": 9, "low": 10}.get(text)
+    if header == "clan games score band":
+        if text in {"maxed event", "strong"}:
+            return 10
+        if text in {"low", "no baseline"}:
+            return 9
+        if text == "no contribution":
+            return 8
+    if header.startswith("trend"):
+        if text.startswith("getting better"):
+            return 10
+        if text.startswith("getting worse"):
+            return 8
+        if text.startswith("no change") or text == "not enough history to compare":
+            return 9
+    if header in {"warning", "primary warning"}:
+        if text in {"ok", "no major issues"}:
+            return 10
+        if "no " in text and "data" in text:
+            return 9
+        if text in {"low request volume", "low volume", "raid participation baseline is estimated"}:
+            return 9
+        return 8
+    return None
+
+
+def _cell_style(header: str, value: Any, row_idx: int) -> int:
+    if isinstance(value, str):
+        style = _text_style(header, value.strip().lower())
+        if style is not None:
+            return style
+    zebra = row_idx % 2 == 0
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if header in _INTEGER_HEADERS or isinstance(value, int):
+            return 7 if zebra else 4
+        if float(value).is_integer() and not any(marker in header for marker in _DECIMAL_MARKERS):
+            return 7 if zebra else 4
+        return 6 if zebra else 3
+    if header in _WRAPPED_TEXT_HEADERS:
+        return 12 if zebra else 11
+    return 5 if zebra else 2
+
+
+def _sheet_data_xml(
+    rows: List[List[Any]], headers: Dict[int, str], sections: Dict[int, Dict[int, str]], overview: bool,
+) -> Iterator[str]:
+    first_section = min(sections, default=0)
+    yield "<sheetData>"
+    for row_idx, row in enumerate(rows, start=1):
+        headers = sections.get(row_idx, headers)
+        row_style = None
+        if row_idx == 1:
+            row_style = 1
+        elif overview:
+            # Overview header styling ignores leading missing cells.
+            if _is_section_header([str(v).strip().lower() for v in row if v is not None]):
+                row_style = 1
+            elif row_idx < first_section:
+                row_style = 11
+
+        yield f'<row r="{row_idx}">'
+        for col_idx, value in enumerate(row, start=1):
+            if value is None:
+                continue
+            cell_ref = f"{xlsx_column_name(col_idx)}{row_idx}"
+            style = row_style or _cell_style(headers.get(col_idx, ""), value, row_idx)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                yield f'<c r="{cell_ref}" s="{style}"><v>{value}</v></c>'
+            else:
+                text = xml_escape(str(value)).replace("\n", "&#10;")
+                yield f'<c r="{cell_ref}" t="inlineStr" s="{style}"><is><t xml:space="preserve">{text}</t></is></c>'
+        yield "</row>"
+    yield "</sheetData>"
+
+
+def _tab_xml(sheet_key: str) -> str:
+    color = _TAB_COLOR_MAP.get(sheet_key)
+    if color is None:
+        if sheet_key.endswith(" health"):
+            color = "FF1F618D"
+        elif sheet_key.endswith(" intel"):
+            color = "FF16A085"
+    return f'<sheetPr><tabColor rgb="{color}"/></sheetPr>' if color else ""
+
+
+def _heatmap_xml(headers: Dict[int, str], row_count: int) -> Iterator[str]:
+    if row_count < 2:
+        return
+    priority = 1
+    for col_idx, header in headers.items():
+        low, high = "FFF8696B", "FF63BE7B"
+        if header in _SCORE_HEATMAP_HEADERS:
+            scale = '<cfvo type="min"/><cfvo type="num" val="50"/><cfvo type="max"/>'
+        elif header == "stars":
+            scale = '<cfvo type="num" val="0"/><cfvo type="num" val="2"/><cfvo type="num" val="3"/>'
+        elif header in {"destruction", "destruction %"}:
+            scale = '<cfvo type="num" val="0"/><cfvo type="num" val="70"/><cfvo type="num" val="100"/>'
+        elif header == "needs %":
+            low, high = high, low
+            scale = '<cfvo type="min"/><cfvo type="num" val="15"/><cfvo type="max"/>'
+        elif "delta" in header or "adjustment" in header:
+            scale = '<cfvo type="min"/><cfvo type="num" val="0"/><cfvo type="max"/>'
+        else:
+            continue
+        column = xlsx_column_name(col_idx)
+        yield (
+            f'<conditionalFormatting sqref="{column}2:{column}{row_count}">'
+            f'<cfRule type="colorScale" priority="{priority}"><colorScale>'
+            f'{scale}<color rgb="{low}"/><color rgb="FFFFEB84"/><color rgb="{high}"/>'
+            "</colorScale></cfRule></conditionalFormatting>"
+        )
+        priority += 1
+
+
 class ClanHealthExportMixin:
     async def write_health_workbook(
         self, sheets: List[Tuple[str, List[List[Any]]]],
@@ -56,441 +352,41 @@ class ClanHealthExportMixin:
     def _build_health_sheet_xml(self, _sheet_name: str, rows: List[List[Any]]) -> str:
         max_cols = max((len(row) for row in rows), default=1)
         row_count = max(len(rows), 1)
-        col_widths: Dict[int, int] = {}
-
-        def is_blank(value: Any) -> bool:
-            return value is None or (isinstance(value, str) and not value.strip())
-
-        for row in rows:
-            # Skip banner/explainer rows (single populated cell plus blank trailing cells) so their
-            # long overflow text doesn't inflate the first column's width.
-            populated_count = sum(1 for value in row if not is_blank(value))
-            if len(row) >= 2 and populated_count == 1 and row and not is_blank(row[0]):
-                continue
-            for idx, value in enumerate(row, start=1):
-                text = "" if value is None else str(value)
-                col_widths[idx] = max(col_widths.get(idx, 0), len(text))
-        integer_headers = {
-            "members",
-            "needs review",
-            "watch",
-            "healthy",
-            "th",
-            "hero sum",
-            "pet sum",
-            "equipment sum",
-            "troop sum",
-            "spell sum",
-            "th delta",
-            "hero delta",
-            "pet delta",
-            "equipment delta",
-            "troop delta",
-            "spell delta",
-            "capital delta",
-            "clan games score",
-            "clan games delta",
-            "cg gain",
-            "warnings",
-            "total players",
-        }
-        decimal_markers = ("actual", "expected", "delta", "adjustment", "destruction", "score", "ratio")
-        wrapped_text_headers = {
-            "reason",
-            "why",
-            "read",
-            "readability",
-            "flags",
-            "interpretation",
-            "top signals",
-            "computation",
-            "why it is used",
-            "note",
-            "context",
-            "what it shows",
-            "how to read it",
-            "how it was judged",
-            "target / expectation",
-            "example",
-            "primary warning",
-            "next step",
-            "top concerns",
-            "recommended focus",
-            "score interpretation",
-            "notes",
-            "temperature",
-            "penalty / context",
-        }
-        tab_color_map = {
-            "overview": "FF2F5597",
-            "review grid": "FF0F766E",
-            "guide": "FF7F8C8D",
-            "timeline": "FF6C5CE7",
-            "history": "FF6C5CE7",
-            "clan history": "FF6C5CE7",
-            "clan games": "FFF39C12",
-            "signals": "FFF39C12",
-            "breakdown": "FFF39C12",
-            "war log": "FFC0392B",
-            "war": "FFC0392B",
-            "wars": "FFC0392B",
-            "cwl": "FFD4AF37",
-            "raid log": "FF8E44AD",
-            "raids": "FF8E44AD",
-            "roster fit": "FF1F618D",
-            "war intel": "FFC0392B",
-            "raid intel": "FF8E44AD",
-            "clan games intel": "FFF39C12",
-            "activity": "FF16A085",
-            "context": "FF2980B9",
-            "progression": "FF16A085",
-            "donations": "FF2980B9",
-            "trend intel": "FF6C5CE7",
-            "signals used": "FFF39C12",
-            "metadata": "FF7F8C8D",
-            "summary": "FF2F5597",
-            "metrics": "FF16A085",
-            "signal coverage": "FFF39C12",
-            "trend history": "FF6C5CE7",
-            "clan movement": "FF0984E3",
-        }
-        section_headers: Dict[int, Dict[int, str]] = {}
-        for idx, row in enumerate(rows, start=1):
-            if not row:
-                continue
-            first = str(row[0]).strip().lower() if row[0] is not None else ""
-            row_values = [str(v).strip().lower() for v in row if v is not None and str(v).strip()]
-            is_clan_block = first == "clan" and ("health" in row_values or "player" in row_values)
-            is_verdict_block = first == "verdict" and "player" in row_values
-            if is_clan_block or is_verdict_block:
-                # Supports repeated header blocks (e.g., Overview + Leadership Queue, or explainer-prefixed tables).
-                section_headers[idx] = {
-                    col_idx: str(value).strip().lower()
-                    for col_idx, value in enumerate(row, start=1)
-                    if value is not None
-                }
-
-        def resolve_header(row_idx: int, col_idx: int) -> str:
-            if section_headers:
-                active_idx = 0
-                for hdr_idx in section_headers:
-                    if hdr_idx <= row_idx and hdr_idx >= active_idx:
-                        active_idx = hdr_idx
-                if active_idx:
-                    return section_headers[active_idx].get(col_idx, "")
-            return header_lookup.get(col_idx, "")
-
-        sheet_key_lower = str(_sheet_name or "").strip().lower()
-        first_section_header_idx = min(section_headers) if section_headers else 0
-        primary_header_idx = first_section_header_idx or 1
-        header_row = rows[primary_header_idx - 1] if rows and primary_header_idx <= len(rows) else []
-        header_lookup = {
+        last_col = xlsx_column_name(max_cols)
+        sheet_key = str(_sheet_name or "").strip().lower()
+        overview = sheet_key == "overview"
+        sections = _section_headers(rows)
+        filter_row = min(sections, default=1)
+        header_row = rows[filter_row - 1] if rows else []
+        headers = {
             idx: str(value).strip().lower()
             for idx, value in enumerate(header_row, start=1)
-            if not is_blank(value)
+            if not _is_blank(value)
         }
-        merged_banner_rows = [
-            row_idx
-            for row_idx, row in enumerate(rows, start=1)
-            if row_idx < first_section_header_idx
-            and len(row) >= 2
-            and not is_blank(row[0])
-            and all(is_blank(value) for value in row[1:])
-        ]
-
-        def cell_style(row_idx: int, col_idx: int, value: Any) -> int:
-            if row_idx == 1:
-                return 1  # Header
-            if sheet_key_lower == "overview":
-                row_values = [str(v).strip().lower() for v in rows[row_idx - 1] if v is not None]
-                if row_values:
-                    if row_values[0] == "clan" and ("health" in row_values or "player" in row_values):
-                        return 1
-                    if row_values[0] == "verdict" and "player" in row_values:
-                        return 1
-                # Explainer rows sit between the title banner and the first section header.
-                if first_section_header_idx and 1 < row_idx < first_section_header_idx:
-                    return 11
-            header = resolve_header(row_idx, col_idx)
-            if isinstance(value, str):
-                value_text = value.strip().lower()
-                if header in {"status", "health", "verdict", "confidence", "result"}:
-                    if value_text == "needs review":
-                        return 8
-                    if value_text in {"watch", "monitor next window"}:
-                        return 9
-                    if value_text in {"healthy", "good", "no action needed"}:
-                        return 10
-                    if value_text in {"not tracked", "insufficient data"}:
-                        return 9
-                    if value_text == "needs review":
-                        return 8
-                    if value_text in {"good fit", "strong", "good", "high"}:
-                        return 10
-                    if value_text == "expected":
-                        return 9
-                    if value_text == "below":
-                        return 8
-                    if value_text == "empty":
-                        return 8
-                    if value_text == "partial":
-                        return 9
-                    if value_text == "available":
-                        return 10
-                    if value_text in {"no records", "insufficient sample"}:
-                        return 8
-                    if value_text == "not started":
-                        return 9
-                    if value_text == "medium":
-                        return 9
-                    if value_text == "low":
-                        return 8
-                    if header == "result":
-                        if value_text in {"ok", "healthy", "good"}:
-                            return 10
-                        if value_text == "watch":
-                            return 9
-                        if value_text in {"did not participate", "no activity", "needs review"}:
-                            return 8
-                        if value_text in {"not tracked", "not enough data", "insufficient data"}:
-                            return 9
-                if header in {
-                    "participation",
-                    "performance",
-                    "progression",
-                    "support",
-                    "donations",
-                    "war hit rate",
-                    "raid hit rate",
-                    "clan games active rate",
-                    "participation score",
-                    "performance score",
-                    "progress score",
-                    "support score",
-                    "donation score",
-                }:
-                    if value_text.startswith("strong"):
-                        return 10
-                    if value_text.startswith("mixed"):
-                        return 9
-                    if value_text.startswith("weak"):
-                        return 8
-                    if value_text == "no data":
-                        return 9
-                if header in {"support band", "donation band", "donations"}:
-                    if value_text in {"strong", "target met", "excellent"}:
-                        return 10
-                    if value_text in {"moderate", "near target", "low volume", "no baseline", "insufficient baseline"}:
-                        return 9
-                    if value_text in {"low", "below target", "low contribution", "no activity (0/0)"}:
-                        return 8
-                if header == "health":
-                    if value_text == "at risk":
-                        return 8
-                    if value_text == "monitor":
-                        return 9
-                    if value_text == "healthy":
-                        return 10
-                if header == "fit":
-                    if value_text == "poor fit":
-                        return 8
-                    if value_text == "borderline":
-                        return 9
-                    if value_text == "good fit":
-                        return 10
-                if header == "priority":
-                    if value_text == "high":
-                        return 8
-                    if value_text == "medium":
-                        return 9
-                    if value_text == "low":
-                        return 10
-                if header == "clan games score band":
-                    if value_text in {"maxed event", "strong"}:
-                        return 10
-                    if value_text in {"low", "no baseline"}:
-                        return 9
-                    if value_text == "no contribution":
-                        return 8
-                if header.startswith("trend"):
-                    if value_text.startswith("getting better"):
-                        return 10
-                    if value_text.startswith("getting worse"):
-                        return 8
-                    if value_text.startswith("no change") or value_text == "not enough history to compare":
-                        return 9
-                if header in {"warning", "primary warning"}:
-                    if value_text in {"ok", "no major issues"}:
-                        return 10
-                    if "no " in value_text and "data" in value_text:
-                        return 9
-                    if value_text in {"low request volume", "low volume", "no activity data", "raid participation baseline is estimated"}:
-                        return 9
-                    return 8
-            zebra = (row_idx % 2) == 0
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                is_integer = header in integer_headers
-                if not is_integer and isinstance(value, int):
-                    is_integer = True
-                if not is_integer and isinstance(value, float):
-                    is_decimal_column = any(marker in header for marker in decimal_markers)
-                    is_integer = float(value).is_integer() and not is_decimal_column
-                if is_integer:
-                    return 7 if zebra else 4
-                return 6 if zebra else 3
-            if header in wrapped_text_headers:
-                return 12 if zebra else 11
-            return 5 if zebra else 2
-
-        sheet_key = str(_sheet_name or "").strip().lower()
-        tab_color = tab_color_map.get(sheet_key)
-        if tab_color is None:
-            if sheet_key.endswith(" health"):
-                tab_color = "FF1F618D"
-            elif sheet_key.endswith(" intel"):
-                tab_color = "FF16A085"
-        tab_xml = f'<sheetPr><tabColor rgb="{tab_color}"/></sheetPr>' if tab_color else ""
-        if sheet_key_lower == "overview":
-            sheet_views_xml = '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
-        else:
-            sheet_views_xml = (
-                f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="{first_section_header_idx or 1}" '
-                f'topLeftCell="A{(first_section_header_idx or 1) + 1}" activePane="bottomLeft" '
-                'state="frozen"/></sheetView></sheetViews>'
-            )
-        parts: List[str] = [
+        parts = [
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
-            tab_xml,
-            f'<dimension ref="A1:{xlsx_column_name(max_cols)}{row_count}"/>',
-            sheet_views_xml,
-            "<cols>",
+            _tab_xml(sheet_key),
+            f'<dimension ref="A1:{last_col}{row_count}"/>',
         ]
-        for col_idx in range(1, max_cols + 1):
-            header = header_lookup.get(col_idx, "")
-            min_width = 10
-            if header == "verdict":
-                min_width = 14
-            elif header in {"player", "name"}:
-                min_width = 22
-            elif header == "why":
-                min_width = 48
-            width = min(62, max(min_width, col_widths.get(col_idx, 10) + 2))
-            parts.append(f'<col min="{col_idx}" max="{col_idx}" width="{width}" customWidth="1"/>')
-        parts.append("</cols><sheetData>")
-
-        for row_idx, row in enumerate(rows, start=1):
-            parts.append(f'<row r="{row_idx}">')
-            for col_idx, value in enumerate(row, start=1):
-                if value is None:
-                    continue
-                cell_ref = f"{xlsx_column_name(col_idx)}{row_idx}"
-                style_attr = f' s="{cell_style(row_idx, col_idx, value)}"'
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    parts.append(f'<c r="{cell_ref}"{style_attr}><v>{value}</v></c>')
-                else:
-                    text = xml_escape(str(value)).replace("\n", "&#10;")
-                    parts.append(
-                        f'<c r="{cell_ref}" t="inlineStr"{style_attr}><is><t xml:space="preserve">{text}</t></is></c>'
-                    )
-            parts.append("</row>")
-
-        parts.append("</sheetData>")
-        filter_row = first_section_header_idx or 1
-        if row_count >= filter_row:
+        if overview:
+            parts.append('<sheetViews><sheetView workbookViewId="0"/></sheetViews>')
+        else:
             parts.append(
-                f'<autoFilter ref="A{filter_row}:'
-                f'{xlsx_column_name(max_cols)}{filter_row}"/>'
+                f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="{filter_row}" '
+                f'topLeftCell="A{filter_row + 1}" activePane="bottomLeft" '
+                'state="frozen"/></sheetView></sheetViews>'
             )
-        if merged_banner_rows:
-            parts.append(f'<mergeCells count="{len(merged_banner_rows)}">')
-            last_col = xlsx_column_name(max_cols)
-            for row_idx in merged_banner_rows:
-                parts.append(f'<mergeCell ref="A{row_idx}:{last_col}{row_idx}"/>')
+        parts.append(_column_xml(rows, headers, max_cols))
+        parts.extend(_sheet_data_xml(rows, headers, sections, overview))
+        parts.append(f'<autoFilter ref="A{filter_row}:{last_col}{filter_row}"/>')
+        banners = [idx for idx in range(1, filter_row) if _is_banner(rows[idx - 1])]
+        if banners:
+            parts.append(f'<mergeCells count="{len(banners)}">')
+            for idx in banners:
+                parts.append(f'<mergeCell ref="A{idx}:{last_col}{idx}"/>')
             parts.append("</mergeCells>")
-
-        if row_count >= 2:
-            cf_priority = 1
-            score_heatmap_headers = {
-                "overall score",
-                "war score",
-                "raid score",
-                "clan games score",
-                "progress score",
-                "support score",
-                "donation score",
-                "final delta",
-            }
-            for col_idx, header in header_lookup.items():
-                if header in score_heatmap_headers:
-                    # Score columns get red->yellow->green gradient.
-                    col_name = xlsx_column_name(col_idx)
-                    sqref = f"{col_name}2:{col_name}{row_count}"
-                    parts.append(f'<conditionalFormatting sqref="{sqref}">')
-                    parts.append(
-                        f'<cfRule type="colorScale" priority="{cf_priority}"><colorScale>'
-                        '<cfvo type="min"/><cfvo type="num" val="50"/><cfvo type="max"/>'
-                        '<color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/>'
-                        "</colorScale></cfRule>"
-                    )
-                    parts.append("</conditionalFormatting>")
-                    cf_priority += 1
-                    continue
-                if header == "stars":
-                    col_name = xlsx_column_name(col_idx)
-                    sqref = f"{col_name}2:{col_name}{row_count}"
-                    parts.append(f'<conditionalFormatting sqref="{sqref}">')
-                    parts.append(
-                        f'<cfRule type="colorScale" priority="{cf_priority}"><colorScale>'
-                        '<cfvo type="num" val="0"/><cfvo type="num" val="2"/><cfvo type="num" val="3"/>'
-                        '<color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/>'
-                        "</colorScale></cfRule>"
-                    )
-                    parts.append("</conditionalFormatting>")
-                    cf_priority += 1
-                    continue
-                if header in {"destruction", "destruction %"}:
-                    col_name = xlsx_column_name(col_idx)
-                    sqref = f"{col_name}2:{col_name}{row_count}"
-                    parts.append(f'<conditionalFormatting sqref="{sqref}">')
-                    parts.append(
-                        f'<cfRule type="colorScale" priority="{cf_priority}"><colorScale>'
-                        '<cfvo type="num" val="0"/><cfvo type="num" val="70"/><cfvo type="num" val="100"/>'
-                        '<color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/>'
-                        "</colorScale></cfRule>"
-                    )
-                    parts.append("</conditionalFormatting>")
-                    cf_priority += 1
-                    continue
-                if header == "needs %":
-                    # Needs% is inverted: lower is better (green).
-                    col_name = xlsx_column_name(col_idx)
-                    sqref = f"{col_name}2:{col_name}{row_count}"
-                    parts.append(f'<conditionalFormatting sqref="{sqref}">')
-                    parts.append(
-                        f'<cfRule type="colorScale" priority="{cf_priority}"><colorScale>'
-                        '<cfvo type="min"/><cfvo type="num" val="15"/><cfvo type="max"/>'
-                        '<color rgb="FF63BE7B"/><color rgb="FFFFEB84"/><color rgb="FFF8696B"/>'
-                        "</colorScale></cfRule>"
-                    )
-                    parts.append("</conditionalFormatting>")
-                    cf_priority += 1
-                    continue
-                if not ("delta" in header or "adjustment" in header):
-                    continue
-                # Delta-like columns use zero-centered gradient.
-                col_name = xlsx_column_name(col_idx)
-                sqref = f"{col_name}2:{col_name}{row_count}"
-                parts.append(f'<conditionalFormatting sqref="{sqref}">')
-                parts.append(
-                    f'<cfRule type="colorScale" priority="{cf_priority}"><colorScale>'
-                    '<cfvo type="min"/><cfvo type="num" val="0"/><cfvo type="max"/>'
-                    '<color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/>'
-                    "</colorScale></cfRule>"
-                )
-                parts.append("</conditionalFormatting>")
-                cf_priority += 1
-
+        parts.extend(_heatmap_xml(headers, row_count))
         parts.append("</worksheet>")
         return "".join(parts)
 
