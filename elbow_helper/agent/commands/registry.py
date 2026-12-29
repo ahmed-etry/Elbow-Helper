@@ -76,6 +76,14 @@ def _option_schema(option: ParameterInfo, max_length: int | None) -> dict[str, A
     schema: dict[str, Any] = {"type": _TYPES.get(option.type_name, "string")}
     if option.choice_values:
         schema["enum"] = list(option.choice_values)
+    choices = [f"{value} = {label}" for label, value in zip(option.choices, option.choice_values)
+               if label != str(value)]
+    description = " ".join(filter(None, (
+        option.description,
+        "Choices: " + "; ".join(choices) + "." if choices else "",
+    )))
+    if description:
+        schema["description"] = description
     if max_length is not None:
         schema["maxLength"] = max_length
     return schema

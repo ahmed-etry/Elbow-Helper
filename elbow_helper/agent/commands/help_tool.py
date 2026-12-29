@@ -30,7 +30,9 @@ def command_tools() -> tuple[RegisteredAgentTool, ...]:
             },
             "required": [], "additionalProperties": False,
         },
-        usage_note='command_path: exact slash-command options or group subcommands; overrides query. query searches summaries. A scope gap does not mean a command is absent.',
+        usage_note='command_path: exact slash-command options or group subcommands; overrides query. '
+                   'query finds all supplied terms across command names, categories and help text. '
+                   'A scope gap does not mean a command is absent.',
     ), read_bot_command_help,
         contract=CapabilityContract(entity_fields=()),
             ),)
@@ -48,6 +50,7 @@ async def read_bot_command_help(
         query = ''
     exact = command_path or query
     exact = exact if exact.startswith("/") else f"/{exact}"
+    terms = query.split()
     entries = []
     scope_blocked = False
     entry_levels = {}
@@ -57,10 +60,11 @@ async def read_bot_command_help(
             continue
         if command_path and not (entry.path.casefold() == exact or entry.path.casefold().startswith(exact + ' ')):
             continue
-        if (query and entry.path.casefold() != exact
-                and not any(query in value.casefold()
-                            for value in (entry.path, entry.summary, entry.details))):
-            continue
+        if terms and entry.path.casefold() != exact:
+            text = ' '.join((entry.path, entry.category, entry.summary, entry.details,
+                             *entry.examples, *entry.notes)).casefold()
+            if not all(term in text for term in terms):
+                continue
         if entry.visible_to is not None:
             level = next((level for level, roles in ACCESS_ROLE_SETS.items()
                           if roles == entry.visible_to), None)
