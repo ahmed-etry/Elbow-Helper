@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import discord
@@ -33,7 +34,7 @@ from elbow_helper.data.events import finish_on_cancel
 
 from .applications.access import CASE_KINDS
 from .applications.intake import Facts, facts_from_starter
-from .applications.roles import LEADERSHIP, TRACKS
+from .applications.roles import CWL, LEADERSHIP, TRACKS
 from .config import TICKET_TOOL_ID, TICKET_TYPES
 from .panels import BUTTONS, RecruitmentCloseView
 
@@ -49,24 +50,33 @@ def _destination(kind):
     return "panel", SUPPORT_TICKET_CATEGORY, None
 
 
-def _teams(kind):
-    """Roles who can see the ticket, and the subset notified in the opener."""
+@dataclass(frozen=True, slots=True)
+class TicketTeam:
+    """Support staff, opening mentions and additional roles with channel access."""
+
+    support: frozenset[int]
+    notify: tuple[int, ...] = ()
+    additional: frozenset[int] = frozenset()
+
+
+def ticket_team(kind: str) -> TicketTeam:
     if kind == "join":
-        return LEAD | RECRUITERS, (MAIN_RECRUITER_ROLE_ID, RECRUITER_ROLE_ID)
+        return TicketTeam(LEAD | RECRUITERS, (MAIN_RECRUITER_ROLE_ID, RECRUITER_ROLE_ID))
     if kind in PROMOTION_TICKET_TYPES:
-        return LEAD_PLUS | EXAMINERS, ()
+        return TicketTeam(LEAD_PLUS | EXAMINERS)
     if kind in TRACKS:
         track = TRACKS[kind]
-        return LEAD | CORE | {track.full, track.main}, (track.full, track.main)
+        staff = CORE if kind == "orator" else LEAD | CORE
+        return TicketTeam(staff | {track.full, track.main}, (track.full, track.main))
     if kind == LEADERSHIP:
-        return LEAD | CORE, (CORE_LEADERSHIP_ROLE_ID, CO_LEADER_ROLE_ID)
-    if kind in CASE_KINDS:
-        return LEAD | CORE, (CO_LEADER_ROLE_ID,)
-    return LEAD, (CO_LEADER_ROLE_ID,)
+        return TicketTeam(LEAD, (CORE_LEADERSHIP_ROLE_ID, CO_LEADER_ROLE_ID), additional=CORE)
+    if kind == CWL:
+        return TicketTeam(LEAD | CORE, (CO_LEADER_ROLE_ID,))
+    return TicketTeam(LEAD, (CO_LEADER_ROLE_ID,))
 
 
 def _overwrites(guild, owner, kind):
-    staff, notify = _teams(kind)
+    team = ticket_team(kind)
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=False),
         guild.me: discord.PermissionOverwrite(
@@ -75,14 +85,18 @@ def _overwrites(guild, owner, kind):
         ),
         owner: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
     }
-    for role_id in staff:
+    for role_id in team.support | team.additional:
         role = guild.get_role(role_id)
         if role is None:
             raise RuntimeError(f"Missing ticket role {role_id}")
-        overwrites[role] = discord.PermissionOverwrite(
-            view_channel=True, send_messages=True, read_message_history=True,
-        )
-    return overwrites, [guild.get_role(role_id) for role_id in notify]
+        access = discord.PermissionOverwrite(view_channel=True, send_messages=True)
+        if role_id in team.support:
+            if kind in PROMOTION_TICKET_TYPES:
+                access.update(manage_channels=True, manage_messages=True, manage_threads=True)
+            elif kind == "join":
+                access.manage_channels = True
+        overwrites[role] = access
+    return overwrites, [guild.get_role(role_id) for role_id in team.notify]
 
 
 def _ticket_name(kind: str, owner: discord.Member) -> str:

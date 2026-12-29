@@ -25,6 +25,7 @@ from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import EXAMINERS, LEAD, RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 
+from .intake import ticket_team
 from .queries import parse_support_owner_id
 from .views import SupportTicketCloseView
 
@@ -41,6 +42,10 @@ class SupportCommandMixin:
                 return False
         elif source == "panel":
             if channel.category_id != SUPPORT_TICKET_CATEGORY:
+                return False
+            # The agent can target a ticket by ID outside the channel.
+            support = ticket_team(info["kind"]).support
+            if not any(role.id in support for role in member.roles):
                 return False
             allowed = LEAD
         elif source == "recruitment":
