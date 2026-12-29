@@ -253,11 +253,11 @@ async def member_accounts(context, arguments):
             **{key: value for key, value in name_selection.items() if key != 'accounts'},
             **({'history_reads': history_reads} if arguments.get('after') else {}),
             'coverage': ('Names search look_in first, falling back only on a miss; found_in identifies '
-                         'the matching side; members holds Discord profiles and all linked account tags'
+                         'the matching side; members holds Discord profiles and Elbow Helper account links'
                          if name_selection else
                          'selected game accounts only; owners do not expand the account selection'
                          if arguments.get('account_tags') else
-                         'all linked accounts for selected members; missing profiles remain unknown')}
+                         'Elbow Helper links for selected members; missing profiles remain unknown')}
 
 
 async def account_members(context, identifiers, *, links=None, include_roles=False, people=None):
@@ -656,7 +656,7 @@ COHORT_RULES = (
      'error': 'Sorting by lifetime messages requires include_activity.'})
 
 TOOLS = (
- family_tool('read_member_accounts', 'Look up names on a chosen side, then join linked accounts and owners.',
+ family_tool('read_member_accounts', "Resolve members and accounts through Elbow Helper's own links.",
      {'member_ids': IDS, 'account_tags': TAGS, 'cohort_ref':COHORT_REF, **ACCOUNT_FILTERS,
       'look_in': {'type': 'string', 'enum': ['game', 'discord'],
           'description': 'Required with name/account_names: game for in-game names and game data; discord for the person in the server (messages, activity, roles, Discord ID); if nothing matches there, the other side is searched.'},

@@ -40,6 +40,11 @@ def shape(context, arguments, result, *, name=None):
     if result.get('kind') == 'family':
         result = {key: value for key, value in result.items()
                   if key not in ('next_cursor', 'next_offset')}
+    if (name in ("read_member_accounts", "read_linked_accounts")
+            or name == "read_member_cohort" and result.get("account_count") is not None):
+        result = {**result, "link_source": (
+            "Elbow Helper only. An empty result tells you nothing about a ClashPerk link. "
+            "Check ClashPerk's own reply in the application ticket to verify it.")}
     if name in CHAT_LISTS and not _picks_messages(result):
         result = _chat(result, CHAT_LISTS[name])
     elif result.get('family') == 'read_recruitment_pipeline' and result.get('stage') == 'ticket_evidence':
