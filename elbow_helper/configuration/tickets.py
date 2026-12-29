@@ -4,6 +4,8 @@ import re
 
 TICKET_BASE_PREFIX = "ticket-"
 PLAY_STYLE_FIELD = "Play style"
+ANSWER_START = "```\n"
+ANSWER_END = "\n```"
 
 TICKET_OPEN = "🚧"
 TICKET_REACTIVATION = "🔗"

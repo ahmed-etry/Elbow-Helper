@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 import discord
 
 from elbow_helper.configuration.channels import (
+    CLAN_STRUCTURE_CHANNEL,
     EXAMINATION_TICKET_CATEGORY,
+    GET_STARTED_CHANNEL,
     RECRUITMENT_TICKET_CATEGORY,
     SUPPORT_TICKET_CATEGORY,
 )
@@ -22,13 +24,12 @@ from elbow_helper.configuration.roles import (
     EXAMINERS,
     LEAD,
     LEAD_PLUS,
-    MAIN_RECRUITER_ROLE_ID,
     RECRUITERS,
-    RECRUITER_ROLE_ID,
 )
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.tickets import (
-    PLAY_STYLE_FIELD, PROMOTION_TICKET_TYPES, TICKET_OPEN, recruitment_prefix, support_ticket_name,
+    ANSWER_END, ANSWER_START, PLAY_STYLE_FIELD, PROMOTION_TICKET_TYPES, TICKET_OPEN,
+    recruitment_prefix, support_ticket_name,
 )
 from elbow_helper.data.events import finish_on_cancel
 
@@ -61,7 +62,8 @@ class TicketTeam:
 
 def ticket_team(kind: str) -> TicketTeam:
     if kind == "join":
-        return TicketTeam(LEAD | RECRUITERS, (MAIN_RECRUITER_ROLE_ID, RECRUITER_ROLE_ID))
+        recruiter = TRACKS["recruiter"]
+        return TicketTeam(LEAD | RECRUITERS, (recruiter.main, recruiter.full, recruiter.intern))
     if kind in PROMOTION_TICKET_TYPES:
         return TicketTeam(LEAD_PLUS | EXAMINERS)
     if kind in TRACKS:
@@ -106,25 +108,58 @@ def _ticket_name(kind: str, owner: discord.Member) -> str:
     return support_ticket_name(TICKET_TYPES[key], owner.name)
 
 
+def _welcome(owner, kind, roles):
+    member = owner.mention
+    contacts = [role.mention for role in roles]
+    if kind == "join":
+        main, recruiter, intern = contacts
+        return (
+            f"{member} Welcome, **{main}** **{recruiter}** {intern} will be with you soon "
+            "to assist you with joining our clan family.",
+            f"In the meantime, please link your account in <#{GET_STARTED_CHANNEL}> if you haven't already.",
+        )
+    if kind in PROMOTION_TICKET_TYPES:
+        promotion = PROMOTION_TICKET_TYPES[kind]["title"].lower()
+        return (
+            f"{member} Welcome! We will soon check with you regarding your {promotion}!",
+            "Your guided walkthrough will start right below." if kind == "clan_promo" else None,
+        )
+    if kind == LEADERSHIP:
+        core, co = contacts
+        return (
+            f"Thanks for your interest in joining our leadership {member}!\n{core} **{co}** will assist you.",
+            f"This is the first step if we have a spot open. Check <#{CLAN_STRUCTURE_CHANNEL}> if you want to help out.",
+        )
+    if kind == CWL:
+        return (
+            f"Thanks for reaching out about CWL assistance {member}!\n|| {contacts[0]} ||",
+            "One of our team members will be with you shortly to help you get involved and answer any "
+            "questions you have. In the meantime, feel free to share any details or specific help you need.",
+        )
+    if kind in TRACKS:
+        full, main = contacts
+        return (
+            f"{member} Welcome, **{full}** **{main}** will be with you soon to assist you with the internship process.",
+            None,
+        )
+    return f"{member} Welcome, a **{contacts[0]}** will be with you soon to help you with your question.", None
+
+
 def _opening(cog, owner, kind, pace, answers, roles):
-    title = BUTTONS[kind][0]
-    contact = " ".join(role.mention for role in roles)
-    content = f"{owner.mention} {title}"
-    if contact:
-        content = f"{owner.mention} {contact} will help you here."
-    form = discord.Embed(color=DEFAULT_EMBED_COLOR_HEX)
+    content, guidance = _welcome(owner, kind, roles)
+    title = None if kind == "join" else BUTTONS[kind][0]
+    form = discord.Embed(title=title, description=guidance, color=DEFAULT_EMBED_COLOR_HEX)
     if kind == "join":
-        form.add_field(name=PLAY_STYLE_FIELD, value=pace, inline=False)
-    else:
-        form.title = title
+        answers = {PLAY_STYLE_FIELD: pace, **answers}
     for question, answer in answers.items():
+        if "```" not in answer:
+            boxed = f"{ANSWER_START}{answer}{ANSWER_END}"
+            if len(boxed) <= 1024:
+                answer = boxed
         form.add_field(name=question, value=answer, inline=False)
-    embeds = [form]
-    if kind == "join":
-        embeds.insert(0, discord.Embed(title=title, color=DEFAULT_EMBED_COLOR_HEX))
     return {
         "content": content,
-        "embeds": embeds,
+        "embeds": [form],
         "view": RecruitmentCloseView(cog) if kind == "join" else cog.build_close_view(),
         "allowed_mentions": discord.AllowedMentions(users=[owner], roles=roles, everyone=False),
     }

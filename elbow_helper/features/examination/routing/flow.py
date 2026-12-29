@@ -11,7 +11,7 @@ import discord
 
 from elbow_helper.configuration.channels import EXAMINATION_ROOM, EXAMINATION_TICKET_CATEGORY
 from elbow_helper.configuration.roles import LEAD
-from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES, legacy_ticket_name
+from elbow_helper.configuration.tickets import ANSWER_END, ANSWER_START, PROMOTION_TICKET_TYPES, legacy_ticket_name
 
 from ..intake.logic import apply_completed_route
 from ..intake.logic import default_case_fields
@@ -198,8 +198,13 @@ class ExaminationRoutingFlowMixin:
                             break
                     if not key:
                         continue
-                    value = ("\n".join(_strip_invisible(line) for line in field.value.splitlines()).strip()
-                             if native else _strip_invisible(field.value))
+                    value = field.value
+                    if native:
+                        if value.startswith(ANSWER_START) and value.endswith(ANSWER_END):
+                            value = value.removeprefix(ANSWER_START).removesuffix(ANSWER_END)
+                        value = "\n".join(_strip_invisible(line) for line in value.splitlines()).strip()
+                    else:
+                        value = _strip_invisible(value)
                     if value:
                         fields[key] = value
         if native:
