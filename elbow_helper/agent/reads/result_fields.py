@@ -175,12 +175,12 @@ RESULT_FIELDS['read_hibernation']['rows'][0]['accounts'][0].update(names(
     'observed_regular_war_attacks_since_start,observed_cwl_attacks_since_start,latest_observed_regular_war_at,latest_observed_cwl_at'))
 
 RESULT_FIELDS.update({
- 'read_conversation_evidence': {**COMMON, 'rows':[names('message_id,channel_id?,channel?,author_id,author,timestamp,content,reply_to_message_id?,content_complete?')],
-                                **names('channel_id?,channel?,message_content_complete?,source_next_cursor,delivered_answer')},
+ 'read_conversation_evidence': {**COMMON, 'rows':[names('message_id,channel_id?,channel?,author_id?,author,timestamp?,time?,content,replying_to?,reply_to_message_id?,content_complete?')],
+                                **names('channel_id?,channel?,message_order?,message_link?,author_ids?,not_read_yet?,message_content_complete?,source_next_cursor,delivered_answer')},
 })
 
 RESULT_FIELDS['read_conversation_evidence'].update(names('remaining_message_id,projection,selection_complete'))
-RESULT_FIELDS['read_conversation_evidence']['rows'][0].update(names('source,agent_request_status?'))
+RESULT_FIELDS['read_conversation_evidence']['rows'][0].update(names('source?,agent_request_status?'))
 RESULT_FIELDS.update({
  'search_bot_code': {**names('total_matches,offset,files_searched,next_offset?,more_matches?'), 'matches': ['']},
  'read_bot_code': {**names('path,start_line,end_line,total_lines,truncated?,next_start_line?'), 'lines': ['']},

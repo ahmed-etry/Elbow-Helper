@@ -1,7 +1,10 @@
 """Shape lookup results for the model: whole rows, each war list once, names for machine words, row pages."""
 from __future__ import annotations
 
+from collections import defaultdict
+from datetime import datetime, timezone
 import json
+import re
 
 from elbow_helper.agent.safety.access import READ_ACCESS_ROLE_SETS
 
@@ -10,6 +13,12 @@ from .names import access_labels, named
 WAR_NUMBERS = "The n of each of the row's wars in war_aliases."
 # query_bot_data's rows are the asker's own SQL output and stay as stored.
 SQL_OUTPUT = ("rows", "columns")
+# Lookups that read a stretch of one channel, and the list their messages are in.
+CHAT_LISTS = {"read_discord_channel_history": "messages", "read_message_context": "messages",
+              "read_conversation_evidence": "rows", "search_discord_messages": "matches"}
+REPLY_QUOTE = 80
+# In a quote, an emoji or a mentioned member reads as its name alone; the message itself keeps the IDs.
+QUOTE_IDS = re.compile(r"<a?(:\w+:)\d+>| \(member_id=\d+\)")
 
 
 def _json(value):
@@ -31,7 +40,74 @@ def shape(context, arguments, result, *, name=None):
     if result.get('kind') == 'family':
         result = {key: value for key, value in result.items()
                   if key not in ('next_cursor', 'next_offset')}
+    if name in CHAT_LISTS and not _picks_messages(result):
+        result = _chat(result, CHAT_LISTS[name])
     return named(_war_lists_once(result), labels, skip=skip)
+
+
+def _picks_messages(result):
+    """Whether a search chose messages by word or person. By channel and dates alone it reads them all."""
+    filters = result.get("filters")
+    return bool(result.get("query")) or isinstance(filters, dict) and any(
+        filters.get(field) for field in ("query", "author_id", "author_ids", "mentions"))
+
+
+def _chat(result, key):
+    """A stretch of one channel as a person reads it: oldest first, who spoke, and who they were answering.
+
+    What every message repeats (its channel, link and author ID) is given once, beside the list.
+    """
+    rows = result.get(key)
+    if not isinstance(rows, list) or not rows or not all(
+            isinstance(row, dict) and {"message_id", "author_id", "author", "timestamp", "content"} <= row.keys()
+            and str(row.get("source")).endswith(f"/{row['message_id']}") for row in rows):
+        return result
+    channels = {row["source"].rpartition("/")[0] for row in rows}
+    if len(channels) != 1:
+        return result
+    owners = defaultdict(set)
+    for row in rows:
+        owners[row["author"]].add(row["author_id"])
+
+    def speaker(row):
+        return row["author"] if len(owners[row["author"]]) == 1 else f"{row['author']} ({row['author_id']})"
+
+    by_id = {row["message_id"]: row for row in rows}
+    messages = []
+    for row in sorted(rows, key=lambda row: row["message_id"]):
+        sent = datetime.fromisoformat(row["timestamp"]).astimezone(timezone.utc)
+        message = {"message_id": row["message_id"], "time": f"{sent:%Y-%m-%d %H:%M}", "author": speaker(row)}
+        target = by_id.get(row.get("reply_to_message_id"))
+        if target is not None:
+            quote = " ".join(QUOTE_IDS.sub(lambda found: found[1] or "", target["content"]).split())
+            quote = quote[:REPLY_QUOTE] + "…" if len(quote) > REPLY_QUOTE else quote
+            message["replying_to"] = f"{speaker(target)}: {quote}"
+        elif row.get("reply_to_message_id"):
+            message["reply_to_message_id"] = row["reply_to_message_id"]
+        message["content"] = row["content"]
+        message.update({field: value for field, value in row.items() if field not in (
+            "message_id", "timestamp", "author", "author_id", "content", "reply_to_message_id",
+            "source", "channel_id", "channel") and value not in (None, [], "")
+            and (field, value) not in (("content_complete", True), ("is_requested_message", False),
+                                       ("attachment_contents_read", False))})
+        messages.append(message)
+    shown = {**result, key: messages, "message_order": "oldest first, times in UTC",
+             "message_link": f"{channels.pop()}/<message_id>",
+             "author_ids": {speaker(row): row["author_id"] for row in rows}}
+    coverage = result.get("coverage")
+    if isinstance(coverage, dict):
+        shown["coverage"] = {field: value for field, value in coverage.items()
+                             if field not in ("order", "source_order")}
+        # Reads go back from the newest message, so what is left is always before the first one shown.
+        saved = result.get("total_rows", 0) - result.get("offset", 0) - len(rows)
+        if saved > 0:
+            shown["not_read_yet"] = (f"{saved} messages of this read, before the first one here. The same report_id "
+                                     f"with offset {result.get('offset', 0) + len(rows)} shows them.")
+        elif coverage.get("next_cursor"):
+            start = coverage.get("requested_after") or (result.get("filters") or {}).get("after")
+            shown["not_read_yet"] = (f"Messages {f'from {start} ' if start else ''}up to {messages[0]['time']} UTC, "
+                                     "before the first one here. The next cursor reads them.")
+    return shown
 
 
 def _war_lists_once(result):

@@ -25,7 +25,8 @@ from .result_fields import format_returns, names, result_fields
 
 
 MESSAGE = names("message_id,channel_id,channel,author_id,author,timestamp,content,source,reply_to_message_id?,agent_request_status?")
-CONTEXT_MESSAGE = names("message_id,author_id,author,timestamp,content,source,is_requested_message,reply_to_message_id?,agent_request_status?")
+CHAT_MESSAGE = names("message_id,time,author,replying_to?,reply_to_message_id?,content,agent_request_status?")
+CHAT = names("message_order,message_link,author_ids,not_read_yet?")
 CLASH_SUMMARIES = {
     "player": {**dict.fromkeys(PLAYER_FIELDS, ""), "clan": dict.fromkeys(PLAYER_CLAN_FIELDS, ""),
                "league": dict.fromkeys(LEAGUE_FIELDS, ""),
@@ -246,15 +247,17 @@ RESULT_FIELDS = {
                           "incomplete_private_scan_does_not_prove_no_matching_thread"),
     },
     "search_discord_messages": {
-        **names("query,search_is_exhaustive"), "matches": [MESSAGE], "coverage?": SEARCH_COVERAGE,
+        **names("query,search_is_exhaustive,message_order?,message_link?,author_ids?,not_read_yet?"),
+        "matches": [names("message_id,channel_id?,channel?,author_id?,author,timestamp?,time?,content,source?,replying_to?,reply_to_message_id?,agent_request_status?")],
+        "coverage?": SEARCH_COVERAGE,
         "filters?": names("query?,channel_id?,channel_ids?,author_id?,after?,before?"),
     },
     "read_discord_channel_history": {
-        **names("channel_id,channel"), "messages": [MESSAGE], "coverage": HISTORY_COVERAGE,
+        **names("channel_id,channel"), **CHAT, "messages": [CHAT_MESSAGE], "coverage": HISTORY_COVERAGE,
     },
     "read_message_context": {
-        **names("channel_id,channel,requested_message_id,requested_message_found"),
-        "messages": [CONTEXT_MESSAGE],
+        **names("channel_id,channel,requested_message_id,requested_message_found"), **CHAT,
+        "messages": [{**CHAT_MESSAGE, "is_requested_message?": ""}],
         "reply_target?": names("message_id,status,author_id?,author?,timestamp?,content?,source?,reply_to_message_id?,agent_request_status?"),
     },
     "read_discord_research_job": {
