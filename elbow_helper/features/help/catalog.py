@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from elbow_helper.configuration.roles import CORE, CWL_HELPERS, LEAD, LEAD_PLUS, RECRUITERS
+from elbow_helper.configuration.roles import CORE, CWL_HELPERS, LEAD, LEAD_PLUS, RECRUITERS, TICKET_CLOSERS
 
 CAT_GENERAL = "General"
 CAT_ECONOMY = "Achievements & Economy"
@@ -747,7 +747,7 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
             "and saves the transcript."
         ),
         category=CAT_SUPPORT,
-        visible_to=LEAD | RECRUITERS,
+        visible_to=TICKET_CLOSERS,
         notes=(
             "📍 Run this inside the ticket you want to close.",
             "You can still reopen or delete the ticket afterwards.",

@@ -113,14 +113,14 @@ async def prepare_support_close(context: Any,
     )
     check_bot_post_access(channel, context.guild.me)
     prepared = workflow.prepare_support_close(
-        context.guild, channel, context.member,
+        context.guild, channel, context.guild.get_member(context.member.id),
     )
     prepared["via"] = "agent"
     if prepared["issue"]:
         raise ActionRefused(prepared["issue"])
     if prepared["source"] == "reactivation":
         await require_evidence_access(context)
-        preview, run = await build_reactivation_close(context, channel, check_permission=False)
+        preview, run = await build_reactivation_close(context, channel)
         return PreparedCommandChange(preview, run)
     log_channel = prepared["log_channel"]
     if log_channel is None:
@@ -154,7 +154,7 @@ async def prepare_support_close(context: Any,
     async def recheck() -> str | None:
         check_bot_post_access(channel, context.guild.me)
         check_bot_post_access(log_channel, context.guild.me)
-        live = workflow.prepare_support_close(context.guild, channel, context.member)
+        live = workflow.prepare_support_close(context.guild, channel, context.guild.get_member(context.member.id))
         if live["issue"]:
             return "That channel is no longer a support ticket the bot can close."
         live_owner = live["owner"]

@@ -53,7 +53,9 @@ class TicketClosureMixin:
     async def reopen_registered_ticket(self, guild, channel, actor, *, via, hibernation=None, controls_id=None):
         async with self.ticket_state.channel_lock(channel.id):
             info = self.ticket_state.registration(channel.id)
-            if not self._can_use_controls(actor, channel, info, hibernation) or info.get("_closing"):
+            if via == "agent":
+                actor = guild.get_member(actor.id)
+            if actor is None or not self._can_use_controls(actor, channel, info, hibernation) or info.get("_closing"):
                 return None, False
             if controls_id is not None and not _current_controls(info, controls_id):
                 return None, False
@@ -83,7 +85,10 @@ class TicketClosureMixin:
 
     async def close_support_ticket(self, prepared: dict[str, object], report) -> dict[str, object]:
         async with self.ticket_state.channel_lock(prepared["channel"].id):
-            current = self.prepare_support_close(prepared["guild"], prepared["channel"], prepared["actor"])
+            actor = prepared["actor"]
+            if prepared.get("via") == "agent":
+                actor = prepared["guild"].get_member(actor.id)
+            current = self.prepare_support_close(prepared["guild"], prepared["channel"], actor)
             if current["issue"] or current["source"] == "reactivation":
                 return await _partial(report, current["issue"] or UNAVAILABLE)
             current["via"] = prepared.get("via", "command")

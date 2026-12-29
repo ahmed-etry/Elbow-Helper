@@ -609,7 +609,9 @@ class HibernationTicketMixin:
 
         async with support.ticket_state.channel_lock(channel.id):
             info = support.ticket_state.registration(channel.id)
-            if (not info or info.get("source", "reactivation") != "reactivation"
+            if via == "agent":
+                actor = guild.get_member(actor.id)
+            if (actor is None or not info or info.get("source", "reactivation") != "reactivation"
                     or info.get("_status", "open") != "open" or not self.can_manage_reactivation_ticket(actor)):
                 issue = "That isn't available any more. Open the list again."
                 if report is not None:

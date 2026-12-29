@@ -8,7 +8,10 @@ import re
 
 import discord
 
-from elbow_helper.configuration.roles import AGENT_USERS, CORE, CWL_HELPERS, EXAMINERS, LEAD, LEAD_PLUS, RECRUITERS, SLEEPING_CO_ROLE_ID, SLEEPING_CROSS_ROLE_ID, implied_role_ids
+from elbow_helper.configuration.roles import (
+    AGENT_USERS, CORE, CWL_HELPERS, EXAMINERS, LEAD, LEAD_PLUS, RECRUITERS,
+    SLEEPING_CO_ROLE_ID, SLEEPING_CROSS_ROLE_ID, TICKET_CLOSERS, implied_role_ids,
+)
 
 from elbow_helper.agent.engine.models import AgentRequestContext
 
@@ -59,12 +62,13 @@ ACCESS_CWL_HELPER = "cwl_helper"
 ACCESS_EXAMINER = "examiner"
 ACCESS_RECRUITER_OR_CORE = "recruiter_or_core"
 ACCESS_LEAD_OR_RECRUITER = "lead_or_recruiter"
+ACCESS_TICKET_CLOSER = "ticket_closer"
 ACCESS_LEAD_PLUS_OR_CWL_HELPER = "lead_plus_or_cwl_helper"
 ACCESS_LEAD_PLUS_OR_CORE = "lead_plus_or_core"
 ACCESS_RECRUITMENT = "recruitment"
 ACCESS_PROMOTION = "promotion"
 ACCESS_CWL = "cwl"
-ACCESS_ROLE_SETS = {
+CHANNEL_ACCESS_ROLES = {
     ACCESS_LEAD: LEAD,
     ACCESS_LEAD_PLUS: LEAD_PLUS,
     ACCESS_CORE: CORE,
@@ -79,6 +83,8 @@ ACCESS_ROLE_SETS = {
     ACCESS_PROMOTION: EXAMINERS | LEAD_PLUS | CORE,
     ACCESS_CWL: CWL_HELPERS | LEAD_PLUS | CORE,
 }
+# The roles that share a command may read different channels.
+ACCESS_ROLE_SETS = {**CHANNEL_ACCESS_ROLES, ACCESS_TICKET_CLOSER: TICKET_CLOSERS}
 ACCESS_VIEW_AUDIT_LOG = "View Audit Log"
 READ_ACCESS_ROLE_SETS = {
     level: roles | {SLEEPING_CO_ROLE_ID, SLEEPING_CROSS_ROLE_ID} if LEAD <= roles else roles

@@ -47,13 +47,14 @@ async def prepare_support_reopen(context: AgentRequestContext,
     channel = await resolve_channel(context, values.get("channel_id") or context.source_message.channel.id)
     if not isinstance(channel, discord.TextChannel):
         raise ActionRefused("That ticket couldn't be reopened.")
+    requester = context.guild.get_member(context.member.id)
     info = workflow.support_ticket_registration(channel.id)
-    if (info is None or info.get("_closing") or info.get("source", "reactivation") in {"recruitment", "reactivation"}
-            or not workflow.can_manage_registered_ticket(context.member, channel, info)):
+    if (requester is None or info is None or info.get("_closing") or info.get("source", "reactivation") in {"recruitment", "reactivation"}
+            or not workflow.can_manage_registered_ticket(requester, channel, info)):
         raise ActionRefused("That ticket couldn't be reopened.")
     check_bot_post_access(channel, context.guild.me)
     owner = workflow.support_reopen_state(context.guild, channel)
-    check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+    check_member(owner, context.guild.me, requester=requester, guild=context.guild)
     before = channel.overwrites_for(owner).send_messages
     if before is True:
         return {"status": "no_change"}
@@ -65,13 +66,13 @@ async def prepare_support_reopen(context: AgentRequestContext,
     )
 
     async def recheck() -> str | None:
+        current = context.guild.get_member(context.member.id)
         live_info = workflow.support_ticket_registration(channel.id)
-        if (live_info != info or live_info.get("_closing")
-                or live_info.get("source", "reactivation") in {"recruitment", "reactivation"}
-                or not workflow.can_manage_registered_ticket(context.member, channel, live_info)):
+        if (current is None or live_info != info
+                or not workflow.can_manage_registered_ticket(current, channel, live_info)):
             return "The requester can no longer reopen support tickets."
         check_bot_post_access(channel, context.guild.me)
-        check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+        check_member(owner, context.guild.me, requester=current, guild=context.guild)
         if workflow.support_reopen_state(context.guild, channel) != owner:
             return "The support ticket owner changed after the card was shown."
         if channel.overwrites_for(owner).send_messages != before:

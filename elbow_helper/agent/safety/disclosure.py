@@ -11,7 +11,10 @@ from typing import Any
 
 import discord
 
-from elbow_helper.agent.safety.access import READ_ACCESS_ROLE_SETS, ACCESS_VIEW_AUDIT_LOG, KNOWN_ACCESS_REQUIREMENTS, has_reader_access_requirements, has_audience_access_requirements, reader_clearance, role_clears_reader_level
+from elbow_helper.agent.safety.access import (
+    CHANNEL_ACCESS_ROLES, READ_ACCESS_ROLE_SETS, ACCESS_VIEW_AUDIT_LOG, KNOWN_ACCESS_REQUIREMENTS,
+    has_reader_access_requirements, has_audience_access_requirements, reader_clearance, role_clears_reader_level,
+)
 from elbow_helper.agent.engine.models import AgentRequestContext, EvidenceScope
 from elbow_helper.configuration import channels as channel_ids
 from elbow_helper.configuration.roles import MEMBERS
@@ -444,7 +447,7 @@ def source_access_levels(channel, guild, *, examination_queries=None):
     if grants & MEMBERS:
         return (frozenset() if _role_category_levels(channel, guild, "") is not None
                 else None)
-    matching = [level for level in READ_ACCESS_ROLE_SETS
+    matching = [level for level in CHANNEL_ACCESS_ROLES
                 if all(role_clears_reader_level(grant, level) for grant in grants)]
     if matching:
         smallest = min(matching, key=lambda level: (len(READ_ACCESS_ROLE_SETS[level]), level))

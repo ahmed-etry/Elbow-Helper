@@ -18,7 +18,7 @@ from elbow_helper.configuration.channels import (
     TICKETS_LOG,
 )
 from elbow_helper.configuration.guild import GUILD_ID
-from elbow_helper.configuration.roles import EXAMINERS, LEAD, RECRUITERS
+from elbow_helper.configuration.roles import LEAD, PROMOTION_TICKET_MANAGERS, SUPPORT_TICKET_MANAGERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 
 from .closure import TicketClosureMixin
@@ -34,7 +34,7 @@ class SupportCommandMixin(TicketClosureMixin):
     def can_manage_registered_ticket(member, channel, info):
         source = info.get("source", "reactivation")
         if source == "examination":
-            allowed = LEAD | EXAMINERS
+            allowed = PROMOTION_TICKET_MANAGERS
             if channel.category_id != EXAMINATION_TICKET_CATEGORY:
                 return False
         elif source == "panel":
@@ -48,7 +48,7 @@ class SupportCommandMixin(TicketClosureMixin):
         elif source == "recruitment":
             return False
         else:
-            allowed = LEAD | RECRUITERS
+            allowed = SUPPORT_TICKET_MANAGERS
         return any(role.id in allowed for role in member.roles)
 
     def support_reopen_state(self, guild: discord.Guild,
@@ -66,13 +66,13 @@ class SupportCommandMixin(TicketClosureMixin):
 
     def prepare_support_close(self, guild: discord.Guild | None,
                               channel: discord.abc.GuildChannel | None,
-                              actor: discord.Member) -> dict[str, object]:
+                              actor: discord.Member | None) -> dict[str, object]:
         if guild is None or not isinstance(channel, discord.TextChannel):
             return {"issue": "Use this command inside a support ticket."}
         ticket_info = self.ticket_state.registration(channel.id)
         if ticket_info is None:
             return {"issue": "This channel is not a ticket created by Elbow Helper."}
-        if not self.can_manage_registered_ticket(actor, channel, ticket_info):
+        if actor is None or not self.can_manage_registered_ticket(actor, channel, ticket_info):
             return {"issue": "You don't have permission to use these controls."}
         if ticket_info.get("_status", "open") != "open":
             return {"issue": "That isn't available any more. Open the list again."}
