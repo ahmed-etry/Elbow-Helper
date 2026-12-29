@@ -50,7 +50,9 @@ class TicketMixin:
         if str(channel.id) in self.recruitment_state.state.get("native_reviews", {}):
             await self._forget_native_review(channel.id)
 
-    async def start_native_ticket(self, channel: discord.TextChannel, opener_message: discord.Message) -> None:
+    async def start_native_ticket(
+        self, channel: discord.TextChannel, opener_message: discord.Message, *, application: dict | None,
+    ) -> None:
         if not is_application_ticket(self.bot, channel) or opener_message.channel.id != channel.id:
             raise ValueError("Invalid recruitment ticket opener")
 
@@ -64,7 +66,7 @@ class TicketMixin:
 
         if not await self.recruitment_state.change(claim):
             return
-        await self._process_applicant_ticket(channel, opener_message)
+        await self._process_applicant_ticket(channel, application=application, opener_message=opener_message)
 
     def _build_inactive_ticket_reminder_embed(
         self,

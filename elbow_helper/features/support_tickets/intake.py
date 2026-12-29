@@ -216,11 +216,17 @@ class PanelIntakeMixin:
             _ticket_name(kind, owner), category=category, topic=_topic(owner, kind), overwrites=overwrites,
         )
         try:
-            saved = await self.ticket_state.register(channel.id, {
+            registration = {
                 "owner": owner.id, "source": source, "kind": kind, "panel": BUTTONS[kind][0],
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "_intake_pending": kind in APPLICATIONS or source != "panel",
-            }, actor_id=owner.id, via="button")
+            }
+            if kind == "join":
+                registration["_application"] = {
+                    "play_style": pace,
+                    "answers": [{"question": question, "answer": answer} for question, answer in answers.items()],
+                }
+            saved = await self.ticket_state.register(channel.id, registration, actor_id=owner.id, via="button")
             if not saved:
                 raise RuntimeError("Ticket registration already exists")
             starter = await channel.send(**opening)
@@ -244,7 +250,13 @@ class PanelIntakeMixin:
                 workflow = self.bot.get_cog(_destination(kind)[2])
                 if workflow is None:
                     return
-                await workflow.start_native_ticket(channel, starter)
+                if kind == "join":
+                    info = self.ticket_state.registration(channel.id)
+                    if not info or not info.get("_intake_pending"):
+                        return
+                    await workflow.start_native_ticket(channel, starter, application=info.get("_application"))
+                else:
+                    await workflow.start_native_ticket(channel, starter)
             await self.ticket_state.finish_intake(channel.id)
         except Exception:
             # Keep the submitted answers and pending handoff if a workflow is unavailable.
@@ -261,7 +273,8 @@ class PanelIntakeMixin:
             try:
                 async with self._dev_lock if kind in APPLICATIONS else nullcontext():
                     async for message in channel.history(limit=10, oldest_first=True):
-                        if message.author.id == self.bot.user.id and message.embeds and info["owner"] in message.raw_mentions:
+                        if (message.author.id == self.bot.user.id and info["owner"] in message.raw_mentions
+                                and (info.get("_application") or message.embeds)):
                             await self._start_panel_workflow(channel, message, kind, info["owner"])
                             break
             except discord.HTTPException:

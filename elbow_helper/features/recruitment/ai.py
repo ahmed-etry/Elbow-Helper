@@ -95,8 +95,8 @@ def _format_applicant_review(response: str) -> str:
 class AIMixin:
 
     @staticmethod
-    def _extract_application_answers(first_message: discord.Message) -> str:
-        """Extract the structured application answers from the ticket opener message."""
+    def _legacy_application_answers(first_message: discord.Message) -> str:
+        """Read Ticket Tool forms and pre-upgrade tickets awaiting review."""
         if not first_message.embeds or len(first_message.embeds) <= 1:
             return ""
 
@@ -217,22 +217,22 @@ class AIMixin:
     async def before_cleanup_applicant_ai(self):
         await self.bot.wait_until_ready()
 
-    async def _process_applicant_ticket(self, channel: discord.TextChannel, opener_message: discord.Message | None = None) -> None:
+    async def _process_applicant_ticket(
+        self, channel: discord.TextChannel, *, application: dict | None = None,
+        opener_message: discord.Message | None = None,
+    ) -> None:
         if not is_application_ticket(self.bot, channel):
             return
         try:
-            if opener_message is None:
-                await asyncio.sleep(5)
-                try:
-                    messages = [msg async for msg in channel.history(limit=1, oldest_first=True)]
-                except discord.NotFound:
-                    return  # The ticket was deleted.
-                if not messages:
-                    return
-                first_msg = messages[0]
+            if application is not None:
+                content = json.dumps(application, ensure_ascii=False)
             else:
-                first_msg = opener_message
-            content = self._extract_application_answers(first_msg)
+                if opener_message is None:
+                    await asyncio.sleep(5)
+                    opener_message = await anext(channel.history(limit=1, oldest_first=True), None)
+                if opener_message is None:
+                    return
+                content = self._legacy_application_answers(opener_message)
             if not content.strip():
                 return
             try:

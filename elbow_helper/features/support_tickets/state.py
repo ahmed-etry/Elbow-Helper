@@ -128,6 +128,7 @@ class TicketState:
             if info is None:
                 return False
             info.pop("_intake_pending", None)
+            info.pop("_application", None)
             return True
         return await self._change(edit)
 
