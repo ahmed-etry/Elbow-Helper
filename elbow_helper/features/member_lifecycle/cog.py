@@ -62,6 +62,7 @@ class MemberLifecycle(commands.Cog, TicketIndexMixin, ReportsMixin):
             source=LifecycleRecordSource(self.lifecycle_state, lambda: getattr(bot, "people_reads", None)),
         )
         self._ticket_index_lock = asyncio.Lock()
+        self._applicant_cleanup_lock = asyncio.Lock()
         self._ticket_index_task: asyncio.Task | None = None
         self._report_cleanup_tasks: set[asyncio.Task[None]] = set()
         self.invite_cache: dict[str, dict[str, Any]] = {}

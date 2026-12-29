@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import discord
-from elbow_helper.infrastructure.discord.interactions import send_bound_view
+from elbow_helper.infrastructure.discord.interactions import edit_original_bound_view
 from elbow_helper.infrastructure.discord.pagination import format_page_footer
 from elbow_helper.infrastructure.discord.pagination import NEXT_PAGE_LABEL
 from elbow_helper.infrastructure.discord.pagination import PREV_PAGE_LABEL
@@ -12,11 +13,17 @@ from elbow_helper.infrastructure.discord.views import BaseTimeoutView
 
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import APPLICANT_ROLE_ID
+from .config import APPLICANT_LINGER_DAYS
 
 if TYPE_CHECKING:
     from .cog import MemberLifecycle
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _overdue(member, cutoff):
+    return (member.joined_at is not None and member.joined_at <= cutoff
+            and any(role.id == APPLICANT_ROLE_ID for role in member.roles))
 
 
 class ApplicantCleanupSelect(discord.ui.Select):
@@ -40,6 +47,8 @@ class ApplicantCleanupSelectView(BaseTimeoutView):
         self.cog = cog
         self.report_message_id = report_message_id
         self.applicants = applicants
+        report = cog.state.get("applicant_reports", {}).get(str(report_message_id), {})
+        self.report_ids = {str(uid) for uid in report.get("applicant_ids", [])}
         self.page_size = 25
         self.page_index = 0
         self.selected_ids = {str(applicant_id) for applicant_id, _ in applicants}
@@ -151,17 +160,67 @@ class ApplicantCleanupSelectView(BaseTimeoutView):
         except (discord.InteractionResponded, discord.NotFound):
             pass
 
-        reason = f"Overdue applicant review started by {interaction.user}"
-        for uid in sorted(self.selected_ids):
-            member = guild.get_member(int(uid))
-            if not member:
-                continue
-            try:
-                await member.kick(reason=reason)
-            except (discord.Forbidden, discord.HTTPException):
-                continue
+        async with self.cog._applicant_cleanup_lock:
+            key = str(self.report_message_id)
+            report = self.cog.state.get("applicant_reports", {}).get(key)
+            if not report or not report.get("active"):
+                await interaction.followup.send(
+                    "This report is closed. A new one is posted when applicants go overdue.", ephemeral=True,
+                )
+                return
 
-        await self.cog.close_applicant_report(self.report_message_id, guild)
+            report_ids = {str(uid) for uid in report.get("applicant_ids", [])}
+            if report_ids != self.report_ids:
+                self.stop()
+                await interaction.delete_original_response()
+                return
+            selected = self.selected_ids & report_ids
+            if not selected:
+                await interaction.followup.send("No overdue applicants were found.", ephemeral=True)
+                return
+
+            async def keep_remaining(ids):
+                def edit(connection, state):
+                    current = state["applicant_reports"].get(key)
+                    if not current or not current.get("active"):
+                        return None
+                    current["applicant_ids"] = sorted(int(uid) for uid in ids)
+                    return ()
+                return await self.cog.lifecycle_state.change(edit)
+
+            if not await keep_remaining(selected):
+                return
+
+            reason = f"Overdue applicant review started by {interaction.user}"
+            cutoff = datetime.now(timezone.utc) - timedelta(days=APPLICANT_LINGER_DAYS)
+            failed = []
+            for uid in sorted(selected):
+                try:
+                    member = await guild.fetch_member(int(uid))
+                except discord.NotFound:
+                    continue
+                except (discord.Forbidden, discord.HTTPException):
+                    failed.append(int(uid))
+                    continue
+                if not _overdue(member, cutoff):
+                    continue
+                try:
+                    await member.kick(reason=reason)
+                except (discord.Forbidden, discord.HTTPException):
+                    failed.append(int(uid))
+
+            if failed:
+                await keep_remaining(failed)
+                self.stop()
+                remaining = [row for row in self.applicants if row[0] in failed]
+                view = ApplicantCleanupSelectView(self.cog, self.report_message_id, remaining)
+                await edit_original_bound_view(
+                    interaction, content="I couldn't remove everyone. These applicants remain.\n" + view.content(),
+                    view=view,
+                )
+                return
+            else:
+                await self.cog.close_applicant_report(self.report_message_id, guild)
 
         try:
             self.stop()
@@ -205,20 +264,28 @@ class ApplicantCleanupView(BaseTimeoutView):
             )
             return
 
+        await interaction.response.defer(ephemeral=True, thinking=True)
         applicant_ids = report.get("applicant_ids", [])
-        applicant_role = guild.get_role(APPLICANT_ROLE_ID)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=APPLICANT_LINGER_DAYS)
         applicants: list[tuple[int, str]] = []
         for uid in applicant_ids:
             member = guild.get_member(int(uid))
-            # Only people who are still applicants when the button is pressed.
-            if not member or applicant_role is None or applicant_role not in member.roles:
-                continue
-            applicants.append((member.id, member.display_name))
+            if member is None:
+                try:
+                    member = await guild.fetch_member(int(uid))
+                except discord.NotFound:
+                    continue
+                except discord.HTTPException:
+                    await interaction.edit_original_response(
+                        content="I couldn't reach the server right now. Try again in a moment.")
+                    return
+            if _overdue(member, cutoff):
+                applicants.append((member.id, member.display_name))
 
         if not applicants:
-            await interaction.response.send_message("No overdue applicants were found.", ephemeral=True)
+            await interaction.edit_original_response(content="No overdue applicants were found.")
             await self.cog.close_applicant_report(self.report_message_id, guild)
             return
 
         view = ApplicantCleanupSelectView(self.cog, self.report_message_id, applicants)
-        await send_bound_view(interaction, content=view.content(), view=view, ephemeral=True)
+        await edit_original_bound_view(interaction, content=view.content(), view=view)
