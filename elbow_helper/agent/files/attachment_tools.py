@@ -229,7 +229,7 @@ async def import_xlsx_attachment(
     context.state.source_channels.add(report.channel_id)
     if len(report.sheets) == 1:
         return report.page()
-    return report.manifest()
+    return {**report.manifest(), "source_channel_id": report.channel_id}
 
 
 async def read_xlsx_import(

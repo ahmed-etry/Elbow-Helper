@@ -354,12 +354,15 @@ def parse_xlsx(data: bytes) -> tuple[tuple[XlsxSheet, ...], int]:
         parsed = []
         total_cells = 0
         for worksheet in workbook.worksheets:
-            if worksheet.max_row > MAX_XLSX_ROWS + 1 or worksheet.max_column > MAX_XLSX_COLUMNS:
+            if (worksheet.max_row is not None and worksheet.max_row > MAX_XLSX_ROWS + 1
+                    or worksheet.max_column is not None and worksheet.max_column > MAX_XLSX_COLUMNS):
                 raise AttachmentValidationError("XLSX exceeds a worksheet shape limit")
             values: list[tuple[str, ...]] = []
             formula_count = 0
             for row_number, row in enumerate(worksheet.iter_rows(), start=1):
                 _check_xlsx_deadline(deadline)
+                if len(row) > MAX_XLSX_COLUMNS:
+                    raise AttachmentValidationError("XLSX exceeds a worksheet shape limit")
                 converted = []
                 for cell in row:
                     if cell.data_type == "f":
