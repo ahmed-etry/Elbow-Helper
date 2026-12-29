@@ -46,9 +46,13 @@ class RequestClashReads:
             response, observed, fetched = await asyncio.shield(self.pending[key])
             if monotonic() - fetched < max_age:
                 return deepcopy(response), observed, True
-        future = asyncio.get_running_loop().create_future()
-        self.pending[key] = future
-        generation = self.generation
+        task = asyncio.create_task(self._fetch(key, fetch, self.generation))
+        task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+        self.pending[key] = task
+        response, observed, _ = await asyncio.shield(task)
+        return deepcopy(response), observed, False
+
+    async def _fetch(self, key, fetch, generation):
         try:
             response = await fetch()
             observed = datetime.now(timezone.utc).isoformat()
@@ -62,11 +66,7 @@ class RequestClashReads:
                         self.bytes -= self.entries.popitem(last=False)[1][3]
                     self.entries[key] = (deepcopy(response), observed, fetched, size)
                     self.bytes += size
-            future.set_result((response, observed, fetched))
-            return deepcopy(response), observed, False
-        except BaseException:
-            future.cancel()
-            raise
+            return response, observed, fetched
         finally:
-            if self.pending.get(key) is future:
+            if self.pending.get(key) is asyncio.current_task():
                 self.pending.pop(key, None)
