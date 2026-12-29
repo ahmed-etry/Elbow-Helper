@@ -60,6 +60,13 @@ async def handle_app_command_error(
 
     command_name = interaction.command.qualified_name if interaction.command else "unknown"
     root_error = getattr(error, "original", error)
+    # Discord reports cooldowns as a kind of CheckFailure.
+    cooldown = error if isinstance(error, app_commands.CommandOnCooldown) else root_error
+    if isinstance(cooldown, app_commands.CommandOnCooldown):
+        log_command_usage(interaction, "failed")
+        await warn(interaction, _format_cooldown_message(cooldown.retry_after))
+        return
+
     denied = isinstance(error, app_commands.CheckFailure) or isinstance(root_error, app_commands.CheckFailure)
     log_command_usage(interaction, "denied" if denied else "failed")
 
@@ -72,16 +79,6 @@ async def handle_app_command_error(
         app_commands.TransformerError,
     ):
         await warn(interaction, "That input wasn't recognized. Check the command options and try again.")
-        return
-
-    if isinstance(error, app_commands.CommandOnCooldown) or isinstance(
-        root_error,
-        app_commands.CommandOnCooldown,
-    ):
-        cooldown_error = (
-            error if isinstance(error, app_commands.CommandOnCooldown) else root_error
-        )
-        await warn(interaction, _format_cooldown_message(cooldown_error.retry_after))
         return
 
     log_interaction_error(interaction, root_error, source=f"app_command.{command_name}")
