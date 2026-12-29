@@ -42,6 +42,7 @@ BEFORE = {"query_bot_data": SQL_GUIDE}
 ADDED = {"read_hibernation": HIBERNATION_SOURCE, "read_active_hibernation": HIBERNATION_SOURCE}
 SEASON = "CWL season key: the league's month, YYYY-MM, or a key a read returned."
 REPLACES_CARD_ID = "replaces_card_id"
+CARD_ONLY = "card_only"
 
 
 def _note(name, definition):
@@ -96,6 +97,7 @@ def model_definition(registry, name):
     properties = {field: _codes(_season(detail) if field in ("season", "season_keys") else detail)
                   for field, detail in schema.get("properties", {}).items()}
     if tool.action_class in (ActionClass.CHANGE, ActionClass.IRREVERSIBLE):
+        properties[CARD_ONLY] = {"type": "boolean", "description": "Finish with just the Confirm card."}
         properties[REPLACES_CARD_ID] = {
             "type": "integer",
             "minimum": 1,
