@@ -12,15 +12,17 @@ from elbow_helper.configuration.channels import (
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import LEAD, RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX, DEFAULT_THUMBNAIL_URL
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
 from elbow_helper.infrastructure.discord.interactions import deny, fail, warn
 
 from .applications.roles import CWL, LEADERSHIP, TRACKS
+from .config import TICKET_TYPES
 
 LOGGER = logging.getLogger(__name__)
 
 PANELS = {
     GET_STARTED_CHANNEL: ("join", "question"),
-    PORTAL_ROOM: ("question", LEADERSHIP, "clan_promo", "elder_promo", CWL),
+    PORTAL_ROOM: ("question", LEADERSHIP, *PROMOTION_TICKET_TYPES, CWL),
     SPECIALISATIONS_CHANNEL: (
         "orator", "host", "recruiter", "diplomat", "oracle", "examiner", "clan_mom", "coach", "general",
     ),
@@ -29,11 +31,10 @@ PANELS = {
 BUTTONS = {
     "join": ("Join the clan family", None),
     "alliance_member": ("Alliance member", "💪"),
-    "question": ("Questions", "❓"),
-    LEADERSHIP: ("Join our leadership", "👑"),
-    "clan_promo": ("Clan Promotion", "🏡"),
-    "elder_promo": ("Elder Promotion", "🪬"),
-    CWL: ("Helper CWL", "🏅"),
+    "question": ("Questions", TICKET_TYPES["question"]["emoji"]),
+    LEADERSHIP: ("Join our leadership", TICKET_TYPES["join_leadership"]["emoji"]),
+    **{kind: (details["title"], details["emoji"]) for kind, details in PROMOTION_TICKET_TYPES.items()},
+    CWL: ("Helper CWL", TICKET_TYPES[CWL]["emoji"]),
     **{key: (f"{TRACKS[key].label} Intern", emoji) for key, emoji in zip(
         PANELS[SPECIALISATIONS_CHANNEL], ("📣", "🤵", "💼", "🏦", "💾", "📋", "👩", "🥎", "🪖"), strict=True,
     )},

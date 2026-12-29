@@ -11,6 +11,7 @@ import discord
 
 from elbow_helper.configuration.channels import EXAMINATION_ROOM, EXAMINATION_TICKET_CATEGORY
 from elbow_helper.configuration.roles import LEAD
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES, legacy_ticket_name
 
 from ..intake.logic import apply_completed_route
 from ..intake.logic import default_case_fields
@@ -18,7 +19,6 @@ from ..intake.logic import is_valid_route
 from ..config import REQUIRED_FIELD_MAX_RETRIES
 from ..config import REQUIRED_FIELD_RETRY_DELAY
 from .fields import QUESTION_MAP
-from .fields import TICKET_RENAME
 from .fields import _extract_ticket_lines
 from .fields import _normalize_question
 from .fields import _parse_tickettool_description
@@ -138,12 +138,6 @@ class ExaminationRoutingFlowMixin:
             return None
         return None
 
-    def _sanitize_username(self, opener: discord.abc.User) -> str:
-        # Convert a username to a safe channel suffix.
-        safe_user = opener.name if hasattr(opener, "name") else str(opener)
-        username = re.sub(r"[^a-zA-Z0-9]", "-", safe_user).strip("-").lower()
-        return username or "user"
-
     async def _rename_ticket_channel(
         self,
         channel: discord.TextChannel,
@@ -153,11 +147,10 @@ class ExaminationRoutingFlowMixin:
         # Apply the promotion ticket naming schema.
         if not opener:
             return
-        label = TICKET_RENAME.get(ticket_type)
+        label = PROMOTION_TICKET_TYPES.get(ticket_type)
         if not label:
             return
-        username = self._sanitize_username(opener)
-        new_name = f"{label['emoji']}｜{label['short']}-{username}"
+        new_name = legacy_ticket_name(label, opener.name)
         if channel.name == new_name:
             return
         try:
@@ -751,7 +744,7 @@ class ExaminationRoutingFlowMixin:
         registration = self._native_ticket_registration(channel.id)
         if (channel.category_id != EXAMINATION_TICKET_CATEGORY or not registration
                 or registration.get("_status", "open") != "open"
-                or registration.get("kind") not in {"clan_promo", "elder_promo"}
+                or registration.get("kind") not in PROMOTION_TICKET_TYPES
                 or opener_message.channel.id != channel.id):
             raise ValueError("Invalid native examination ticket")
         opener = channel.guild.get_member(registration["owner"]) or await channel.guild.fetch_member(registration["owner"])

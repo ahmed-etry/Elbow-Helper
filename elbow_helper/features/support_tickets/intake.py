@@ -26,8 +26,10 @@ from elbow_helper.configuration.roles import (
     RECRUITER_ROLE_ID,
 )
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
+from elbow_helper.configuration.tickets import (
+    PROMOTION_TICKET_TYPES, TICKET_OPEN, recruitment_prefix, support_ticket_name,
+)
 from elbow_helper.data.events import finish_on_cancel
-from elbow_helper.features.recruitment.config import TICKET_BASE_PREFIX, TICKET_OPEN
 
 from .applications.access import CASE_KINDS
 from .applications.intake import Facts, facts_from_starter
@@ -36,14 +38,13 @@ from .config import TICKET_TOOL_ID, TICKET_TYPES
 from .panels import BUTTONS, RecruitmentCloseView
 
 LOGGER = logging.getLogger(__name__)
-EXAMS = {"clan_promo", "elder_promo"}
 APPLICATIONS = CASE_KINDS | TRACKS.keys()
 
 
 def _destination(kind):
     if kind == "join":
         return "recruitment", RECRUITMENT_TICKET_CATEGORY, "Recruitment"
-    if kind in EXAMS:
+    if kind in PROMOTION_TICKET_TYPES:
         return "examination", EXAMINATION_TICKET_CATEGORY, "Examination"
     return "panel", SUPPORT_TICKET_CATEGORY, None
 
@@ -52,7 +53,7 @@ def _teams(kind):
     """Roles who can see the ticket, and the subset notified in the opener."""
     if kind == "join":
         return LEAD | RECRUITERS, (MAIN_RECRUITER_ROLE_ID, RECRUITER_ROLE_ID)
-    if kind in EXAMS:
+    if kind in PROMOTION_TICKET_TYPES:
         return LEAD_PLUS | EXAMINERS, ()
     if kind in TRACKS:
         track = TRACKS[kind]
@@ -86,10 +87,9 @@ def _overwrites(guild, owner, kind):
 
 def _ticket_name(kind: str, owner: discord.Member) -> str:
     if kind == "join":
-        return f"{TICKET_OPEN}{TICKET_BASE_PREFIX}{owner.name}"
+        return recruitment_prefix(TICKET_OPEN) + owner.name
     key = "intern" if kind in TRACKS else "join_leadership" if kind == LEADERSHIP else kind
-    details = TICKET_TYPES[key]
-    return f"{details['emoji']}｜{details['short']}-{owner.name}"
+    return support_ticket_name(TICKET_TYPES[key], owner.name)
 
 
 def _opening(cog, owner, kind, pace, answers, roles):

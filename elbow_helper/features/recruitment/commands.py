@@ -27,14 +27,13 @@ from elbow_helper.configuration.roles import LEAD
 from elbow_helper.configuration.roles import MEMBER_ROLE_ID
 from elbow_helper.configuration.roles import RECRUITERS
 from elbow_helper.configuration.roles import TRIAL_ROLE_ID
+from elbow_helper.configuration.tickets import TICKET_ACCEPTED, TICKET_TRIAL_ENDED
 
 from elbow_helper.domain.player_tags import parse_player_tag_list
 from elbow_helper.infrastructure.discord.renames import rename_notice
 
 from .config import DECLINED_TICKET_PREFIXES
-from .config import TICKET_ACCEPTED
 from .config import TICKET_CLOSE_DELAY_SECONDS
-from .config import TICKET_TRIAL_ENDED
 from .config import TRIAL_DAYS_DEFAULT
 from .helpers import new_ticket_name
 from .statements import ACCEPT_TEMPLATE
@@ -75,8 +74,7 @@ class RecruitmentCommandMixin:
         if not isinstance(channel, discord.TextChannel):
             return {"issue": "Run this command in a server text channel."}
         current_name = await self.bot.channel_renames.name(channel)
-        new_name = (current_name.replace(TICKET_TRIAL_ENDED, TICKET_ACCEPTED)
-                    if TICKET_TRIAL_ENDED in current_name else current_name)
+        new_name = new_ticket_name(current_name, [(TICKET_TRIAL_ENDED, TICKET_ACCEPTED)]) or current_name
         trial_role = guild.get_role(TRIAL_ROLE_ID) if TRIAL_ROLE_ID else None
         member_role = guild.get_role(MEMBER_ROLE_ID) if MEMBER_ROLE_ID else None
         alliance_role = (guild.get_role(ALLIANCE_MEMBER_ROLE_ID)

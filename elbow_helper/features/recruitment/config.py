@@ -5,6 +5,10 @@ from __future__ import annotations
 from elbow_helper.configuration.roles import (
     APPLICANT_ROLE_ID, TRIAL_ROLE_ID,
 )
+from elbow_helper.configuration.tickets import (
+    TICKET_BASE_PREFIX, TICKET_DECLINED, TICKET_ON_TRIAL, TICKET_OPEN, TICKET_TRIAL_ENDED,
+    recruitment_prefix,
+)
 
 
 def managed_role_ids() -> frozenset[int]:
@@ -17,27 +21,13 @@ REMINDER_HOURS = 18
 APPLICANT_AI_CLEANUP_HOURS = 12
 TICKET_CLOSE_DELAY_SECONDS = 24 * 60 * 60
 
-# Each status is the emoji at the front of a recruitment ticket channel name.
-TICKET_OPEN = "🚧"
-TICKET_LINKED = "🔗"
-TICKET_DECLINED = "⛔"
-TICKET_ON_TRIAL = "⏳"
-TICKET_TRIAL_ENDED = "🤔"
-TICKET_ACCEPTED = "✅"
-
-TICKET_STATUS_ORDER = [
-    TICKET_OPEN, TICKET_LINKED, TICKET_DECLINED,
-    TICKET_ON_TRIAL, TICKET_TRIAL_ENDED, TICKET_ACCEPTED,
-]
-
-TICKET_BASE_PREFIX = "ticket-"
 TRIAL_TICKET_PREFIXES_START = [
-    (f"{TICKET_OPEN}{TICKET_BASE_PREFIX}", f"{TICKET_ON_TRIAL}{TICKET_BASE_PREFIX}"),
+    (recruitment_prefix(TICKET_OPEN), recruitment_prefix(TICKET_ON_TRIAL)),
 ]
 TRIAL_TICKET_PREFIXES_END = [
-    (f"{TICKET_ON_TRIAL}{TICKET_BASE_PREFIX}", f"{TICKET_TRIAL_ENDED}{TICKET_BASE_PREFIX}"),
+    (recruitment_prefix(TICKET_ON_TRIAL), recruitment_prefix(TICKET_TRIAL_ENDED)),
 ]
 DECLINED_TICKET_PREFIXES = [
-    (f"{status}{TICKET_BASE_PREFIX}", f"{TICKET_DECLINED}{TICKET_BASE_PREFIX}")
+    (recruitment_prefix(status), recruitment_prefix(TICKET_DECLINED))
     for status in (TICKET_OPEN, TICKET_ON_TRIAL, TICKET_TRIAL_ENDED)
-] + [(TICKET_BASE_PREFIX, f"{TICKET_DECLINED}{TICKET_BASE_PREFIX}")]
+] + [(TICKET_BASE_PREFIX, recruitment_prefix(TICKET_DECLINED))]

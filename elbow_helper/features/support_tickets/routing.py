@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 
 import discord
 from discord.ext import commands
 
 from elbow_helper.configuration.channels import SUPPORT_TICKET_CATEGORY
+from elbow_helper.configuration.tickets import TICKET_BASE_PREFIX, legacy_ticket_name
 from elbow_helper.infrastructure.discord.message_text import normalize_message
 
 from .config import SCAN_RETRY_COUNT, SCAN_RETRY_DELAY_SECONDS, STARTUP_SCAN_DELAY_SECONDS, TICKET_TYPES
@@ -17,18 +17,18 @@ LOGGER = logging.getLogger(__name__)
 
 
 class RoutingMixin:
-    async def detect_ticket_type(self, channel: discord.TextChannel) -> tuple[str | None, str | None]:
+    async def detect_ticket_type(self, channel: discord.TextChannel) -> dict[str, str] | None:
         try:
             async for msg in channel.history(limit=10, oldest_first=True):
                 norm = normalize_message(msg.content)
                 if not norm:
                     continue
-                for _, info in TICKET_TYPES.items():
+                for info in TICKET_TYPES.values():
                     if info["trigger"] in norm:
-                        return info["emoji"], info["short"]
+                        return info
         except (discord.Forbidden, discord.HTTPException) as exc:
             LOGGER.warning("Failed to read history in #%s: %s", channel.name, exc)
-        return None, None
+        return None
 
     async def find_ticket_opener(self, channel: discord.TextChannel) -> discord.Member | None:
         try:
@@ -43,10 +43,8 @@ class RoutingMixin:
             LOGGER.warning("Failed to resolve opener in #%s: %s", channel.name, exc)
         return None
 
-    async def rename_ticket(self, channel: discord.TextChannel, emoji: str, short: str, opener: discord.abc.User):
-        safe_user = opener.name if hasattr(opener, "name") else str(opener)
-        username = re.sub(r"[^a-zA-Z0-9]", "-", safe_user).strip("-").lower() or "user"
-        new_name = f"{emoji}｜{short}-{username}"
+    async def rename_ticket(self, channel: discord.TextChannel, details: dict[str, str], opener: discord.abc.User):
+        new_name = legacy_ticket_name(details, opener.name)
         if channel.name == new_name:
             return
         old_name = channel.name
@@ -61,18 +59,18 @@ class RoutingMixin:
         LOGGER.debug("Processing #%s (%s)", channel.name, explain)
         if channel.category_id != SUPPORT_TICKET_CATEGORY:
             return
-        if not channel.name.startswith("ticket-"):
+        if not channel.name.startswith(TICKET_BASE_PREFIX):
             return
 
-        emoji, short = await self.detect_ticket_type(channel)
-        if not emoji or not short:
+        details = await self.detect_ticket_type(channel)
+        if not details:
             return
 
         opener = await self.find_ticket_opener(channel)
         if not opener:
             return
 
-        await self.rename_ticket(channel, emoji, short, opener)
+        await self.rename_ticket(channel, details, opener)
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel):
@@ -80,13 +78,13 @@ class RoutingMixin:
             return
         if channel.category_id != SUPPORT_TICKET_CATEGORY:
             return
-        if not channel.name.startswith("ticket-"):
+        if not channel.name.startswith(TICKET_BASE_PREFIX):
             return
 
         for attempt in range(1, SCAN_RETRY_COUNT + 1):
             await asyncio.sleep(SCAN_RETRY_DELAY_SECONDS)
             await self.process_ticket_channel(channel, explain=f"create attempt {attempt}")
-            if not channel.name.startswith("ticket-"):
+            if not channel.name.startswith(TICKET_BASE_PREFIX):
                 break
 
     async def scan_existing_tickets(self):
@@ -100,7 +98,7 @@ class RoutingMixin:
                 if not category:
                     continue
                 for channel in list(category.channels):
-                    if isinstance(channel, discord.TextChannel) and channel.name.startswith("ticket-"):
+                    if isinstance(channel, discord.TextChannel) and channel.name.startswith(TICKET_BASE_PREFIX):
                         await self.process_ticket_channel(channel, explain="startup scan")
                         await asyncio.sleep(STARTUP_SCAN_DELAY_SECONDS)
         except (discord.Forbidden, discord.HTTPException, RuntimeError):

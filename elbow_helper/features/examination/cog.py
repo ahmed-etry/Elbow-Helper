@@ -16,6 +16,7 @@ from elbow_helper.infrastructure.discord.channel_ordering import reorder_ticket_
 
 from elbow_helper.configuration.channels import EXAMINATION_TICKET_CATEGORY
 from elbow_helper.configuration.roles import EXAMINERS
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES, TICKET_BASE_PREFIX
 
 from .availability import AvailabilityPromptView
 from .availability import ExaminationAvailabilityMixin
@@ -23,7 +24,6 @@ from .followups import ExaminationFollowupMixin
 from .intake import ExaminationPromoIntakeMixin, PromoIntakeView, PromoRouteChangeView
 from .panel import ExaminationPanelMixin, ExaminerPanelView
 from .routing import ExaminationRoutingMixin
-from .routing.fields import TICKET_RENAME
 from .state import ExaminationStateStore
 from .queries import ExaminationQueries
 
@@ -231,9 +231,8 @@ class Examination(
 
     def _get_exam_ticket_type_from_name(self, name: str) -> Optional[str]:
         channel_name = name or ""
-        for candidate_type, label in TICKET_RENAME.items():
-            emoji = str(label.get("emoji", ""))
-            if emoji and channel_name.startswith(f"{emoji}｜"):
+        for candidate_type, label in PROMOTION_TICKET_TYPES.items():
+            if channel_name.startswith(f"{label['emoji']}｜"):
                 return candidate_type
         return None
 
@@ -256,7 +255,7 @@ class Examination(
             return False
 
         name = getattr(channel, "name", "") or ""
-        if name.startswith("ticket-"):
+        if name.startswith(TICKET_BASE_PREFIX):
             return True
         if self._get_exam_ticket_type_from_name(name):
             return True
@@ -392,7 +391,7 @@ class Examination(
                 for channel in list(category.channels):
                     # Only raw TicketTool channels need startup processing.
                     # Already-renamed exam tickets are sorted by name and should not be re-routed on boot.
-                    if isinstance(channel, discord.TextChannel) and channel.name.startswith("ticket-"):
+                    if isinstance(channel, discord.TextChannel) and channel.name.startswith(TICKET_BASE_PREFIX):
                         await self.process_ticket_channel(channel)
                         await asyncio.sleep(1.5)
                 if has_exam_tickets:

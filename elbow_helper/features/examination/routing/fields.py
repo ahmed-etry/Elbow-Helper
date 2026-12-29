@@ -9,27 +9,13 @@ import discord
 
 from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.clans import CLAN_ORDER
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
 from elbow_helper.infrastructure.discord.message_text import normalize_message
 
 from ..availability import _clean_answer
 from ..availability import _normalize_question
 from ..availability import _normalize_text
 from ..availability import _strip_invisible
-
-TICKET_TRIGGERS = {
-    "clan_promo": "will soon check with you regarding your clan promotion",
-    "elder_promo": "will soon check with you regarding your elder promotion",
-}
-
-TICKET_KEYWORDS = {
-    "clan_promo": ["clan promotion"],
-    "elder_promo": ["elder promotion"],
-}
-
-TICKET_RENAME = {
-    "clan_promo": {"emoji": "🏡", "short": "promotion"},
-    "elder_promo": {"emoji": "🪬", "short": "promotion"},
-}
 
 QUESTION_MAP = {
     "what's your town hall level": "th_level",
@@ -45,12 +31,10 @@ def infer_ticket_type(text: str) -> Optional[str]:
     norm = normalize_message(text)
     if not norm:
         return None
-    for ticket_type, trigger in TICKET_TRIGGERS.items():
-        if trigger in norm:
-            return ticket_type
-    for ticket_type, keywords in TICKET_KEYWORDS.items():
-        if any(keyword in norm for keyword in keywords):
-            return ticket_type
+    for key in ("trigger", "title"):
+        for ticket_type, details in PROMOTION_TICKET_TYPES.items():
+            if details[key].casefold() in norm:
+                return ticket_type
     if "promotion" in norm and "elder" in norm:
         return "elder_promo"
     if "promotion" in norm and "clan" in norm:
@@ -184,9 +168,6 @@ def parse_ticket_fields(lines: List[str]) -> Dict[str, str]:
 
 __all__ = [
     "QUESTION_MAP",
-    "TICKET_KEYWORDS",
-    "TICKET_RENAME",
-    "TICKET_TRIGGERS",
     "_extract_ticket_lines",
     "_parse_tickettool_description",
     "extract_clan_codes",

@@ -22,12 +22,11 @@ from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.roles import RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
+from elbow_helper.configuration.tickets import (
+    TICKET_BASE_PREFIX, TICKET_OPEN, TICKET_STATUS_ORDER, TICKET_TRIAL_ENDED, recruitment_prefix,
+)
 
 from .config import REMINDER_HOURS
-from .config import TICKET_BASE_PREFIX
-from .config import TICKET_OPEN
-from .config import TICKET_STATUS_ORDER
-from .config import TICKET_TRIAL_ENDED
 
 
 def _is_ticket_channel(channel: discord.TextChannel) -> bool:
@@ -107,7 +106,7 @@ class TicketMixin:
             return
         if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
             return
-        if not channel.name.startswith("ticket-"):
+        if not channel.name.startswith(TICKET_BASE_PREFIX):
             return
         await asyncio.sleep(15)
         try:
@@ -125,8 +124,7 @@ class TicketMixin:
             if not user:
                 return
             base_name = re.sub(r"[^\w-]", "", user.name.lower())
-            new_name = f"ticket-{base_name}"
-            await self.bot.channel_renames.rename(channel, f"{TICKET_OPEN}{new_name}")
+            await self.bot.channel_renames.rename(channel, recruitment_prefix(TICKET_OPEN) + base_name)
         except discord.NotFound:
             return  # The ticket was deleted.
         except discord.Forbidden:
@@ -185,7 +183,7 @@ class TicketMixin:
                 if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
                     continue
                 name = await self.bot.channel_renames.name(channel)
-                if not any(name.startswith(f"{status}{TICKET_BASE_PREFIX}")
+                if not any(name.startswith(recruitment_prefix(status))
                            for status in (TICKET_OPEN, TICKET_TRIAL_ENDED)):
                     continue
                 try:

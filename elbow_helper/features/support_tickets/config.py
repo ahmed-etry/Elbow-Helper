@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
+
 SCAN_RETRY_COUNT = 5
 SCAN_RETRY_DELAY_SECONDS = 2.0
 STARTUP_SCAN_DELAY_SECONDS = 1.5
@@ -26,16 +28,7 @@ TICKET_TYPES = {
         "emoji": "🤝",
         "short": "intern",
     },
-    "clan_promo": {
-        "trigger": "will soon check with you regarding your clan promotion",
-        "emoji": "🏡",
-        "short": "promotion",
-    },
-    "elder_promo": {
-        "trigger": "will soon check with you regarding your elder promotion",
-        "emoji": "🪬",
-        "short": "promotion",
-    },
+    **PROMOTION_TICKET_TYPES,
     "helper_cwl": {
         "trigger": "thanks for reaching out about cwl assistance",
         "emoji": "🏅",

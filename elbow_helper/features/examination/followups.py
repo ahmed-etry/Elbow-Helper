@@ -12,6 +12,7 @@ import discord
 from discord.ext import commands, tasks
 
 from elbow_helper.configuration.channels import EXAMINATION_ROOM, EXAMINATION_TICKET_CATEGORY
+from elbow_helper.configuration.tickets import TICKET_BASE_PREFIX
 
 from .config import FALLBACK_DELAY
 from .config import RESPONSE_DELAY
@@ -78,7 +79,7 @@ class ExaminationFollowupMixin:
                 ticket_type = self._message_ticket_type(message)
                 if ticket_type:
                     opener = await self.find_ticket_opener(message.channel)
-                    if message.channel.name.startswith("ticket-"):
+                    if message.channel.name.startswith(TICKET_BASE_PREFIX):
                         await self._rename_ticket_channel(message.channel, ticket_type, opener)
                     case = self._ensure_case_entry(message.channel, ticket_type, opener)
                     if not case.get("routing_message_id") and not case.get("routing_inflight"):

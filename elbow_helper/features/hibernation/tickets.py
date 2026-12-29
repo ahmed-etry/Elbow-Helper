@@ -18,6 +18,7 @@ from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 from elbow_helper.configuration.channels import HIBERNATION_FALLBACK, OVERSEEING_TERRACE, RECRUITMENT_TICKET_CATEGORY, TICKETS_LOG
 from elbow_helper.configuration.roles import CORE, LEAD, RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX, DEFAULT_THUMBNAIL_URL
+from elbow_helper.configuration.tickets import TICKET_LINKED, recruitment_prefix
 
 from .config import (
     HIBERNATION_CLAN_NAMES,
@@ -540,7 +541,7 @@ class HibernationTicketMixin:
         embed.add_field(name="Previous Ranks", value=", ".join(rank_role_names) or "*None*", inline=False)
         embed.add_field(name="Hibernating Since", value=str(hibernation_info["hibernation_date"]), inline=False)
         return {
-            "name": f"🔗ticket-{base_name}", "category": category,
+            "name": recruitment_prefix(TICKET_LINKED) + base_name, "category": category,
             "overwrites": overwrites, "visible_role_ids": tuple(visible_role_ids),
             "bot_member_id": bot_member.id if bot_member else None,
             "topic": target.mention, "welcome": welcome, "embed": embed,
