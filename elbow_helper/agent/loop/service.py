@@ -287,6 +287,8 @@ async def _question_context(context):
     instructions = [asdict(instruction) for instruction in context.state.authorized_instructions]
     open_cards = _open_cards(context.state)
     return (f"Request time: {message.created_at.isoformat()}"
+            + ("\nSome image sources were unavailable. Only the images supplied can be inspected."
+               if context.state.image_source_status else "")
             + (f"\nMentioned members: {_json(mentioned)}" if mentioned else "")
             + (f"\nMentioned channels: {_json(channels)}" if channels else "")
             + (f"\nMentioned roles: {_json(roles)}" if roles else "")

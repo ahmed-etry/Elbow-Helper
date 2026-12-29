@@ -116,6 +116,7 @@ async def request_images(context):
         async with asyncio.timeout(available):
             return await _request_images(context, result, time.monotonic() + min(2, available))
     except TimeoutError:
+        _source_status(context, "Request image lookup timed out.")
         return tuple(result)
 
 
@@ -133,7 +134,7 @@ async def earlier_images(context, turns):
         async with asyncio.timeout(available):
             await _earlier_images(context, turns, found, time.monotonic() + min(2, available))
     except TimeoutError:
-        pass
+        _source_status(context, "Earlier image lookup timed out.")
     return found
 
 
@@ -158,6 +159,8 @@ async def _earlier_images(context, turns, found, wait_until):
             await _collect_images(context, _one(source, "an earlier conversation image"), fetched,
                                   MAX_REQUEST_IMAGES, wait_until, earlier=True, misses=misses)
             images = tuple(fetched)
+            if not images:
+                _source_status(context, "An earlier image is no longer available.")
             # A picture that failed to download is read again on the next question.
             if kept is not None and not misses:
                 kept[key] = images
@@ -185,15 +188,16 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
             mime = str(getattr(attachment, "content_type", "") or "").split(";")[0].lower()
             if not mime:
                 mime = EXTENSIONS.get(PurePosixPath(attachment.filename).suffix.lower())
-            if (
-                mime not in MIME_TYPES
-                or getattr(attachment, "size", MAX_IMAGE_BYTES+1) > MAX_IMAGE_BYTES
-            ):
+            if mime not in MIME_TYPES:
+                continue
+            if getattr(attachment, "size", MAX_IMAGE_BYTES+1) > MAX_IMAGE_BYTES:
+                _source_status(context, "An attached image exceeds the size limit.")
                 continue
             try:
                 data = await attachment.read()
             except (discord.HTTPException, OSError, asyncio.TimeoutError):
                 _miss(misses)
+                _source_status(context, "An attached image could not be downloaded.")
                 continue
             if isinstance(data, bytes) and 0 < len(data) <= MAX_IMAGE_BYTES:
                 image = await model_image(data, mime, label_source, source.id, len(result) + 1)
