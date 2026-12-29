@@ -16,6 +16,7 @@ class MemberReadDenialTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         fixture = fixtures.RoleCategoryScopeTests()
         fixture.setUp()
+        fixture.guild.owner_id = 999
         self.fixture = fixture
         self.context = replace(fixture.context, private_pass=True)
 
@@ -33,8 +34,9 @@ class MemberReadDenialTests(unittest.IsolatedAsyncioTestCase):
                     ]})
                     self.context = replace(self.context, state=AgentTurnState())
                     self.assertIsNone(source_access_levels(source, self.context.guild))
-                    if not getattr(source.permissions_for(self.context.member), permission):
-                        self.assertIsNone(await accessible_message_channel(self.context, source.id))
+                    allowed = permission == "view_channel" and isinstance(target, discord.Role)
+                    self.assertEqual(getattr(source.permissions_for(self.context.member), permission), allowed)
+                    self.assertIs(await accessible_message_channel(self.context, source.id), source if allowed else None)
 
     async def test_ordinary_and_configured_member_sources_keep_existing_class(self):
         source = self.fixture.channel(601, 900, grants=[roles.MEMBER_ROLE_ID, 77])
