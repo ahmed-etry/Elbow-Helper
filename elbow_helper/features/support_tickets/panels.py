@@ -41,7 +41,7 @@ BUTTONS = {
 
 QUESTIONS = {
     "join": (
-        "Why this group? How often can you war?",
+        "What made you choose this option?",
         "What kind of member are you?",
         "Why do you plan to leave your previous clan?",
         "What do you find dumb and/or cringe?",
@@ -59,24 +59,35 @@ QUESTIONS = {
 }
 
 JOIN_HINTS = (
-    "What do you want from clan wars outside CWL? Tell us if your accounts or future plans differ.",
+    "How often can you realistically war, and what are you currently working on improving?",
     "Give an example of how you help your clan or work on your attacks.",
     "If you’re coming back after a break or this is your first clan, just say so.",
-    None,
+    "Bad habits, weird vibes, drama, low effort, etc.",
     None,
 )
 
 PATHS = {
     "BE Competitive": (
-        "You want tougher wars and expect to play in most of them. Results matter to you. Even after a triple, "
-        "you look for what could go wrong against a stronger base and practise how to handle it.\n\n"
-        "You can be rusty or still learning and want this kind of challenge. There’s no family-wide triple rate to hit."
+        "You're already a strong attacker for your Town Hall and enjoy playing alongside others who "
+        "take wars seriously. You participate in most wars, put thought into your attacks and hold "
+        "yourself to a higher standard.\n\n"
+        "Even if you're consistently getting three stars, you're still looking for ways to improve. "
+        "That could mean learning a new strategy, refining your current one or challenging yourself "
+        "against stronger bases.\n\n"
+        "We're looking for players who actively pursue better results and are comfortable having "
+        "their attacks reviewed and receiving constructive criticism."
     ),
     "BE Casual": (
-        "You want room to experiment and improve at your own pace. A few regular wars a month is reasonable, "
-        "with no fixed quota. If the same part of your attack keeps failing, we expect you to try something "
-        "different or ask for help.\n\n"
-        "You can war every day and still prefer Casual if you want less pressure on results."
+        "You’d rather play with less pressure on results. You don’t have to be a strong attacker to "
+        "join, and we’re happy for you to improve at your own pace. That improvement still needs to "
+        "happen, though. You could spend months upgrading your account and still be the same "
+        "attacker you were when you joined.\n\n"
+        "We expect you to sign up for regular wars and use both attacks. A few wars a month is "
+        "perfectly reasonable, and regular wars are a great opportunity to practise what you’re "
+        "learning.\n\n"
+        "You might enjoy back-to-back wars just as much as our competitive players do, but prefer "
+        "having more room to experiment, make mistakes and learn without the same pressure to "
+        "perform consistently."
     ),
 }
 
@@ -97,28 +108,63 @@ def _entry_embed(channel_id: int) -> discord.Embed:
     return embed
 
 
-def _pace_embed() -> discord.Embed:
+def _expectations_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="Which clan environment suits you?",
+        title="What we expect from everyone",
         description=(
-            "In both groups, you sign up for regular wars without waiting to be asked, plan your attacks "
-            "and take feedback seriously. Tell us on Discord when life or upgrades get in the way. "
-            "Playing CWL alone usually won’t be enough."
+            "Regardless of which clan you join, **we expect everyone in Brown Elbow to take the "
+            "initiative to improve as an attacker.**\n\n"
+            "You don't need to have everything figured out when you join. We've all had to learn at "
+            "some point, and making mistakes is part of that.\n\n"
+            "Say you've one-starred a base because your army went around the outside instead of "
+            "reaching the Town Hall as you'd planned. Do you watch the replay to figure out where "
+            "your funnel went wrong? Ask a clanmate what they would've done differently? Try a "
+            "different approach in a friendly challenge?\n\n"
+            "And if you've been struggling with the same army for weeks, at what point do you start "
+            "looking into other strategies?\n\n"
+            "Over time, we'd like you to develop an understanding of why you're bringing certain "
+            "troops, spells and equipment, how they work together and how to adapt your attacks to "
+            "different bases.\n\n"
+            "We have experienced attackers, coaches and detailed strategy guides available to you. "
+            "Nobody expects you to magically know what you're doing. **What we do expect is that "
+            "you're willing to find out and put what you learn into practice.**"
         ),
         color=DEFAULT_EMBED_COLOR_HEX,
     )
+    embed.add_field(
+        name="Life comes first",
+        value=(
+            "Many of us have jobs, studies, families and other commitments outside of Clash. That "
+            "includes the people playing in our most competitive clans.\n\n"
+            "There will be times when you can't war as often, need to sit out a CWL or simply want "
+            "to take a break from the game. That's completely understandable. Just keep us in the "
+            "loop when you can, and we'll work around it.\n\n"
+            "At the end of the day, it's a game. We'd much rather you sit out a war than feel "
+            "pressured to sign up when you've got other things going on. All we ask is that when you "
+            "do commit to something, you follow through."
+        ),
+        inline=False,
+    )
+    return embed.set_footer(text="1/2")
+
+
+def _pace_embed() -> discord.Embed:
+    embed = discord.Embed(title="Which sounds more like you?", color=DEFAULT_EMBED_COLOR_HEX)
     for label, detail in PATHS.items():
         name = "BE Casual / Developmental" if label == "BE Casual" else label
         embed.add_field(name=name, value=detail, inline=False)
     embed.add_field(
-        name="If both sound like you",
+        name="Somewhere in between?",
         value=(
-            "Pick what suits you right now. Tell us in the form if you’re working towards the other group "
-            "or want different things for different accounts. Your recruiter will help you find a trial clan."
+            "You might be returning after a long break, still learning the game or working towards "
+            "becoming a competitive player. Choose whichever best reflects how you'd like to play "
+            "right now and tell us about your longer-term goals in your application.\n\n"
+            "Your choice isn't permanent. There's room to move between clans as your account, "
+            "availability and performance change."
         ),
         inline=False,
     )
-    return embed
+    return embed.set_footer(text="2/2")
 
 
 def _can_apply(interaction: discord.Interaction, origin: int, kind: str) -> bool:
@@ -161,15 +207,46 @@ class TicketForm(discord.ui.Modal):
         await fail(interaction)
 
 
+class JoinView(discord.ui.View):
+    """Keep both steps in the applicant's private message."""
+
+    def __init__(self, cog, applicant_id: int, *, choosing: bool = False):
+        super().__init__(timeout=900)
+        self.cog, self.applicant_id = cog, applicant_id
+        if choosing:
+            self.remove_item(self.forward)
+            for label in PATHS:
+                self.add_item(PaceButton(cog, applicant_id, label))
+        else:
+            self.remove_item(self.back)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.applicant_id and _can_apply(interaction, GET_STARTED_CHANNEL, "join"):
+            return True
+        await deny(interaction)
+        return False
+
+    @discord.ui.button(label="Continue →", style=discord.ButtonStyle.primary)
+    async def forward(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.edit_message(
+            embed=_pace_embed(), view=JoinView(self.cog, self.applicant_id, choosing=True),
+        )
+        self.stop()
+
+    @discord.ui.button(label="← Back", style=discord.ButtonStyle.secondary)
+    async def back(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.edit_message(
+            embed=_expectations_embed(), view=JoinView(self.cog, self.applicant_id),
+        )
+        self.stop()
+
+
 class PaceButton(discord.ui.Button):
     def __init__(self, cog, applicant_id: int, label: str):
         super().__init__(label=label, style=discord.ButtonStyle.primary)
         self.cog, self.applicant_id = cog, applicant_id
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        if interaction.user.id != self.applicant_id or not _can_apply(interaction, GET_STARTED_CHANNEL, "join"):
-            await deny(interaction)
-            return
         await interaction.response.send_modal(
             TicketForm(self.cog, GET_STARTED_CHANNEL, "join", self.applicant_id, self.label)
         )
@@ -192,10 +269,9 @@ class PanelButton(discord.ui.Button):
             await deny(interaction)
             return
         if self.kind == "join":
-            choices = discord.ui.View(timeout=900)
-            for label in PATHS:
-                choices.add_item(PaceButton(self.cog, interaction.user.id, label))
-            await interaction.response.send_message(embed=_pace_embed(), view=choices, ephemeral=True)
+            await interaction.response.send_message(
+                embed=_expectations_embed(), view=JoinView(self.cog, interaction.user.id), ephemeral=True,
+            )
         else:
             await interaction.response.send_modal(TicketForm(self.cog, self.origin, self.kind, interaction.user.id))
 
