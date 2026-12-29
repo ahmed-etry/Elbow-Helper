@@ -153,7 +153,7 @@ def war_signal(connection, kind, scope, at):
         (kind, scope, at, MAX_PAGE + 1))][::-1]
     result = war_source_status(kind, scope, at, state, failures)
     if kind == "war_log":
-        checkpoint = json.loads(state["checkpoint_json"]) if state else {}
+        checkpoint = json.loads(state["checkpoint_json"]) if result["last_attempt_at"] is not None else {}
         result["log_limits"] = {"history_complete": bool(checkpoint.get("history_complete")),
                                 "api_history_limit": bool(checkpoint.get("api_history_limit")),
                                 "backfill_pending": "after" in checkpoint}
@@ -190,19 +190,28 @@ def cwl_signals(connection, clans, war_tags, at):
 def war_source_status(kind, scope, at, state, failures):
     """Describe already-read source evidence, shared by single and set reads."""
     cadence = WAR_CADENCES[kind]
-    attempted = state is not None and state["last_attempt_at"] is not None
-    last_good, outcome = (state["last_success_at"], state["last_outcome"]) if attempted else (None, None)
+    # Only the latest checkpoint survives. A later poll can still establish a
+    # previous successful read, but its outcome and payload belong to that poll.
+    latest = state["last_attempt_at"] if state else None
+    overwritten = latest is not None and latest > at
+    attempted = latest is not None and not overwritten
+    last_good = state["last_success_at"] if latest is not None else None
+    if last_good is not None and last_good > at:
+        last_good = None
+    outcome = state["last_outcome"] if attempted else None
     # A source the collector stopped visiting stays due; a failing one moves on.
     overdue = attempted and bool(state["enabled"]) and at > state["next_due_at"] + cadence
-    status = ("not_tracked" if not attempted else "private" if outcome == "private_log" else
+    status = ("unavailable" if overwritten else "not_tracked" if not attempted else
+              "private" if outcome == "private_log" else
               "unavailable" if last_good is None else "stale" if overdue else
               "partial" if outcome == "failed" else "observed")
     result = {"signal": kind, "scope": scope, "requested": {"after": None, "before": None, "as_of": at},
               "status": status, "last_attempt_at": state["last_attempt_at"] if attempted else None,
               "last_good_at": last_good, "last_outcome": outcome,
               "observed": json.loads(state["observed_json"]) if attempted else {},
-              "enabled": bool(state["enabled"]) if state else False,
-              "next_due_at": state["next_due_at"] if state else None, "source_complete": status == "observed",
+              "enabled": None if overwritten else bool(state and state["enabled"]),
+              "next_due_at": state["next_due_at"] if state and not overwritten else None,
+              "source_complete": status == "observed",
               "gaps": [{"after": state["next_due_at"] + cadence, "before": at, "cause": "overdue"}] if overdue else [],
               "failures": failures[-MAX_PAGE:], "cadence_us": cadence, "truncated": len(failures) > MAX_PAGE,
               "privacy_redacted": False, "continuous_state_known": False, "scope_basis": "war_source_status"}

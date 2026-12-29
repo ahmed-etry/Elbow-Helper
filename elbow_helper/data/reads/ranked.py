@@ -70,11 +70,22 @@ def watch_coverage(connection, tag, after, before, at):
         "SELECT * FROM battle_log_coverage WHERE player_tag=? AND first_attempt_at<=? ORDER BY origin", (tag, at))]
     gaps, failed, skipped, polls = [], 0, 0, 0
     clean = [row for row in watchers if row["first_clean_at"] is not None and row["first_clean_at"] <= at]
+    # Watchers keep lifetime totals and failure boundaries, not one row per
+    # successful poll. Only those boundaries can prove an earlier clean read.
+    totals_known = all(row["last_attempt_at"] <= at for row in watchers)
+    failures_known = True
+    for row in watchers:
+        row["spans"] = json.loads(row["failed_spans_json"])
+        if row["last_clean_at"] is not None and row["last_clean_at"] > at:
+            times = [row["first_clean_at"]]
+            for span in row["spans"]:
+                times.extend((span["previous_clean_at"], span["next_clean_at"]))
+            row["last_clean_at"] = max((t for t in times if t is not None and t <= at), default=None)
     for row in watchers:
         polls += row["polls"]
         skipped += row["skipped_entries"]
         others = [other for other in clean if other is not row]
-        for span in json.loads(row["failed_spans_json"]):
+        for span in row["spans"]:
             if span["from_at"] > at:
                 continue
             start = span["previous_clean_at"] if span["previous_clean_at"] is not None else span["from_at"]
@@ -82,15 +93,20 @@ def watch_coverage(connection, tag, after, before, at):
             # Another watcher reading cleanly across the whole span covers it.
             if any(other["first_clean_at"] <= start and other["last_clean_at"] >= stop
                    and not any(overlaps(s["from_at"], s["next_clean_at"], start, stop)
-                               for s in json.loads(other["failed_spans_json"]))
+                               for s in other["spans"])
                    for other in others):
                 continue
-            if overlaps(start, stop, after, end):
+            if not overlaps(start, stop, after, end):
+                continue
+            bounded = after <= span["from_at"] and span["last_at"] < end
+            if bounded:
                 failed += span["polls"]
+            elif span["from_at"] < end and span["last_at"] >= after:
+                failures_known = False
             gaps.append({"after": start, "before": stop, "cause": "log_not_read",
-                         "reasons": dict(sorted(span["reasons"].items()))})
+                         "reasons": dict(sorted(span["reasons"].items())) if bounded else {}})
     first = min((row["first_clean_at"] for row in clean), default=None)
-    last = max((row["last_clean_at"] for row in clean if row["last_clean_at"] <= at), default=None)
+    last = max((row["last_clean_at"] for row in clean), default=None)
     if first is None:
         gaps = [{"after": after, "before": end, "cause": "never_read"}]
     else:
@@ -101,12 +117,14 @@ def watch_coverage(connection, tag, after, before, at):
                 gaps.append({"after": earlier["last_clean_at"], "before": later["first_clean_at"],
                              "cause": "between_watchers"})
         if last is not None and last < end:
+            cause = "not_yet_read" if at - last <= 2 * CADENCE else "overdue"
             gaps.append({"after": last, "before": end,
-                         "cause": "not_yet_read" if at - last <= 2 * CADENCE else "overdue"})
+                         "cause": cause if totals_known else "watch_history_unavailable"})
     gaps = clipped(gaps, after, end)
     status = ("never_read" if first is None or first >= end else "partial" if gaps else "watched")
     return {"status": status, "watched_from": first, "last_read_at": last, "gaps": gaps,
-            "failed_reads_in_window": failed, "skipped_entries": skipped, "reads": polls,
+            "failed_reads_in_window": failed if failures_known else None,
+            "skipped_entries": skipped if totals_known else None, "reads": polls if totals_known else None,
             "watchers": [row["origin"] for row in watchers], "continuous_state_known": False}
 
 
