@@ -17,7 +17,7 @@ from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from .charts import build_war_summary_chart
 from .config import CLANS
 from .record_wars import monthly_results
-from .state import save_state
+from .state import update_state
 
 LOGGER = logging.getLogger(__name__)
 
@@ -35,27 +35,21 @@ class ClanReportingWarMixin:
             return
         completed = await self._post_monthly_war_summaries(month_start, month_end)
         if completed and self.state.get("last_summary_month") != month_key:
-            self.state["last_summary_month"] = month_key
-            await asyncio.to_thread(save_state, self.state)
+            await update_state(self.state, self._state_lock, {"last_summary_month": month_key})
 
     async def _post_monthly_war_summaries(
         self, month_start: datetime, month_end: datetime
     ) -> bool:
         month_key = month_start.strftime("%Y-%m")
-        completed_months = self.state.setdefault("last_summary_month_by_clan", {})
         for clan_code in CLANS:
-            if completed_months.get(clan_code) == month_key:
+            if self.state.get("last_summary_month_by_clan", {}).get(clan_code) == month_key:
                 continue
             try:
-                completed = await self._post_war_summary_for_clan(clan_code, month_start, month_end)
+                await self._post_war_summary_for_clan(clan_code, month_start, month_end)
             except discord.HTTPException as exc:
                 LOGGER.warning("Failed to post monthly war summary for %s: %s", clan_code, exc)
-            else:
-                if completed:
-                    completed_months[clan_code] = month_key
-                    await asyncio.to_thread(save_state, self.state)
             await asyncio.sleep(0.5)
-        return all(completed_months.get(clan_code) == month_key for clan_code in CLANS)
+        return all(self.state.get("last_summary_month_by_clan", {}).get(clan_code) == month_key for clan_code in CLANS)
 
     async def _post_war_summary_for_clan(
         self, clan_code: str, month_start: datetime, month_end: datetime
@@ -72,8 +66,8 @@ class ClanReportingWarMixin:
         if status == "waiting":
             return False
         log_available = status == "available"
-        summaries = self.state.setdefault("war_summaries", {})
-        summary_months = self.state.setdefault("war_summary_month_by_clan", {})
+        summaries = self.state.get("war_summaries", {})
+        summary_months = self.state.get("war_summary_month_by_clan", {})
         month_key = month_start.strftime("%Y-%m")
         if not log_available and summaries.get(clan_code) and summary_months.get(clan_code) == month_key:
             return False
@@ -104,14 +98,6 @@ class ClanReportingWarMixin:
                 return False
 
         old_message_id = summaries.get(clan_code)
-        if old_message_id:
-            old_message = await self._fetch_message(channel, old_message_id)
-            if old_message:
-                try:
-                    await old_message.delete()
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
-                    LOGGER.debug("Failed to delete previous summary for %s: %s", clan_code, exc)
-
         if chart_file:
             new_message = await channel.send(file=chart_file)
         elif embed is not None:
@@ -120,9 +106,18 @@ class ClanReportingWarMixin:
             LOGGER.warning("Nothing to post for %s monthly summary", clan_code)
             return False
 
-        summaries[clan_code] = new_message.id
-        summary_months[clan_code] = month_key
-        await asyncio.to_thread(save_state, self.state)
+        updates = {"war_summaries": {clan_code: new_message.id},
+                   "war_summary_month_by_clan": {clan_code: month_key}}
+        if log_available:
+            updates["last_summary_month_by_clan"] = {clan_code: month_key}
+        await update_state(self.state, self._state_lock, updates)
+        if old_message_id:
+            old_message = await self._fetch_message(channel, old_message_id)
+            if old_message:
+                try:
+                    await old_message.delete()
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                    LOGGER.debug("Failed to delete previous summary for %s: %s", clan_code, exc)
         return log_available
 
     async def _month_war_counts(

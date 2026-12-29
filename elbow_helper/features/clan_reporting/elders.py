@@ -15,7 +15,7 @@ from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
 
 from .config import MISSING_ELDER_STICKY_BURIAL_MESSAGES
 from .config import MISSING_ELDER_STICKY_REPOST_COOLDOWN_SECONDS
-from .state import save_state
+from .state import update_state
 from .views import MissingElderBoardView
 
 
@@ -70,7 +70,7 @@ class ClanReportingElderMixin:
         channel: discord.TextChannel,
         clan_code: str,
     ) -> Optional[discord.PartialMessage]:
-        message_id = self.state.setdefault("missing_elder_messages", {}).get(clan_code)
+        message_id = self.state.get("missing_elder_messages", {}).get(clan_code)
         return channel.get_partial_message(int(message_id)) if message_id else None
 
     async def _post_missing_elder_board(
@@ -87,9 +87,8 @@ class ClanReportingElderMixin:
         )
         if new_message is None:
             return None
-        self.state.setdefault("missing_elder_messages", {})[clan_code] = new_message.id
+        await update_state(self.state, self._state_lock, {"missing_elder_messages": {clan_code: new_message.id}})
         self._board_messages_seen[clan_code] = 0
-        await asyncio.to_thread(save_state, self.state)
         return new_message
 
     async def _delete_missing_elder_message(
@@ -116,16 +115,18 @@ class ClanReportingElderMixin:
         clan_code: str,
         message: Optional[discord.PartialMessage],
     ) -> bool:
+        board_messages = self.state.get("missing_elder_messages", {})
+        previous_id = board_messages.get(clan_code)
+        if previous_id is not None:
+            await update_state(self.state, self._state_lock, {"missing_elder_messages": {clan_code: None}})
         if message is not None and not await self._delete_missing_elder_message(
             clan_code,
             message,
             "delete empty missing-elder board",
         ):
+            if previous_id is not None:
+                await update_state(self.state, self._state_lock, {"missing_elder_messages": {clan_code: previous_id}})
             return False
-        board_messages = self.state.setdefault("missing_elder_messages", {})
-        if board_messages.get(clan_code) is not None:
-            board_messages[clan_code] = None
-            await asyncio.to_thread(save_state, self.state)
         self._board_messages_seen.pop(clan_code, None)
         self._board_last_repost_at.pop(clan_code, None)
         return True

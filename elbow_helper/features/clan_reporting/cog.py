@@ -44,6 +44,7 @@ class ClanReporting(
         self.account_links = account_links
         self.war_reads = getattr(bot, "war_reads", None)
         self.state = initial_state if initial_state is not None else load_state()
+        self._state_lock = asyncio.Lock()
         self.queries = ClanReportingQueries(account_links.get_missing_elder_rows)
         self._board_last_repost_at: dict[str, float] = {}
         self._board_messages_seen: dict[str, int] = {}
