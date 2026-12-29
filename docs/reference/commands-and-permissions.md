@@ -59,7 +59,6 @@ channel permissions also apply.
 | `/checkup` | Start the recruitment conversation with an applicant and include any remaining setup steps. | Recruiter or Core leadership |
 | `/finalize` | End a recruit's trial and give them full member access. | Recruiter or Core leadership |
 | `/decline` | Decline an applicant and send the decision. | Recruiter or Core leadership |
-| `/opinion` | Get an AI second opinion on an applicant ticket. | Recruiter or Core leadership |
 | `/recstatements` | Send an Under 16 or Hyperactive message to an applicant. | Recruiter or Core leadership |
 | `/recstats` | See how many applicants came from each recruitment platform this week. | Recruiter or Core leadership |
 

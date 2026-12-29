@@ -305,10 +305,6 @@ class RecruitmentCommandMixin:
         return (f"Sent **{prepared['name']}** to {prepared['applicant'].display_name} "
                 f"in {channel.mention}.")
 
-    @staticmethod
-    def _member_has_any_role(member: discord.Member, role_ids: frozenset[int]) -> bool:
-        return any(role.id in role_ids for role in member.roles)
-
     def _build_accept_confirmation_embed(
         self,
         *,
@@ -794,110 +790,6 @@ class RecruitmentCommandMixin:
                 "accept_applicant failed: invoker=%s target=%s",
                 interaction.user.id,
                 applicant.id,
-            )
-            await fail(interaction)
-
-    async def opinion_ticket_autocomplete(
-        self,
-        interaction: discord.Interaction,
-        current: str,
-    ) -> list[app_commands.Choice[str]]:
-        member = interaction.user
-        guild = interaction.guild
-        if (
-            guild is None
-            or not isinstance(member, discord.Member)
-            or not self._member_has_any_role(member, CORE | RECRUITERS)
-        ):
-            return []
-
-        query = (current or "").strip().removeprefix("#").casefold()
-        choices: list[app_commands.Choice[str]] = []
-        for channel in guild.text_channels:
-            if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
-                continue
-            if not channel.permissions_for(member).view_channel:
-                continue
-            if query and query not in channel.name.casefold():
-                continue
-            choices.append(
-                app_commands.Choice(
-                    name=f"#{channel.name}"[:100],
-                    value=str(channel.id),
-                )
-            )
-            if len(choices) == 25:
-                break
-        return choices
-
-    @staticmethod
-    def resolve_opinion_ticket(
-        guild: discord.Guild | None,
-        member: discord.Member,
-        ticket: str,
-    ) -> discord.TextChannel | None:
-        if guild is None:
-            return None
-        try:
-            channel_id = int(ticket)
-        except (TypeError, ValueError):
-            return None
-
-        channel = guild.get_channel(channel_id)
-        if not isinstance(channel, discord.TextChannel):
-            return None
-        if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
-            return None
-        if not channel.permissions_for(member).view_channel:
-            return None
-        return channel
-
-    @staticmethod
-    def _resolve_opinion_ticket(
-        interaction: discord.Interaction,
-        ticket: str,
-    ) -> discord.TextChannel | None:
-        return RecruitmentCommandMixin.resolve_opinion_ticket(
-            interaction.guild, interaction.user, ticket,
-        )
-
-    @app_commands.command(name="opinion", description="Get an AI second opinion on an applicant ticket.")
-    @app_commands.autocomplete(ticket=opinion_ticket_autocomplete)
-    @app_commands.describe(ticket="Applicant ticket containing the original application and conversation.")
-    @app_commands.checks.has_any_role(*(CORE | RECRUITERS))
-    async def slash_opinion(self, interaction: discord.Interaction, ticket: str):
-        await interaction.response.defer(ephemeral=True)
-
-        ticket_channel = self._resolve_opinion_ticket(interaction, ticket)
-        if ticket_channel is None:
-            await interaction.followup.send(
-                "Choose an applicant ticket.",
-                ephemeral=True,
-            )
-            return
-
-        try:
-            opinion_result = await self.build_ticket_second_opinion(ticket_channel)
-            if opinion_result is None:
-                await interaction.followup.send("This ticket has no messages to use for a second opinion.", ephemeral=True)
-                return
-
-            for chunk in opinion_result:
-                await interaction.followup.send(chunk, ephemeral=True)
-
-        except RuntimeError as exc:
-            self.logger.warning(
-                "slash_opinion unavailable: invoker=%s ticket_channel=%s error=%s",
-                interaction.user.id,
-                ticket_channel.id,
-                exc,
-            )
-            await interaction.followup.send("I couldn't generate an AI second opinion for this ticket.", ephemeral=True)
-        except (discord.Forbidden, discord.HTTPException, TypeError, ValueError):
-            self.logger.exception(
-                "slash_opinion failed: invoker=%s ticket_channel=%s",
-                interaction.user.id,
-                ticket_channel.id,
             )
             await fail(interaction)
 

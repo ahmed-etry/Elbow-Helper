@@ -20,10 +20,8 @@ that folder.
 
 ## AI use
 
-Recruitment uses AI for application summaries and `/opinion` second opinions
-based on the selected applicant ticket. Application answers, ticket messages,
-and attachment filenames may be sent. Attachment contents stay in Discord
-for these requests.
+Recruitment uses the answers from the first message in an applicant's ticket
+to generate an automatic application summary.
 
 Support tickets use the member's Discord display name and ticket topic to write
 a welcome sentence. This request includes no ticket conversation.

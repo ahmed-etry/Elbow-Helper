@@ -3,7 +3,8 @@
 from elbow_helper.agent.features import account_links, achievements, attack_plans, clan_reporting, clan_transfers, cwl, diagnostics, event_stats as events, hibernation, recruitment, role_connections, rosters, support_tickets, wars
 from elbow_helper.agent.features import clan_health, examination, member_lifecycle
 from elbow_helper.agent.features.clan_health.commands import run_health_player
-from elbow_helper.agent.features.recruitment.commands import run_opinion
+
+
 FEATURES = {
     "clan_health": clan_health,
     "account_links": account_links,
@@ -30,4 +31,4 @@ def enabled_adapters():
                  for adapter in feature.COMMAND_ADAPTERS)
 
 
-__all__ = ["FEATURES", "enabled_adapters", "run_health_player", "run_opinion"]
+__all__ = ["FEATURES", "enabled_adapters", "run_health_player"]

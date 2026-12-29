@@ -32,8 +32,7 @@ reports.
 
 ## Recruiter tools
 
-`/opinion` gives an AI second opinion based on the application and conversation
-in an applicant's ticket.
+Ask Elbow Helper for a second opinion and link the applicant’s ticket.
 
 `/recstats` posts this week's joins by recruitment source, and removes the post
 after 24 hours. Separate automatic reports cover overdue applicants

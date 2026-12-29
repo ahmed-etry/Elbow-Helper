@@ -10,7 +10,7 @@ environment wins over `.env`. The bot reads these once, when it starts.
 |---|---|
 | `DISCORD_TOKEN` | The Discord bot account |
 | `COC_API_KEY` | The Clash API |
-| `DEEPSEEK_API_KEY` | Application summaries, second opinions, ticket welcomes, and the agent |
+| `DEEPSEEK_API_KEY` | Application summaries, ticket welcomes, and the agent |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN` | Publishing spreadsheet exports |
 | `GOOGLE_DRIVE_FOLDER_ID` | The Drive folder for those exports |
 

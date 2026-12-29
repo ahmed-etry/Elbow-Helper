@@ -20,22 +20,6 @@ from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommand
 from elbow_helper.features.recruitment.commands import MAX_NICKNAME_LENGTH
 
 
-async def run_opinion(context: Any, values: Mapping[str, Any]) -> ActionOutcome:
-    ticket = str(values.get("ticket") or "").strip()
-    if not ticket:
-        return ActionOutcome.needs_input(("ticket",))
-    workflow = context.bot.get_cog("Recruitment")
-    if workflow is None:
-        return ActionOutcome.unavailable()
-    channel = workflow.resolve_opinion_ticket(context.guild, context.member, ticket)
-    if channel is None:
-        return ActionOutcome.needs_input(("ticket",))
-    parts = await workflow.build_ticket_second_opinion(channel)
-    if not parts:
-        return ActionOutcome("empty", "private")
-    return ActionOutcome("complete", "private", private_parts=tuple(parts))
-
-
 async def _recstatement(context: Any, values: Mapping[str, Any]):
     workflow = context.bot.get_cog("Recruitment")
     if workflow is None:
@@ -422,11 +406,6 @@ async def run_accept(context: Any,
 
 def recruitment_adapters() -> tuple[CommandAdapter, ...]:
     return (
-        CommandAdapter(
-            "/opinion", "private", run_opinion,
-            entity_options=(("ticket", "discord_channel"),),
-            capability_name="applicant_second_opinion",
-        ),
         CommandAdapter(
             "/recstatements", "confirm", run_recstatement,
             prepare=prepare_recstatement, action_class=ActionClass.CHANGE,

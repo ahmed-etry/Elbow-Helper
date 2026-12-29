@@ -138,7 +138,6 @@ _LOOKUPS = {
     "list_discord_research_jobs": "Checking past searches",
     "read_recruitment_pipeline": "Checking recruitment",
     "read_active_recruitment_trials": "Checking active trials",
-    "applicant_second_opinion": "Reviewing the application",
     "read_promotion_cases": "Checking promotion requests",
     "read_accessible_examination_cases": "Checking promotion exams",
     "read_promotion_review": "Reading the promotion review",

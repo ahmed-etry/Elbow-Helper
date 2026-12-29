@@ -18,8 +18,8 @@ encode them for URLs with `elbow_helper.domain.player_tags`.
 ## AI text generation
 
 `elbow_helper.app` creates one `DeepSeekTextClient`. Recruitment and Support
-Tickets use its `TextGenerator` interface for application summaries,
-`/opinion`, and a support welcome sentence. The [agent](agent.md) uses its
+Tickets use its `TextGenerator` interface for application summaries
+and a support welcome sentence. The [agent](agent.md) uses its
 `AgentModel` interface and `AgentSession` for planning and answers.
 
 Feature and agent code choose what to send and check the results. The client

@@ -353,15 +353,6 @@ HELP_ENTRIES: tuple[HelpEntry, ...] = (
         ),
     ),
     HelpEntry(
-        path="/opinion",
-        summary="Get an AI second opinion on an applicant ticket.",
-        details="Uses the application and conversation in the selected applicant ticket to give an AI second opinion.",
-        category=CAT_RECRUITMENT,
-        visible_to=RECRUITERS | CORE,
-        examples=("/opinion ticket:#ticket",),
-        notes=(RECRUITMENT_GUIDE_NOTE,),
-    ),
-    HelpEntry(
         path="/recstatements",
         summary="Send an Under 16 or Hyperactive message to an applicant.",
         details=(
