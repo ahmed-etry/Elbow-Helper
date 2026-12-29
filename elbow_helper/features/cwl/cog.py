@@ -13,7 +13,6 @@ from discord.ext import commands
 from elbow_helper.core.background import start_resilient_loop
 from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
 from elbow_helper.infrastructure.discord.war_emojis import WarEmojiProvider
-from elbow_helper.domain.cwl import is_cwl_window
 from elbow_helper.data.collectors import ProfileDemand
 from elbow_helper.infrastructure.exports import GoogleSheetsPublisher
 from elbow_helper.infrastructure.exports import WorkbookWriter
@@ -175,6 +174,3 @@ class CwlManagement(
 
     def _has_any_role(self, interaction: discord.Interaction, role_ids: set[int]) -> bool:
         return any(role.id in role_ids for role in getattr(interaction.user, 'roles', []))
-
-    def _is_cwl_window(self) -> bool:
-        return is_cwl_window()

@@ -16,7 +16,6 @@ Health analysis runs on worker threads, so each read runs to completion here.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from elbow_helper.configuration.clans import CLANS
@@ -27,8 +26,6 @@ SECOND = 1_000_000
 TAGS_PER_READ = 200
 # One read covers at most this much time; the family's wars in it stay far below a read's war bound.
 SPAN = 120 * 86400 * SECOND
-# The family record holds no war attacks older than this.
-FLOOR = int(datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp())
 PAGE_ROWS = 200
 CAPTURE_TIMES = (("end_at", ("warEnded",)), ("observed_at", ("preparation", "inWar")))
 
@@ -150,27 +147,21 @@ class RegularWars:
                     result[code] = result.get(code, 0) + value["wars_with_lineup"]
         return result
 
-    def _attack_rows(self, player_tag: str, cycle_start_ts: int, cycle_end_ts: int, limit: int | None):
+    def _attack_rows(self, player_tag: str, cycle_start_ts: int, cycle_end_ts: int):
         player_tag = normalize_player_tag(player_tag)
         if player_tag is None:
             return []
         rows = []
         for after, before in _spans(cycle_start_ts, cycle_end_ts):
             offset = 0
-            while offset is not None and (limit is None or len(rows) < limit):
+            while offset is not None:
                 page = self._run(capture_page(self.reads, "attacks", self._clans(), after, before,
                                               player_tags=[player_tag], types=self.types, limit=PAGE_ROWS, offset=offset))
                 rows.extend(page["rows"])
                 offset = page["next_offset"]
-        return rows if limit is None else rows[:limit]
+        return rows
 
     def attacks(self, *, player_tag: str, cycle_start_ts: int, cycle_end_ts: int) -> list[dict[str, Any]]:
         """The account's attacks, newest war first, as clan health's attack rows."""
         return [attack_row(row, self.codes)
-                for row in self._attack_rows(player_tag, cycle_start_ts, cycle_end_ts, None)]
-
-    def latest_attack_ts(self, *, player_tag: str, after_ts: int = FLOOR, until_ts: int | None = None) -> int | None:
-        """When the account's newest attack was last captured, if after ``after_ts``."""
-        end = int(until_ts if until_ts is not None else datetime.now(timezone.utc).timestamp())
-        rows = self._attack_rows(player_tag, max(int(after_ts), FLOOR), end, 1)
-        return rows[0]["time"] // SECOND if rows else None
+                for row in self._attack_rows(player_tag, cycle_start_ts, cycle_end_ts)]

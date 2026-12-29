@@ -41,9 +41,6 @@ class LinkService:
         from elbow_helper.data.links.selectors import require_links
         require_links(connection)
 
-    async def read_links(self):
-        return await asyncio.to_thread(self.read_links_in_worker)
-
     def read_links_in_worker(self, select=None):
         from elbow_helper.data.links.selectors import CurrentLinks
         return CurrentLinks(self.store).links_in_worker(select)
@@ -104,9 +101,6 @@ class LinkService:
                     value is not None and not isinstance(value, str) for value in metadata.values()):
                 raise ValueError("invalid_link_metadata")
         return await self._write_rows(refreshes, operation_key, at, "refresh")
-
-    async def update_link_last_seen(self, *, player_tag, operation_key=None, at=None, **metadata):
-        return await self.update_links_last_seen({player_tag: metadata}, operation_key=operation_key, at=at)
 
     @staticmethod
     def _confirm(connection, tags, at):

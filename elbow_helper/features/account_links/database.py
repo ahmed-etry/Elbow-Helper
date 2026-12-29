@@ -138,11 +138,6 @@ class AccountLinksDbMixin:
             )
             conn.commit()
 
-    def is_ignored_tag(self, player_tag: str) -> bool:
-        with self._db_connect() as conn:
-            row = conn.execute("SELECT 1 FROM ignored_tags WHERE player_tag = ?", (player_tag,)).fetchone()
-        return row is not None
-
     def add_ignored_tag(self, player_tag: str) -> None:
         with self._db_connect() as conn:
             conn.execute(

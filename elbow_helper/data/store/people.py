@@ -1,9 +1,9 @@
-"""Atomic observations of people, names, roles and shadow ownership."""
+"""Atomic observations of people, names and roles."""
 
 from elbow_helper.infrastructure.persistence.sqlite import sqlite_transaction
 
 from . import FamilyStore
-from .projections import discord_projection, link_projection, search_key
+from .projections import discord_projection, search_key
 
 
 def member(connection, discord_id, at):
@@ -59,50 +59,6 @@ def alias(connection, table, identity_column, identity, name, at, item, *, kind=
 def account_name(connection, account_id, name, at, item):
     alias(connection, "account_aliases", "account_id", account_id, name, at, item)
     connection.execute("UPDATE accounts SET current_name=? WHERE id=?", (name, account_id))
-
-
-def mirror_links(connection, run, payload, at):
-    item = FamilyStore.item(connection, run, 0)["id"]
-    rows = link_projection(payload)  # A malformed snapshot cannot establish unlinking.
-    with sqlite_transaction(connection, immediate=True):
-        before = connection.total_changes
-        previous = FamilyStore.previous_good(connection, "account_links", "current")
-        current = {row["account_id"]: row for row in connection.execute(
-            "SELECT * FROM account_links WHERE to_at IS NULL",
-        )}
-        seen = set()
-        for row in rows:
-            account_id = account(connection, row["player_tag"], at)
-            member_id = member(connection, row["discord_user_id"], at)
-            seen.add(account_id)
-            old = current.get(account_id)
-            if old and at < old["last_observed_at"]:
-                raise ValueError("out_of_order_observation")
-            if old and old["member_id"] != member_id:
-                close_interval(connection, "account_links", old, at, item)
-            if old is None or old["member_id"] != member_id:
-                connection.execute(
-                    "INSERT INTO account_links(account_id,member_id,from_at,previous_good_at,"
-                    "last_observed_at,basis,source_item_id) VALUES (?,?,?,?,?,'shadow_observed',?)",
-                    (account_id, member_id, at, previous, at, item),
-                )
-            else:
-                connection.execute("UPDATE account_links SET last_observed_at=? WHERE id=?", (at, old["id"]))
-            connection.execute(
-                "INSERT INTO account_link_metadata(account_id,player_name_last_seen,last_seen_clan_tag,"
-                "last_seen_clan_code,last_seen_role,observed_at,basis,source_item_id) "
-                "VALUES (?,?,?,?,?,NULL,'legacy_unknown_age',?) ON CONFLICT(account_id) DO UPDATE SET "
-                "player_name_last_seen=excluded.player_name_last_seen,last_seen_clan_tag=excluded.last_seen_clan_tag,"
-                "last_seen_clan_code=excluded.last_seen_clan_code,last_seen_role=excluded.last_seen_role,"
-                "source_item_id=excluded.source_item_id",
-                (account_id, row["player_name_last_seen"], row["last_seen_clan_tag"], row["last_seen_clan_code"],
-                 row["last_seen_role"], item),
-            )
-        for account_id, old in current.items():
-            if account_id not in seen:
-                close_interval(connection, "account_links", old, at, item)
-        FamilyStore.outcome(connection, item, "ok" if rows else "empty", at, count=len(rows),
-                            written=connection.total_changes - before)
 
 
 def observe_member(connection, row, at, item, previous, basis):
