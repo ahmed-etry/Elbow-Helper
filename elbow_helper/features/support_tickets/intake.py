@@ -28,7 +28,7 @@ from elbow_helper.configuration.roles import (
 )
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.tickets import (
-    PROMOTION_TICKET_TYPES, TICKET_OPEN, recruitment_prefix, support_ticket_name,
+    PLAY_STYLE_FIELD, PROMOTION_TICKET_TYPES, TICKET_OPEN, recruitment_prefix, support_ticket_name,
 )
 from elbow_helper.data.events import finish_on_cancel
 
@@ -114,7 +114,7 @@ def _opening(cog, owner, kind, pace, answers, roles):
         content = f"{owner.mention} {contact} will help you here."
     form = discord.Embed(color=DEFAULT_EMBED_COLOR_HEX)
     if kind == "join":
-        form.add_field(name="Play style", value=pace, inline=False)
+        form.add_field(name=PLAY_STYLE_FIELD, value=pace, inline=False)
     else:
         form.title = title
     for question, answer in answers.items():

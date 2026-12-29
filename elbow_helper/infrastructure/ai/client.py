@@ -123,6 +123,7 @@ class TextGenerator(Protocol):
         temperature: float,
         system_prompt: str | None = None,
         max_output_tokens: int | None = None,
+        json_object: bool = False,
     ) -> str | None: ...
 
 
@@ -192,6 +193,7 @@ class DeepSeekTextClient:
         temperature: float,
         system_prompt: str | None = None,
         max_output_tokens: int | None = None,
+        json_object: bool = False,
     ) -> str | None:
         if self._client is None:
             return None
@@ -211,6 +213,8 @@ class DeepSeekTextClient:
             options["extra_body"] = {"thinking": {"type": "disabled"}}
         if max_output_tokens is not None:
             options["max_tokens"] = max_output_tokens
+        if json_object:
+            options["response_format"] = {"type": "json_object"}
         try:
             response = await _request_completion(self._client, options, self._record_credit)
             choice = response.choices[0]

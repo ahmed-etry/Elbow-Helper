@@ -1,8 +1,9 @@
-"""Ticket channel names shared by intake, recruitment, hibernation and exams."""
+"""Ticket names and fields shared by intake, recruitment, hibernation and exams."""
 
 import re
 
 TICKET_BASE_PREFIX = "ticket-"
+PLAY_STYLE_FIELD = "Play style"
 
 TICKET_OPEN = "🚧"
 TICKET_REACTIVATION = "🔗"
