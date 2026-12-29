@@ -26,7 +26,7 @@ LEAVE_PHRASES = (
     "Bounced", "Said less and left",
 )
 
-HOME_CLAN_CODES = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEE", "BEP")
-HOME_CLAN_ROLE_IDS = tuple(CLAN_MEMBER_ROLE_IDS[code] for code in HOME_CLAN_CODES)
-WAR_ROLE_IDS = tuple(role_id for code, role_id in CLAN_WAR_ROLE_IDS.items() if code in HOME_CLAN_CODES)
-CWL_ROLE_IDS = tuple(role_id for code, role_id in CLAN_CWL_ROLE_IDS.items() if code in HOME_CLAN_CODES)
+LEAVE_REPORT_CLANS = ("BEH", "BE4", "BES", "BE1", "BEM", "BEC", "BEE", "BEP")
+HOME_CLAN_ROLE_IDS = tuple(role_id for code, role_id in CLAN_MEMBER_ROLE_IDS.items() if code in LEAVE_REPORT_CLANS)
+WAR_ROLE_IDS = tuple(role_id for code, role_id in CLAN_WAR_ROLE_IDS.items() if code in LEAVE_REPORT_CLANS)
+CWL_ROLE_IDS = tuple(role_id for code, role_id in CLAN_CWL_ROLE_IDS.items() if code in LEAVE_REPORT_CLANS)
