@@ -165,9 +165,11 @@ CONVERSATION_RULES = (
 
 TOOLS = (
  family_tool('read_conversation_evidence','Search full messages or read discussion chunks, causal replies and attachments.',
-    {'mode':{'type':'string','enum':['reply','replay','reply_chain','message_window','channel_window','search','author_mentions','attachments']},
-     'projection': {'type': 'string', 'enum': ['messages', 'attachment_text', 'media', 'extract_entities']},
-     'attachment_ids': IDS,
+    {'mode':{'type':'string','enum':['reply','replay','reply_chain','message_window','channel_window','search','author_mentions','attachments'],
+             'description': 'Defaults to reply.'},
+     'projection': {'type': 'string', 'enum': ['messages', 'attachment_text', 'media'],
+                    'description': 'For attachments, media lists files and attachment_text reads supported text files.'},
+     'attachment_ids': {**IDS, 'description': 'Filter attachments mode by file ID.'},
      'channel_id':{'type':'integer','minimum':1},'message_id':{'type':'integer','minimum':1},
      'query':{'type':'string','maxLength':1024},
      'channel_ids':{'type':'array','minItems':1,'maxItems':20,'uniqueItems':True,
@@ -176,10 +178,12 @@ TOOLS = (
      'author_ids':{'type':'array','minItems':1,'maxItems':200,'uniqueItems':True,
                    'items':{'type':'integer','minimum':1}},
      'mentions':IDS,'after':DATE,'before':DATE,
-     'source_cursor':{'type':'string','maxLength':64},
+     'source_cursor':{'type':'string','maxLength':64, 'description':'For channel_window, search or author_mentions.'},
      'pages': {'type': 'integer', 'minimum': 1, 'maximum': 8,
                'description': 'Read consecutive complete search or history pages before semantic review, within the shared evidence budget.'}}, conversation_evidence,
     rules=CONVERSATION_RULES,
-    usage_note='Use search with any filter: query, author_ids, mentions, channels or dates. Omit channels for server-wide search. Continue source_next_cursor with same filters.',
+    usage_note='Only search and author_mentions filter by query, authors, mentions or multiple channels. '
+               'Omit channels for server-wide search. For message_window, supply both dates or neither. '
+               'Continue source_next_cursor with the same filters.',
     whole=Whole(uncapped=False, finishes=False)),
 )
