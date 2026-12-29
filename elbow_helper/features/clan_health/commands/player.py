@@ -350,10 +350,8 @@ class ClanHealthPlayerCommandMixin:
         found = self._player_row(player_tag, cycle_start, cycle_end, stays)
         if found is None:
             return None
-        row, raid_member_rows = found["row"], found["raid_member_rows"]
+        row = found["row"]
         row["_war_attack_rows"] = found["war_attack_rows"]
-        row["raid_weekends_joined"] = len({line["weekend_id"] for line in raid_member_rows if int(line.get("attacks") or 0) > 0})
-        row["raid_weekends_window"] = len({line["weekend_id"] for line in raid_member_rows})
         self.analyzer.apply_flags([row], cycle_start=cycle_start, cycle_end=cycle_end)
         return found
 
