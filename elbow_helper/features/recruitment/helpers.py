@@ -5,7 +5,25 @@ from __future__ import annotations
 from typing import Optional
 
 import discord
+from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.clans import CLAN_INFO_BOARDS
+from elbow_helper.configuration.tickets import TICKET_REACTIVATION
+
+
+def _ticket_registration(bot, channel):
+    support = bot.get_cog("SupportActions")
+    return support.support_ticket_registration(channel.id) if support else None
+
+
+def is_application_ticket(bot, channel) -> bool:
+    """Hibernation returns share the application category and have their own closure."""
+    if getattr(channel, "category_id", None) != RECRUITMENT_TICKET_CATEGORY:
+        return False
+    info = _ticket_registration(bot, channel)
+    if info is not None:
+        return info.get("source") == "recruitment"
+    return not channel.name.startswith(TICKET_REACTIVATION)
+
 
 def new_ticket_name(name: str, prefixes: list[tuple[str, str]]) -> Optional[str]:
     """Return the name with its first matching prefix swapped, or None if none match.
@@ -20,8 +38,7 @@ def new_ticket_name(name: str, prefixes: list[tuple[str, str]]) -> Optional[str]
 class HelperMixin:
 
     def _native_registration(self, channel: discord.TextChannel):
-        support = self.bot.get_cog("SupportActions")
-        registration = support.ticket_state.registration(channel.id) if support else None
+        registration = _ticket_registration(self.bot, channel)
         return registration if registration and registration.get("source") == "recruitment" else None
 
     def _native_applicant_id(self, channel: discord.TextChannel) -> Optional[int]:
@@ -31,6 +48,8 @@ class HelperMixin:
 
     async def _resolve_applicant_id(self, channel: discord.TextChannel) -> Optional[int]:
         """Find the applicant mention from the first few messages in the ticket."""
+        if not is_application_ticket(self.bot, channel):
+            return None
         if self._native_registration(channel) is not None:
             return self._native_applicant_id(channel)
         first_msg = None
@@ -111,5 +130,3 @@ class HelperMixin:
         invalid_clans = [clan for clan in unique_clans if clan not in available_clans]
 
         return valid_clans, invalid_clans
-
-

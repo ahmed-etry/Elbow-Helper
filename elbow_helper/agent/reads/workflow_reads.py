@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import discord
 
-from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
+from elbow_helper.features.recruitment.helpers import is_application_ticket
 from elbow_helper.features.examination.queries import CASE_TYPES
 from elbow_helper.agent.reads.snapshots import family_tool, IDS
 from elbow_helper.agent.reads.identity_reads import member_fields
@@ -94,7 +94,7 @@ async def recruitment(context, arguments):
             return {'error': 'Which recruitment ticket should I read?', 'cause': 'invalid_arguments',
                     'missing_fields': ['ticket_channel_id']}
         channel = await accessible_message_channel(context, ticket)
-        if channel is None or getattr(channel, 'category_id', None) != RECRUITMENT_TICKET_CATEGORY:
+        if not is_application_ticket(context.bot, channel):
             return {'error': 'That recruitment ticket is unavailable here.', 'cause': 'scope_refused'}
         result = await read_discord_channel_history(context, {'channel_id':ticket,
             **{key: arguments[key] for key in ('after', 'before') if arguments.get(key)},
@@ -109,7 +109,7 @@ async def recruitment(context, arguments):
     else:
         rows = []
         for channel in sorted(getattr(context.guild, 'channels', ()), key=lambda channel:channel.id):
-            if (getattr(channel,'category_id',None) == RECRUITMENT_TICKET_CATEGORY
+            if (is_application_ticket(context.bot, channel)
                     and (not ticket or channel.id == ticket)):
                 if await accessible_message_channel(context,channel.id) is None:
                     left_out.append({'ticket_channel_id':channel.id})
@@ -233,7 +233,7 @@ async def requester_tickets(context, arguments):
                 'cause': 'invalid_arguments', 'invalid_fields': unsupported}
     candidates, private_available = [], False
     for channel in sorted(context.guild.text_channels, key=lambda item: item.id):
-        if (channel.category_id != RECRUITMENT_TICKET_CATEGORY
+        if (not is_application_ticket(context.bot, channel)
                 or arguments.get('ticket_channel_id') not in (None, channel.id)):
             continue
         permissions = channel.permissions_for(context.member)

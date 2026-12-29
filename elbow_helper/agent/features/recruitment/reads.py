@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import discord
 
-from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
+from elbow_helper.features.recruitment.helpers import is_application_ticket
 from elbow_helper.agent.engine.tool_factory import read_tools
 
 from elbow_helper.agent.engine.capability_contract import CapabilityContract
@@ -87,7 +87,7 @@ async def read_active_recruitment_trials(
     if selected_ticket_id is not None:
         selected_channel = await accessible_message_channel(context, selected_ticket_id)
         if (selected_channel is None
-                or getattr(selected_channel, "category_id", None) != RECRUITMENT_TICKET_CATEGORY
+                or not is_application_ticket(context.bot, selected_channel)
                 or getattr(selected_channel, "type", None) != discord.ChannelType.text):
             return {"error": "That recruitment trial is not accessible.", "cause": "access_denied"}
     try:
@@ -104,7 +104,7 @@ async def read_active_recruitment_trials(
         )
         if (
             channel is not None
-            and getattr(channel, "category_id", None) == RECRUITMENT_TICKET_CATEGORY
+            and is_application_ticket(context.bot, channel)
             and getattr(channel, "type", None) == discord.ChannelType.text
         ):
             if registration.ticket_channel_id not in accessible_ids:

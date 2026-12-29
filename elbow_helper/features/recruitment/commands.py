@@ -16,7 +16,6 @@ from elbow_helper.infrastructure.discord.interactions import deny
 from elbow_helper.infrastructure.discord.interactions import fail
 from elbow_helper.infrastructure.discord.interactions import warn
 from elbow_helper.configuration.channels import GET_STARTED_CHANNEL
-from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.channels import SERVER_RULES
 from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.clans import CLAN_INFO_BOARDS
@@ -35,7 +34,7 @@ from elbow_helper.infrastructure.discord.renames import rename_notice
 from .config import DECLINED_TICKET_PREFIXES
 from .config import TICKET_CLOSE_DELAY_SECONDS
 from .config import TRIAL_DAYS_DEFAULT
-from .helpers import new_ticket_name
+from .helpers import is_application_ticket, new_ticket_name
 from .statements import ACCEPT_TEMPLATE
 from .statements import CHECKUP_TEMPLATE
 from .statements import DECLINE_TEMPLATE
@@ -85,7 +84,7 @@ class RecruitmentCommandMixin:
         return {"issue": None, "applicant": applicant, "channel": channel,
                 "old_name": current_name, "new_name": new_name,
                 "remove_roles": remove_roles, "add_roles": add_roles,
-                "closes_ticket": channel.category_id == RECRUITMENT_TICKET_CATEGORY}
+                "closes_ticket": is_application_ticket(self.bot, channel)}
 
     def _build_finalize_confirmation_embed(self, prepared: dict[str, object]) -> discord.Embed:
         embed = discord.Embed(

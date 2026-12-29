@@ -10,13 +10,13 @@ from datetime import datetime, timedelta, timezone
 import discord
 from discord.ext import tasks
 from elbow_helper.configuration.channels import REC_ROOM
-from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.style import DEFAULT_THUMBNAIL_URL
 from elbow_helper.infrastructure.ai import GenerationTier
 from elbow_helper.infrastructure.ai import TextGenerationError
 
 from .config import APPLICANT_AI_CLEANUP_HOURS
+from .helpers import is_application_ticket
 
 LOGGER = logging.getLogger(__name__)
 
@@ -193,7 +193,7 @@ class AIMixin:
         await self.bot.wait_until_ready()
 
     async def _process_applicant_ticket(self, channel: discord.TextChannel, opener_message: discord.Message | None = None) -> None:
-        if getattr(channel, "category_id", None) != RECRUITMENT_TICKET_CATEGORY:
+        if not is_application_ticket(self.bot, channel):
             return
         try:
             if opener_message is None:

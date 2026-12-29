@@ -27,6 +27,7 @@ from elbow_helper.configuration.tickets import (
 )
 
 from .config import REMINDER_HOURS
+from .helpers import is_application_ticket
 
 
 def _is_ticket_channel(channel: discord.TextChannel) -> bool:
@@ -53,7 +54,7 @@ class TicketMixin:
             await self._forget_native_review(channel.id)
 
     async def start_native_ticket(self, channel: discord.TextChannel, opener_message: discord.Message) -> None:
-        if channel.category_id != RECRUITMENT_TICKET_CATEGORY or opener_message.channel.id != channel.id:
+        if not is_application_ticket(self.bot, channel) or opener_message.channel.id != channel.id:
             raise ValueError("Invalid recruitment ticket opener")
 
         def claim(state):
@@ -178,7 +179,7 @@ class TicketMixin:
         reminder_channel = self.bot.get_channel(REC_ROOM)
         for guild in self.bot.guilds:
             for channel in guild.text_channels:
-                if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+                if not is_application_ticket(self.bot, channel):
                     continue
                 name = await self.bot.channel_renames.name(channel)
                 if not any(name.startswith(recruitment_prefix(status))
@@ -379,7 +380,7 @@ class TicketMixin:
             await self._close_ticket_locked(channel_id, entry)
 
     async def close_native_ticket(self, channel: discord.TextChannel, owner_id: int, actor_id: int) -> bool:
-        if channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+        if not is_application_ticket(self.bot, channel):
             raise ValueError("Invalid recruitment ticket")
         async with self._ticket_closure_lock:
             key = str(channel.id)
@@ -408,7 +409,7 @@ class TicketMixin:
                 await self._finish_closure(channel_id, entry)
                 await self._forget_native_review(channel_id)
                 return True
-        if not isinstance(channel, discord.TextChannel) or channel.category_id != RECRUITMENT_TICKET_CATEGORY:
+        if not isinstance(channel, discord.TextChannel) or not is_application_ticket(self.bot, channel):
             self.logger.warning("Channel %s is no longer a recruitment ticket; cancelling closure", channel_id)
             await self._finish_closure(channel_id, entry)
             return False
