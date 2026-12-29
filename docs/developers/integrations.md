@@ -32,7 +32,9 @@ result, and what happens when a request fails.
 Roster, CWL, and health reports use the shared `GoogleSheetsPublisher`.
 The Google OAuth credentials give it access. `GOOGLE_DRIVE_FOLDER_ID` picks
 the Drive folder; if it's empty, exports go to the main My Drive folder of
-that Google account. Each export deletes the bot's exports older than 30 days. Features also use `WorkbookWriter` and `LocalExportStore` for local
+that Google account. Each time it exports a spreadsheet, the bot tries to
+delete its exports older than 30 days. If a folder is set, it only checks that
+folder. Features also use `WorkbookWriter` and `LocalExportStore` for local
 Excel files.
 
 ## HTML transcripts

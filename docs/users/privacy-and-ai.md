@@ -14,8 +14,9 @@ permissions.
   signups, and support topics.
 
 The bot logs ticket transcripts and saves spreadsheet exports to the
-community's Google Drive. Spreadsheet exports older than 30 days are deleted
-during a later export.
+community's Google Drive. Each time it exports a spreadsheet, the bot tries
+to delete its exports older than 30 days. If a folder is set, it only checks
+that folder.
 
 ## AI use
 
@@ -48,6 +49,10 @@ Agent requests use DeepSeek. To answer you, the bot may send:
 - images and GIFs from your message, messages you reply to or link, and
   earlier parts of the conversation;
 - text and spreadsheet contents it reads for your request.
+
+To check a public fact, the bot may use details from your conversation to
+write and refine search terms. It sends those terms to DeepSeek to search
+the web.
 
 An answer in a channel only uses what everyone in that channel can see. If
 something only you can see would help, **Show full answer** gets you a private
