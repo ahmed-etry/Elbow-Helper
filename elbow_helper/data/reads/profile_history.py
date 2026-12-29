@@ -23,7 +23,7 @@ def counter_values(connection, account_id, at, *, conflicts=None, only=None):
             sources[key] = presence.get("sources", {}).get(key, "player_profile")
             if conflicts is not None and key in presence.get("conflicts", {}):
                 conflicts[key] = {"values": presence["conflicts"][key], "observed_at": row[1], "source": sources[key]}
-    if only is not None:
+    if only is not None and "legendStatistics.fast" not in only:
         return fields, observed, sources
     row = connection.execute(
         "SELECT legend_counters_json,sampled_at,field_presence_json FROM player_counters WHERE account_id=? "

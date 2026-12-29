@@ -131,7 +131,7 @@ def watch_coverage(connection, tag, after, before, at):
 def ranking(connection, account_id, at):
     if account_id is None:
         return {}, None
-    fields, observed, _ = counter_values(connection, account_id, at)
+    fields, observed, _ = counter_values(connection, account_id, at, only=(*RANKING_COUNTERS, "legendStatistics.fast"))
     result = {key: fields[key] for key in RANKING_COUNTERS if key in fields}
     times = [observed[key] for key in result]
     if "legendStatistics.fast" in fields:
