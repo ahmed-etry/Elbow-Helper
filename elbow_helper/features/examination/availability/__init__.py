@@ -1,7 +1,7 @@
 """Availability feature package for examination."""
 
+from .flow import ExaminationAvailabilityMixin
 from .logic import DAY_ORDER
-from .logic import ExaminationAvailabilityMixin
 from .logic import _canonicalize_availability_text
 from .logic import _clean_answer
 from .logic import _format_availability_display

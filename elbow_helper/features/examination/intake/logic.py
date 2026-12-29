@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 from typing import Dict
 
@@ -13,6 +14,10 @@ PROMO_ROUTE_MAP: dict[str, tuple[str, ...]] = {
 }
 
 NO_EXAM_TARGETS = {"BEC", "BEM", "BE1"}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def is_valid_route(from_clan: str | None, to_clan: str | None) -> bool:
