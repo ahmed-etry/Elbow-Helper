@@ -177,7 +177,7 @@ class ExaminationRoutingFlowMixin:
         return ""
 
     async def _extract_ticket_fields(self, channel: discord.TextChannel) -> Dict[str, str]:
-        # Extract answers from the TicketTool template messages.
+        # Native answers are fields on the bot's opener. Older tickets used free-form embeds.
         messages: List[discord.Message] = []
         try:
             async for msg in channel.history(limit=40, oldest_first=True):
@@ -185,9 +185,12 @@ class ExaminationRoutingFlowMixin:
         except (discord.Forbidden, discord.HTTPException):
             return {}
         fields: Dict[str, str] = {}
+        native = self._native_ticket_registration(channel.id)
         for msg in messages:
+            if native and (msg.author.id != self.bot.user.id or native["owner"] not in msg.raw_mentions):
+                continue
             for emb in msg.embeds:
-                if emb.description:
+                if emb.description and not native:
                     desc_fields = _parse_tickettool_description(emb.description)
                     for key, value in desc_fields.items():
                         fields.setdefault(key, value)
@@ -202,9 +205,12 @@ class ExaminationRoutingFlowMixin:
                             break
                     if not key:
                         continue
-                    value = _strip_invisible(field.value)
+                    value = ("\n".join(_strip_invisible(line) for line in field.value.splitlines()).strip()
+                             if native else _strip_invisible(field.value))
                     if value:
                         fields[key] = value
+        if native:
+            return fields
         lines = _extract_ticket_lines(messages)
         line_fields = parse_ticket_fields(lines)
         for key, value in line_fields.items():
@@ -328,6 +334,12 @@ class ExaminationRoutingFlowMixin:
 
     async def route_ticket(self, channel: discord.TextChannel, ticket_type: str) -> None:
         # The mark means a task is routing this ticket now, so a failure must not leave it set.
+        if self._native_ticket_closed(channel.id):
+            case = self._get_case(channel.id)
+            if case and case.get("routing_inflight"):
+                case["routing_inflight"] = False
+                self._save()
+            return
         try:
             await self._route_ticket(channel, ticket_type)
         except BaseException:
@@ -339,7 +351,9 @@ class ExaminationRoutingFlowMixin:
 
     async def _route_ticket(self, channel: discord.TextChannel, ticket_type: str) -> None:
         # Main routing logic for clan or elder promotions.
-        opener = await self.find_ticket_opener(channel)
+        registration = self._native_ticket_registration(channel.id)
+        opener = (channel.guild.get_member(registration.get("owner")) if registration
+                  else await self.find_ticket_opener(channel))
         latest_message = await self._latest_applicant_message(channel, opener)
         case = self._ensure_case_entry(channel, ticket_type, opener)
         if not case.get("routing_inflight"):
@@ -733,9 +747,29 @@ class ExaminationRoutingFlowMixin:
         case["used_fallback"] = used_fallback
         self._save()
 
+    async def start_native_ticket(self, channel: discord.TextChannel, opener_message: discord.Message) -> None:
+        registration = self._native_ticket_registration(channel.id)
+        if (channel.category_id != EXAMINATION_TICKET_CATEGORY or not registration
+                or registration.get("_status", "open") != "open"
+                or registration.get("kind") not in {"clan_promo", "elder_promo"}
+                or opener_message.channel.id != channel.id):
+            raise ValueError("Invalid native examination ticket")
+        opener = channel.guild.get_member(registration["owner"]) or await channel.guild.fetch_member(registration["owner"])
+        ticket_type = registration["kind"]
+        case = self._ensure_case_entry(channel, ticket_type, opener)
+        if case.get("native_started") or case.get("routing_message_id") or case.get("routing_inflight"):
+            return
+        case["routing_inflight"] = True
+        self._save()
+        await self.route_ticket(channel, ticket_type)
+        case["native_started"] = True
+        self._save()
+
     async def process_ticket_channel(self, channel: discord.TextChannel) -> None:
         # Detect and route eligible tickets.
         if channel.category_id != EXAMINATION_TICKET_CATEGORY:
+            return
+        if self._native_ticket_registration(channel.id):
             return
         ticket_type = await self.detect_ticket_type(channel)
         if not ticket_type:

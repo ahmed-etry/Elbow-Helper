@@ -134,6 +134,15 @@ class Examination(
     def _get_case(self, channel_id: int) -> Optional[Dict[str, Any]]:
         return self.state_store.case(channel_id)
 
+    def _native_ticket_registration(self, channel_id: int) -> Optional[dict]:
+        support = self.bot.get_cog("SupportActions")
+        registration = support.ticket_state.registration(channel_id) if support else None
+        return registration if registration and registration.get("source") == "examination" else None
+
+    def _native_ticket_closed(self, channel_id: int) -> bool:
+        registration = self._native_ticket_registration(channel_id)
+        return bool(registration and registration.get("_status", "open") != "open")
+
     def _get_deprecated_routing_messages(self) -> list[dict[str, Any]]:
         return self.state_store.deprecated_routing_messages()
 
@@ -324,6 +333,8 @@ class Examination(
         if not isinstance(channel, discord.TextChannel):
             return
         if channel.category_id != EXAMINATION_TICKET_CATEGORY:
+            return
+        if self._get_exam_ticket_type_from_name(channel.name):
             return
         for attempt in range(1, 21):
             if attempt > 1:

@@ -71,8 +71,10 @@ class ExaminationFollowupMixin:
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         # Kick off routing as soon as the TicketTool embed arrives.
-        if message.guild and isinstance(message.channel, discord.TextChannel):
-            if message.channel.category_id == EXAMINATION_TICKET_CATEGORY:
+        if (message.guild and isinstance(message.channel, discord.TextChannel)
+                and message.channel.category_id == EXAMINATION_TICKET_CATEGORY
+                and message.author.id != self.bot.user.id):
+            if not self._native_ticket_registration(message.channel.id):
                 ticket_type = self._message_ticket_type(message)
                 if ticket_type:
                     opener = await self.find_ticket_opener(message.channel)
@@ -91,6 +93,8 @@ class ExaminationFollowupMixin:
         updated = False
 
         if isinstance(message.channel, discord.TextChannel) and message.channel.category_id == EXAMINATION_TICKET_CATEGORY:
+            if self._native_ticket_closed(message.channel.id):
+                return
             case = self._get_case(message.channel.id)
             opener_id = case.get("opener_id") if case else None
             if case and opener_id and message.author.id != opener_id and not case.get("responded"):
@@ -119,6 +123,8 @@ class ExaminationFollowupMixin:
             for ticket_id in re.findall(r"<#(\d+)>", message.content or "")
         }
         for case in cases.values():
+            if self._native_ticket_closed(case.get("ticket_channel_id")):
+                continue
             if case.get("responded"):
                 continue
             routing_msg_id = case.get("routing_message_id")
@@ -148,6 +154,8 @@ class ExaminationFollowupMixin:
         for case_id, case in list(cases.items()):
             try:
                 ticket_channel_id = case.get("ticket_channel_id")
+                if self._native_ticket_closed(ticket_channel_id):
+                    continue
                 ticket_channel = None
                 ticket_deleted = False
                 if ticket_channel_id:
