@@ -30,6 +30,8 @@ automatic update.
 the ticket and saves its transcript; the closing controls can then reopen or
 delete it.
 
+The bot deletes the ticket 24 hours after saving the transcript unless someone reopens it.
+
 ## Applications
 
 Leadership, internship and CWL helper applications start as tickets. The bot

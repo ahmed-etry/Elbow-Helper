@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from math import ceil
+import time
 from weakref import WeakValueDictionary
 
 from elbow_helper.data.events import Event, finish_on_cancel, initialize_state, load_state, now_us, record, save_state
+
+from .config import TICKET_CATEGORIES
 
 WORKFLOW = "support"
 
@@ -63,6 +67,11 @@ class TicketState:
 
     async def register(self, channel_id, info, *, actor_id, via="command"):
         info = deepcopy(info)
+        # Only tickets created under this policy get a deadline. Old registrations
+        # and recruitment's separate finalization schedule stay untouched.
+        if info.get("source") in TICKET_CATEGORIES:
+            info["_delete_after_seconds"] = 24 * 60 * 60
+
         def edit(connection, state):
             key = str(channel_id)
             if key in state:
@@ -77,9 +86,29 @@ class TicketState:
             info = state.get(str(channel_id))
             if info is None or info.get("_status", "open") != "open":
                 return False
-            info["_transcript"] = {"channel": log_channel_id, "message": log_message_id}
+            saved = {"channel": log_channel_id, "message": log_message_id}
+            if "_delete_after_seconds" in info:
+                saved["delete_at"] = ceil(time.time()) + info["_delete_after_seconds"]
+            info["_transcript"] = saved
             return True
         return await self._change(edit)
+
+    async def cancel_deletion(self, channel_id):
+        """Disarm the current deadline before granting the owner access again."""
+        def edit(connection, state):
+            info = state.get(str(channel_id))
+            if info and info.get("_transcript"):
+                info["_transcript"].pop("delete_at", None)
+        await self._change(edit)
+
+    def due_deletions(self, now: int):
+        for key, info in self.state.items():
+            saved = info.get("_transcript")
+            if (info.get("_status") == "closed" and not info.get("_closing")
+                    and info.get("source") in TICKET_CATEGORIES
+                    and saved and isinstance(saved.get("delete_at"), int)
+                    and 0 < saved["delete_at"] <= now):
+                yield int(key), saved
 
     async def set_closing(self, channel_id, closing):
         def edit(connection, state):
@@ -102,7 +131,7 @@ class TicketState:
             return True
         return await self._change(edit)
 
-    async def transition(self, channel_id, status, *, actor_id=None, via="command"):
+    async def transition(self, channel_id, status, *, actor_id=None, via="command", controls_id=None):
         if status not in {"closed", "open", "deleted"}:
             raise ValueError("Invalid ticket status")
         def edit(connection, state):
@@ -114,6 +143,9 @@ class TicketState:
             info.pop("_closing", None)
             if status == "open":
                 info.pop("_transcript", None)
+                info.pop("_controls_id", None)
+            elif status == "closed" and controls_id is not None:
+                info["_controls_id"] = controls_id
             kind = {"closed": "ticket_closed", "open": "ticket_reopened", "deleted": "ticket_deleted"}[status]
             record(connection, ticket_event(channel_id, info, kind, actor_id=actor_id, via=via))
             if status == "deleted":

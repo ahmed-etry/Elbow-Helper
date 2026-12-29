@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import io
 import logging
 import random
 import re
 from datetime import datetime, timezone
 
-import chat_exporter
 import discord
 from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
-from elbow_helper.infrastructure.discord.transcript_participants import transcript_participants
 from elbow_helper.infrastructure.discord.membership_history import duration as time_span, membership_history_fields
-from elbow_helper.infrastructure.discord.embeds import build_reopened_ticket_embed, build_status_embed
+from elbow_helper.infrastructure.discord.embeds import build_reopened_ticket_embed
 from elbow_helper.infrastructure.discord.thread_discovery import fetch_thread
-from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
 
 from elbow_helper.configuration.channels import HIBERNATION_FALLBACK, OVERSEEING_TERRACE, RECRUITMENT_TICKET_CATEGORY, TICKETS_LOG
 from elbow_helper.configuration.roles import CORE, LEAD, RECRUITERS
@@ -44,36 +40,39 @@ class HibernationTicketMixin:
     def can_manage_reactivation_ticket(member: discord.Member) -> bool:
         return any(role.id in (RECRUITERS | LEAD | CORE) for role in member.roles)
 
+    @staticmethod
+    def _reactivation_owner_id(info, channel):
+        owner_id = info.get("owner")
+        if isinstance(owner_id, int):
+            return owner_id
+        return extract_owner_id_from_topic(getattr(channel, "topic", None))
+
     async def reactivation_reopen_state(self, guild: discord.Guild,
                                         channel: discord.abc.GuildChannel) -> discord.Member | None:
         """Resolve the owner of a reactivation ticket."""
-        return await self._resolve_ticket_owner_from_topic(guild, channel)
-
-    async def reopen_reactivation_ticket(self, guild: discord.Guild,
-                                         channel: discord.abc.GuildChannel,
-                                         actor: discord.Member, *, via="button") -> tuple[discord.Member | None, bool]:
-        """Restore the owner's messaging access for the panel and agent."""
-        owner = await self.reactivation_reopen_state(guild, channel)
-        if owner is None:
-            LOGGER.warning("Could not resolve ticket owner from topic for channel %s during reopen.",
-                           getattr(channel, "id", 0))
-            return None, False
+        support = self.bot.get_cog("SupportActions")
+        info = support.support_ticket_registration(channel.id) if support else None
+        if not info or info.get("source", "reactivation") != "reactivation":
+            return None
+        owner_id = self._reactivation_owner_id(info, channel)
+        if owner_id is None:
+            return None
         try:
-            await channel.set_permissions(
-                owner, send_messages=True,
-                reason=f"Hibernation ticket reopened by {actor}",
-            )
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            LOGGER.warning("Could not unlock ticket %s for owner %s", channel.id, owner.id)
-            return owner, False
-        await self.bot.get_cog("SupportActions").ticket_state.transition(
-            channel.id, "open", actor_id=actor.id, via=via,
-        )
-        return owner, True
+            return guild.get_member(owner_id) or await guild.fetch_member(owner_id)
+        except discord.HTTPException:
+            return None
 
-    @staticmethod
-    def _build_transcript_link_view() -> discord.ui.View:
-        return TranscriptLinkPromptView("hibernation_transcript_link")
+    async def reopen_reactivation_ticket(
+        self, guild: discord.Guild, channel: discord.abc.GuildChannel,
+        actor: discord.Member, *, via="button", controls_id=None,
+    ) -> tuple[discord.Member | None, bool]:
+        """Restore the owner's messaging access for the panel and agent."""
+        support = self.bot.get_cog("SupportActions")
+        if support is None:
+            return None, False
+        return await support.reopen_registered_ticket(
+            guild, channel, actor, via=via, controls_id=controls_id, hibernation=self,
+        )
 
     @staticmethod
     def _build_hibernation_notice_message(user: discord.Member) -> str:
@@ -389,23 +388,6 @@ class HibernationTicketMixin:
 
         await self.hibernation_state.save_fallback_thread(user_id, None)
 
-    async def _resolve_ticket_owner_from_topic(
-        self,
-        guild: discord.Guild,
-        channel: discord.abc.GuildChannel,
-    ) -> discord.Member | None:
-        owner_id = extract_owner_id_from_topic(getattr(channel, "topic", None))
-        if owner_id is None:
-            return None
-        member = guild.get_member(owner_id)
-        if member is not None:
-            return member
-        try:
-            return await guild.fetch_member(owner_id)
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            return None
-
-
     async def _application_emoji(self, name: str) -> str | None:
         if not callable(getattr(self.bot, "fetch_application_emojis", None)):
             return None
@@ -618,192 +600,41 @@ class HibernationTicketMixin:
                                         actor: discord.Member,
                                         *, report=None, via="button") -> tuple[bool, str | None]:
         """Close a reactivation ticket for its panel and the agent."""
-        channel_id = getattr(channel, "id", 0)
-        channel_name = getattr(channel, "name", "unknown-channel")
-        last_issue: str | None = None
-
-        async def safe_followup(message: str) -> None:
-            nonlocal last_issue
-            last_issue = message
+        support = self.bot.get_cog("SupportActions")
+        if support is None or guild is None or not isinstance(channel, discord.TextChannel):
+            issue = "This ticket channel is no longer available."
             if report is not None:
-                await report(message)
+                await report(issue)
+            return False, issue
 
-        if guild is None or channel is None:
-            await safe_followup("This ticket channel is no longer available.")
-            return False, last_issue
-        try:
-            await channel.send(
-                embed=build_status_embed(
-                    f"Ticket Closed by {actor.mention}",
-                    discord.Color.gold(),
-                )
-            )
-            transcript_status_message = await channel.send(
-                embed=build_status_embed("Saving Transcript", discord.Color.gold())
-            )
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            LOGGER.warning("Could not post close status messages in ticket %s", channel_id)
-            await safe_followup("I couldn't post the ticket close update. Try again in a moment.")
-            return False, last_issue
-
-        owner_member = await self._resolve_ticket_owner_from_topic(guild, channel)
-        if owner_member is not None:
-            try:
-                await channel.set_permissions(
-                    owner_member,
-                    send_messages=False,
-                    reason=f"Hibernation ticket closed by {actor}",
-                )
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                LOGGER.warning("Could not lock ticket %s for owner %s", channel_id, owner_member.id)
-        else:
-            LOGGER.warning("Could not resolve ticket owner from topic for channel %s during close.", channel_id)
-
-        try:
-            try:
-                transcript = await chat_exporter.export(
-                    channel,
-                    tz_info="UTC",
-                    military_time=True,
-                    bot=self.bot,
-                    raise_exceptions=True,
-                )
-            except Exception:
-                LOGGER.exception("Transcript export failed for reactivation ticket %s", channel_id)
-                transcript = None
-            if transcript is None:
-                try:
-                    await transcript_status_message.edit(
-                        embed=build_status_embed("Transcript Couldn't Be Saved", discord.Color.red())
-                    )
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    LOGGER.warning("Could not update transcript status message in ticket %s", channel_id)
-                await safe_followup("I couldn't generate the transcript. Try again in a moment.")
-                return False, last_issue
-
-            transcript_bytes = transcript.encode()
-            max_upload_bytes = guild.filesize_limit if guild else 8 * 1024 * 1024
-            transcript_file = None
-            if len(transcript_bytes) <= max_upload_bytes:
-                transcript_file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel_name}.html")
-            else:
-                LOGGER.warning(
-                    "Transcript too large for upload in #%s (%s bytes > %s bytes)",
-                    channel_name,
-                    len(transcript_bytes),
-                    max_upload_bytes,
-                )
-
-            log_channel = guild.get_channel(TICKETS_LOG)
-            if log_channel is None:
-                try:
-                    await transcript_status_message.edit(
-                        embed=build_status_embed("Transcript Couldn't Be Saved", discord.Color.red())
-                    )
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    LOGGER.warning("Could not update transcript status message in ticket %s", channel_id)
-                await safe_followup("The transcript log channel hasn't been set up.")
-                return False, last_issue
-
-            try:
-                messages = [message async for message in channel.history(limit=1000)]
-            except discord.NotFound:
-                LOGGER.warning(
-                    "Ticket channel %s was deleted before history fetch; continuing with 0 messages.",
-                    channel_id,
-                )
-                messages = []
-
-            top_users, participant_summary = transcript_participants(messages)
-
-            channel_topic = getattr(channel, "topic", None)
-            if channel_topic:
-                ticket_owner = channel_topic
-            elif top_users:
-                ticket_owner = f"<@{top_users[0][0]}>"
-            else:
-                ticket_owner = "Unknown"
-
-            detail_embed = discord.Embed(
-                color=discord.Color(DEFAULT_EMBED_COLOR_HEX),
-            )
-            if owner_member is not None:
-                detail_embed.set_author(
-                    name=getattr(owner_member, "display_name", owner_member.name),
-                    icon_url=owner_member.display_avatar.url,
-                )
-            else:
-                detail_embed.set_author(name="Unknown Ticket Owner")
-
-            detail_embed.add_field(name="Ticket Owner", value=ticket_owner, inline=True)
-            detail_embed.add_field(name="Ticket Name", value=channel_name, inline=True)
-            detail_embed.add_field(name="Messages", value=str(len(messages)), inline=True)
-
-            detail_embed.add_field(
-                name="Participants",
-                value=participant_summary,
-                inline=True,
-            )
-            detail_embed.set_footer(text="Ticket closed • Reactivation Ticket")
-
-            if transcript_file is not None:
-                await log_channel.send(
-                    embed=detail_embed,
-                    file=transcript_file,
-                    view=self._build_transcript_link_view(),
-                )
-            else:
-                await log_channel.send(embed=detail_embed)
-
-        except (discord.Forbidden, discord.HTTPException, OSError, RuntimeError, TypeError, ValueError):
-            LOGGER.exception("Failed closing reactivation ticket %s", channel_id)
-            try:
-                await transcript_status_message.edit(
-                    embed=build_status_embed("Transcript Couldn't Be Saved", discord.Color.red())
-                )
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                LOGGER.warning("Could not update transcript status message in ticket %s", channel_id)
-            await safe_followup("I couldn't save the transcript. Try again in a moment.")
-            return False, last_issue
-
-        transcript_saved_text = (
-            f"Transcript saved to <#{TICKETS_LOG}>"
-            if transcript_file is not None
-            else f"Ticket log saved to <#{TICKETS_LOG}>"
-        )
-        try:
-            await transcript_status_message.edit(
-                embed=build_status_embed(transcript_saved_text, discord.Color.green())
-            )
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            LOGGER.warning(
-                "Ticket channel %s became unavailable before transcript status could be updated.",
-                channel_id,
-            )
-
-        confirm_embed = discord.Embed(
-            description="```\nReactivation Ticket Controls\n```",
-            color=discord.Color(DEFAULT_EMBED_COLOR_HEX),
-        )
-        try:
-            await channel.send(embed=confirm_embed, view=self._build_close_ticket_confirm_view())
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            LOGGER.warning(
-                "Ticket channel %s became unavailable before close controls could be posted.",
-                channel_id,
-            )
-        await self.bot.get_cog("SupportActions").ticket_state.transition(
-            channel.id, "closed", actor_id=actor.id, via=via,
-        )
-        return True, None
+        async with support.ticket_state.channel_lock(channel.id):
+            info = support.ticket_state.registration(channel.id)
+            if (not info or info.get("source", "reactivation") != "reactivation"
+                    or info.get("_status", "open") != "open" or not self.can_manage_reactivation_ticket(actor)):
+                issue = "That isn't available any more. Open the list again."
+                if report is not None:
+                    await report(issue)
+                return False, issue
+            owner_id = self._reactivation_owner_id(info, channel)
+            result = await support.close_registered_ticket({
+                "guild": guild, "channel": channel, "actor": actor, "via": via,
+                "ticket_info": info, "source": "reactivation", "log_channel_id": TICKETS_LOG,
+                "owner_id": owner_id, "owner": guild.get_member(owner_id) if owner_id else None,
+            }, report)
+            return result["status"] == "complete", result.get("issue")
 
     async def _reopen_reactivation_ticket(self, interaction: discord.Interaction) -> None:
         guild = interaction.guild
         channel = interaction.channel
-        owner_member: discord.Member | None = None
-        if guild is not None and channel is not None:
-            owner_member, _ = await self.reopen_reactivation_ticket(guild, channel,
-                                                                     interaction.user)
+        support = self.bot.get_cog("SupportActions")
+        restored = False
+        if support is not None and guild is not None and isinstance(channel, discord.TextChannel):
+            owner_member, restored = await support.reopen_registered_ticket(
+                guild, channel, interaction.user, via="button", controls_id=interaction.message.id, hibernation=self,
+            )
+        if not restored:
+            await interaction.response.send_message("That ticket couldn't be reopened.", ephemeral=True)
+            return
 
         embed = build_reopened_ticket_embed(
             owner_member, interaction.user, footer="Reactivation Ticket Controls",

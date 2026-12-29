@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+from elbow_helper.configuration.channels import (
+    EXAMINATION_TICKET_CATEGORY, RECRUITMENT_TICKET_CATEGORY, SUPPORT_TICKET_CATEGORY,
+)
 from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
 
 SCAN_RETRY_COUNT = 5
 SCAN_RETRY_DELAY_SECONDS = 2.0
 STARTUP_SCAN_DELAY_SECONDS = 1.5
 TICKET_TOOL_ID = 557628352828014614
+
+# These ticket sources can be reopened after the transcript is saved.
+TICKET_CATEGORIES = {
+    "open": SUPPORT_TICKET_CATEGORY,
+    "panel": SUPPORT_TICKET_CATEGORY,
+    "examination": EXAMINATION_TICKET_CATEGORY,
+    "reactivation": RECRUITMENT_TICKET_CATEGORY,
+}
 
 TICKET_TYPES = {
     "question": {

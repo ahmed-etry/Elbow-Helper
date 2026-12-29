@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import re
 import sqlite3
 import time
@@ -15,13 +14,11 @@ import discord
 from discord.ext import commands, tasks
 from elbow_helper.infrastructure.discord.channel_ordering import reorder_ticket_channels
 from elbow_helper.infrastructure.discord.temporary_errors import is_temporary_discord_error
-from elbow_helper.infrastructure.discord.transcript_participants import transcript_participants
-from elbow_helper.infrastructure.discord.views import TranscriptLinkPromptView
+from elbow_helper.infrastructure.discord.transcripts import post_transcript, transcript_available
 from elbow_helper.configuration.channels import REC_ROOM
 from elbow_helper.configuration.channels import RECRUITMENT_TICKET_CATEGORY
 from elbow_helper.configuration.channels import TICKETS_LOG
 from elbow_helper.configuration.roles import RECRUITERS
-from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.tickets import (
     TICKET_BASE_PREFIX, TICKET_OPEN, TICKET_STATUS_ORDER, TICKET_TRIAL_ENDED, recruitment_prefix,
 )
@@ -421,6 +418,15 @@ class TicketMixin:
             if not await self._update_closure(channel_id, entry, {"log_message_id": log_message_id}):
                 return False
             entry = {**entry, "log_message_id": log_message_id}
+        else:
+            log = channel.guild.get_channel(TICKETS_LOG)
+            if log is None:
+                self.logger.warning("Ticket log unavailable for ticket %s", channel_id)
+                return False
+            if not await transcript_available(log, entry["log_message_id"], self.bot.user.id):
+                self.logger.warning("Transcript missing for ticket %s. Cancelled automatic deletion.", channel_id)
+                await self._finish_closure(channel_id, entry)
+                return False
         try:
             reason = f"Recruitment ticket closed by {actor_id}" if actor_id else "Trial finalized"
             await channel.delete(reason=reason)
@@ -459,27 +465,12 @@ class TicketMixin:
             self.logger.warning("Ticket log %s not found; finalized ticket %s kept", TICKETS_LOG, channel.id)
             return None
 
-        messages = [message async for message in channel.history(limit=1000)]
-        _, participant_summary = transcript_participants(messages)
         applicant_id = int(entry["applicant_id"])
         applicant = await self._closure_applicant(guild, applicant_id)
-        embed = discord.Embed(color=discord.Color(DEFAULT_EMBED_COLOR_HEX))
-        if applicant is not None:
-            embed.set_author(name=applicant.display_name, icon_url=applicant.display_avatar.url)
-        else:
-            embed.set_author(name="Unknown Ticket Owner")
-        embed.add_field(name="Ticket Owner", value=f"<@{applicant_id}>", inline=True)
-        embed.add_field(name="Ticket Name", value=channel.name, inline=True)
-        embed.add_field(name="Messages", value=str(len(messages)), inline=True)
-        embed.add_field(name="Participants", value=participant_summary, inline=True)
-        embed.set_footer(text="Ticket closed • Recruitment Ticket")
-        transcript_file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.html")
-        sent = await log_channel.send(
-            embed=embed,
-            file=transcript_file,
-            view=TranscriptLinkPromptView("recruitment_transcript_link"),
+        return await post_transcript(
+            channel, log_channel, transcript_bytes, owner=applicant, owner_label=f"<@{applicant_id}>",
+            ticket_type="Recruitment Ticket", link_id="recruitment_transcript_link",
         )
-        return sent.id
 
     async def _closure_applicant(self, guild: discord.Guild, applicant_id: int):
         member = guild.get_member(applicant_id)

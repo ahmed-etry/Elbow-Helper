@@ -3,17 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import discord
-from elbow_helper.infrastructure.discord.application_emojis import loading_status
 from elbow_helper.infrastructure.discord.views import BaseTimeoutView
-
-from elbow_helper.configuration.roles import CORE, LEAD, RECRUITERS
 
 if TYPE_CHECKING:
     from .cog import Hibernate
-
-
-def _has_close_perms(member: discord.Member) -> bool:
-    return any(role.id in (RECRUITERS | LEAD | CORE) for role in member.roles)
 
 
 class CloseTicketView(BaseTimeoutView):
@@ -59,16 +52,11 @@ class CloseTicketConfirmView(BaseTimeoutView):
         custom_id="hibernation_ticket_delete",
     )
     async def delete_ticket(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
-        if not _has_close_perms(interaction.user):
-            await interaction.response.send_message("You don't have permission to use these controls.", ephemeral=True)
+        support = self.cog.bot.get_cog("SupportActions")
+        if support is None:
+            await interaction.response.send_message("This ticket channel is no longer available.", ephemeral=True)
             return
-        await interaction.response.send_message(
-            await loading_status(interaction.client, "Deleting this ticket"),
-            ephemeral=True,
-        )
-        await self.cog.bot.get_cog("SupportActions").ticket_state.delete_channel(
-            interaction.channel, actor_id=interaction.user.id,
-        )
+        await support.delete_registered_ticket(interaction, hibernation=self.cog)
 
 
 class ReactivateView(BaseTimeoutView):

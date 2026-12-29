@@ -14,6 +14,7 @@ from elbow_helper.agent.safety.access import require_evidence_access
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview, PreparedAction
 from elbow_helper.agent.actions.outcomes import ActionOutcome
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
+from elbow_helper.agent.conversation.wording import ACTION_TICKET_AUTO_DELETE
 from elbow_helper.agent.conversation.wording import ACTION_TICKET_REOPEN_LINE, ACTION_TICKET_REOPEN_ACCESS, ACTION_TICKET_REOPEN_LABEL, ACTION_TICKET_CLOSE_LINE, ACTION_TICKET_CLOSE_LOG, ACTION_TICKET_CLOSE_CONTROLS, ACTION_TICKET_CLOSE_LABEL
 from elbow_helper.agent.discord_actions.safety import check_member, check_bot_post_access, resolve_channel
 
@@ -57,7 +58,11 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
     if workflow is None or not workflow.can_manage_reactivation_ticket(context.member):
         raise ActionRefused("That ticket couldn't be reopened.")
     channel = await resolve_channel(context, values.get("channel_id") or context.source_message.channel.id)
-    if not isinstance(channel, discord.TextChannel):
+    support = context.bot.get_cog("SupportActions")
+    if support is None or not isinstance(channel, discord.TextChannel):
+        raise ActionRefused("That ticket couldn't be reopened.")
+    info = support.support_ticket_registration(channel.id)
+    if not info or info.get("_closing") or info.get("source", "reactivation") != "reactivation":
         raise ActionRefused("That ticket couldn't be reopened.")
     check_bot_post_access(channel, context.guild.me)
     owner = await workflow.reactivation_reopen_state(context.guild, channel)
@@ -77,6 +82,8 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
             return "The requester can no longer reopen reactivation tickets."
         check_bot_post_access(channel, context.guild.me)
         check_member(owner, context.guild.me, requester=context.member, guild=context.guild)
+        if support.support_ticket_registration(channel.id) != info:
+            return "That ticket couldn't be reopened."
         if await workflow.reactivation_reopen_state(context.guild, channel) != owner:
             return "The reactivation ticket owner changed after the card was shown."
         if channel.overwrites_for(owner).send_messages != before:
@@ -84,8 +91,9 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
         return None
 
     async def run() -> ActionOutcome:
-        _, restored = await workflow.reopen_reactivation_ticket(context.guild, channel,
-                                                                 context.member, via="agent")
+        _, restored = await workflow.reopen_reactivation_ticket(
+            context.guild, channel, context.member, via="agent", controls_id=info.get("_controls_id"),
+        )
         if not restored:
             raise ActionRefused("That ticket couldn't be reopened.")
         return ActionOutcome("complete", "private", text=f"Reopened {channel.mention} for {owner.mention}.")
@@ -98,12 +106,15 @@ async def prepare_reactivation_reopen(context: AgentRequestContext,
     return {"status": "confirmation_required"}
 
 
-def _is_registered_reactivation_ticket(context, channel) -> bool:
+def _open_reactivation_ticket(context, channel):
     support = context.bot.get_cog("SupportActions")
     if support is None or not isinstance(channel, discord.TextChannel):
-        return False
-    registration = support.support_ticket_registration(channel.id)
-    return registration is not None and str(registration.get("source", "reactivation")) == "reactivation"
+        return None
+    info = support.support_ticket_registration(channel.id)
+    if (info and info.get("source", "reactivation") == "reactivation"
+            and info.get("_status", "open") == "open"):
+        return info
+    return None
 
 
 async def build_reactivation_close(
@@ -114,7 +125,8 @@ async def build_reactivation_close(
         check_permission and not workflow.can_manage_reactivation_ticket(context.member)
     ):
         raise ActionRefused("That reactivation ticket couldn't be closed.")
-    if not _is_registered_reactivation_ticket(context, channel):
+    registration = _open_reactivation_ticket(context, channel)
+    if registration is None:
         raise ActionRefused("That reactivation ticket couldn't be closed.")
     log_channel = await resolve_channel(context, TICKETS_LOG)
     for target in (channel, log_channel):
@@ -128,6 +140,8 @@ async def build_reactivation_close(
         access=f" and stop {owner.mention} from sending messages there" if owner else "")]
     lines.append(ACTION_TICKET_CLOSE_LOG.format(channel=log_channel.mention))
     lines.append(ACTION_TICKET_CLOSE_CONTROLS.format(channel=channel.mention))
+    if "_delete_after_seconds" in registration:
+        lines.append(ACTION_TICKET_AUTO_DELETE)
 
     live_channel = channel
 
@@ -137,7 +151,7 @@ async def build_reactivation_close(
         if check_permission and (requester is None or not workflow.can_manage_reactivation_ticket(requester)):
             return "You no longer have permission to close this reactivation ticket."
         live_channel = await resolve_channel(context, channel.id)
-        if not _is_registered_reactivation_ticket(context, live_channel):
+        if _open_reactivation_ticket(context, live_channel) != registration:
             return "This channel is no longer registered as a reactivation ticket."
         live_log_channel = await resolve_channel(context, log_channel.id)
         for target in (live_channel, live_log_channel):
@@ -159,8 +173,7 @@ async def build_reactivation_close(
         ok, issue = await workflow.close_reactivation_ticket(
             context.guild, live_channel, context.member, via="agent")
         if not ok:
-            # The close posts its notice and locks the owner before the transcript is saved,
-            # so a failure here is a half-finished close, not a refusal that changed nothing.
+            # The close may have reached Discord before a later step failed.
             raise OSError(issue or "That reactivation ticket couldn't be closed.")
         return ActionOutcome("complete", "private", text=f"Closed {channel.mention}.")
 

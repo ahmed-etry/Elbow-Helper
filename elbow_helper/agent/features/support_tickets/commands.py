@@ -11,6 +11,7 @@ from elbow_helper.agent.discord_actions.safety import check_member, check_bot_po
 from elbow_helper.features.help.discovery import ParameterInfo
 
 from elbow_helper.agent.actions.contracts import ActionRefused, ActionClass, ChangePreview
+from elbow_helper.agent.conversation.wording import ACTION_TICKET_AUTO_DELETE
 from elbow_helper.agent.conversation.wording import ACTION_TICKET_SUPPORT_ROLE, ACTION_SUPPORT_OPEN_DEFAULT_TOPIC, ACTION_TICKET_CONTROLS, ACTION_SUPPORT_OPEN_LABEL, ACTION_SUPPORT_OPEN_LINE, ACTION_SUPPORT_OPEN_POST, ACTION_SUPPORT_OPEN_TOPIC, ACTION_SUPPORT_CLOSE_CHANNEL_OPTION, ACTION_SUPPORT_CLOSE_LABEL, ACTION_SUPPORT_CLOSE_LINE, ACTION_SUPPORT_CLOSE_LOG, ACTION_SUPPORT_CLOSE_TRANSCRIPT, ACTION_SUPPORT_CLOSE_HISTORY, ACTION_SUPPORT_CLOSE_CONTROLS, ACTION_SUPPORT_CLOSE_DONE
 from elbow_helper.agent.actions.outcomes import ActionOutcome, embed_text
 from elbow_helper.agent.commands.registry import CommandAdapter, PreparedCommandChange
@@ -142,6 +143,8 @@ async def prepare_support_close(context: Any,
     ))
     details = (ACTION_SUPPORT_CLOSE_HISTORY.format(count=message_count),)
     lines.append(ACTION_SUPPORT_CLOSE_CONTROLS)
+    if "_delete_after_seconds" in prepared["ticket_info"]:
+        lines.append(ACTION_TICKET_AUTO_DELETE)
     signature = (
         prepared["ticket_info"], prepared["source"],
         owner.id if owner else None,
@@ -182,8 +185,7 @@ async def prepare_support_close(context: Any,
 
         result = await workflow.close_support_ticket(prepared, report)
         if result["status"] != "complete":
-            # The owner was already locked and the close notice posted before the
-            # transcript failed, so this is a half-finished close, not "nothing changed".
+            # The close may have reached Discord before a later step failed.
             raise OSError(result["issue"])
         text = "\n".join(reports) if reports else ACTION_SUPPORT_CLOSE_DONE.format(
             channel=log_channel.mention)

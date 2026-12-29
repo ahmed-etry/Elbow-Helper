@@ -66,7 +66,7 @@ async def prepare_support_reopen(context: AgentRequestContext,
 
     async def recheck() -> str | None:
         live_info = workflow.support_ticket_registration(channel.id)
-        if (live_info is None or live_info.get("_closing")
+        if (live_info != info or live_info.get("_closing")
                 or live_info.get("source", "reactivation") in {"recruitment", "reactivation"}
                 or not workflow.can_manage_registered_ticket(context.member, channel, live_info)):
             return "The requester can no longer reopen support tickets."
@@ -79,8 +79,9 @@ async def prepare_support_reopen(context: AgentRequestContext,
         return None
 
     async def run() -> ActionOutcome:
-        _, restored = await workflow.reopen_support_ticket(context.guild, channel,
-                                                            context.member, via="agent")
+        _, restored = await workflow.reopen_support_ticket(
+            context.guild, channel, context.member, via="agent", controls_id=info.get("_controls_id"),
+        )
         if not restored:
             raise ActionRefused("That ticket couldn't be reopened.")
         return ActionOutcome("complete", "private", text=f"Reopened {channel.mention} for {owner.mention}.")
