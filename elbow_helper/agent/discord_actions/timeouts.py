@@ -39,17 +39,18 @@ async def target(context, identifier, until):
 
 
 def current_timeout(member):
-    value = member.communication_disabled_until
-    return value.isoformat() if value else None
+    return member.timed_out_until.isoformat() if member.is_timed_out() else None
 
 
-async def timeout_action(context, arguments, until, *, undo=False):
+async def timeout_action(context, arguments, until, *, undo=False, expected=None):
     member = await target(context, arguments["member_id"], until)
     given_reason = arguments.get("reason", "")
     reason = audit_reason(context.member)
     if len(f"{given_reason}; {reason}" if given_reason else reason) > 512:
         raise DiscordActionRefused("The selected reason is invalid.")
     before = {"until": current_timeout(member)}
+    if expected is not None and before != expected:
+        raise DiscordActionRefused("The member's timeout has changed.")
 
     async def load():
         return {"until": current_timeout(await target(context, member.id, until))}
@@ -58,9 +59,9 @@ async def timeout_action(context, arguments, until, *, undo=False):
         current = await target(context, member.id, until)
         if len(f"{given_reason}; {reason}" if given_reason else reason) > 512:
             raise DiscordActionRefused("The selected reason is invalid.")
-        await current.timeout(until, reason=f"{given_reason}; {reason}" if given_reason else reason)
+        updated = await current.edit(timed_out_until=until, reason=f"{given_reason}; {reason}" if given_reason else reason)
         return complete(
-            {"until": until.isoformat() if until else None},
+            {"until": current_timeout(updated)},
             text=(f"Timed out {member.mention} until {display_value(until)}." if until else
                   f"Removed {member.mention}'s timeout."),
         )
@@ -90,10 +91,10 @@ async def prepare_timeout(context, arguments):
 
 async def undo_timeout(context, log):
     until = None
-    if log["after"]["until"] is None and log["before"]["until"]:
+    if log["before"]["until"]:
         old = datetime.fromisoformat(log["before"]["until"])
         until = old if old > datetime.now(timezone.utc) else None
-    return await timeout_action(context, log["targets"], until, undo=True)
+    return await timeout_action(context, log["targets"], until, undo=True, expected=log["after"])
 
 
 UNDO_HANDLERS = {"change_discord_timeout": undo_timeout}
