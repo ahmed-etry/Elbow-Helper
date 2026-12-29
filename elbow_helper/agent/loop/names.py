@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from elbow_helper.features.cwl.roster.models import ASS_PROFILE_HIGH, ASS_PROFILE_LOWER
+
 NO_ROLE_SET = "a role not set up on this server"
 FEATURE_ACCESS_ONLY_LABEL = "only through its own lookup"
 
@@ -44,6 +46,9 @@ WAR_STATES = {"warEnded": "ended", "inWar": "in war", "notInWar": "not in war",
               "preparation": "preparation"}
 # The only result fields that hold a war type or war state; a code anywhere else is not renamed.
 WAR_FIELDS = {"war_type": WAR_TYPES, "type": WAR_TYPES, "war_state": WAR_STATES, "state": WAR_STATES}
+ASS_PROFILES = (ASS_PROFILE_HIGH, ASS_PROFILE_LOWER)
+ASS_PROFILE_NAMES = {profile.key: profile.label for profile in ASS_PROFILES}
+ASS_MISSED_NAMES = {profile.missed_mode: f"{profile.label} missed-star adjustment" for profile in ASS_PROFILES}
 # Causes and status words; any other snake_case one reads as its words.
 PHRASES = {
     "access_denied": "no access", "scope_refused": "not readable here", "needs_input": "needs more input",
@@ -112,6 +117,10 @@ def _value(key, value, labels):
             if isinstance(value, list) else names.get(value, value)
     if not isinstance(value, str):
         return named(value, labels)
+    if key == "profile_key":
+        return ASS_PROFILE_NAMES.get(value, value)
+    if key == "missed_mode":
+        return ASS_MISSED_NAMES.get(value, value)
     if key in RANK_FIELDS or key in RANK_FIELDS.values():
         return RANKS.get(value, value)
     if key in ("cause", "status") or key.endswith("_status"):

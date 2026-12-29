@@ -11,7 +11,8 @@ from .cache import source_revision
 
 TYPES = {'REG': ('REG',), 'CWL': ('CWL',), 'both': ('REG', 'CWL')}
 MEANINGS = {
-    'record_span': 'UTC war end dates from the family record.',
+    'record_span': 'UTC war end dates. Totals cover the recorded wars checked. Even a complete count '
+                   'can miss wars the family never recorded.',
     'checked': 'First and last war end of the wars this read selected, and how many.',
     'recorded': 'First and last war end of every recorded war of this type in the selected clans, and how many.',
     'accounts': "The account's recorded wars of this type in any family clan, and how many ended outside the "

@@ -22,13 +22,18 @@ SOURCES = (
             (
                 "roster_cycles",
                 "none",
-                "One signup cycle per roster_id; opened_ts and closed_ts are UTC Unix seconds.",
+                "For monthly CWL rosters, cycle_key is the signup month. The league month is "
+                "strftime('%Y-%m', cycle_key || '-01', '+1 month'). Manual rosters have no month key. "
+                "opened_ts and closed_ts are UTC Unix seconds. Reopening changes opened_ts.",
             ),
             (
                 "roster_members",
                 "none",
                 "One account signup per roster_id and cycle_id; the active cycle is the list "
-                "the signup panel shows; discord_user_id owns the signup; signed_up_ts is "
+                "the signup panel shows; discord_user_id owns the signup. Members select accounts. "
+                "roster_members.clan_code is the clan last seen on the Clash profile (family code, "
+                "outside clan name or blank). It updates automatically. For CWL placement check "
+                "rosters.clan_code on the assigned clan roster. signed_up_ts is "
                 "UTC Unix seconds.",
             ),
         ),
