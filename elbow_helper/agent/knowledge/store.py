@@ -96,15 +96,24 @@ class KnowledgeCatalog:
 
     def matching_titles(self, sections, titles):
         """Open full paths, or a leaf title identifying one visible section path."""
-        selected = []
+        # Index only the supplied sections so hidden paths cannot affect a visible match.
+        paths = {}
+        leaves = {}
+        for section in sections:
+            path = section.title.casefold()
+            paths.setdefault(path, []).append(section)
+            leaf = path.rsplit(HEADING_SEPARATOR, 1)[-1]
+            leaves.setdefault(leaf, set()).add((section.file_name, path))
+
+        selected = {}
         for title in dict.fromkeys(value.casefold() for value in titles):
-            matches = tuple(section for section in sections if section.title.casefold() == title)
-            if not matches:
-                matches = tuple(section for section in sections
-                                if section.title.rsplit(HEADING_SEPARATOR, 1)[-1].casefold() == title)
-                if len({(section.file_name, section.title.casefold()) for section in matches}) != 1:
+            if title not in paths:
+                matches = leaves.get(title, ())
+                if len(matches) != 1:
                     continue
-            selected.extend(section for section in matches if section not in selected)
+                _, title = next(iter(matches))
+            for section in paths[title]:
+                selected[section] = None
         return tuple(selected)
 
     def select(self, sections, *, titles=(), query=""):

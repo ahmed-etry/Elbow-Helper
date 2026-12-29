@@ -14,6 +14,7 @@ from .store import VISIBILITIES
 
 
 MAX_SEARCHES = 5
+SECTIONS_PER_PAGE = 8
 HITS_PER_PAGE = 30
 
 
@@ -26,17 +27,18 @@ def knowledge_tools():
             "searches":{"type":"array", "minItems":1, "maxItems":MAX_SEARCHES,
                         "description":"Wordings to look for in note text. With titles, only those sections or files are searched.",
                         "items":{"type":"string", "minLength":1, "maxLength":200}},
-            "titles":{"type":"array", "minItems":1, "maxItems":5, "uniqueItems":True,
+            "titles":{"type":"array", "minItems":1, "uniqueItems":True,
                       "description":"Exact indexed headings or filenames. Query searches within selected files.",
                       "items":{"type":"string"}},
             "section_id":{"type":"string", "minLength":SECTION_ID_LENGTH, "maxLength":64},
             "offset":{"type":"integer", "minimum":0},
-            "limit":{"type":"integer", "minimum":1, "maximum":8},
+            "limit":{"type":"integer", "minimum":1, "maximum":SECTIONS_PER_PAGE},
             "section_offset":{"type":"integer", "minimum":0}},
          "required":[], "additionalProperties":False},
-        usage_note=("Up to 5 searches; word forms match (post, posted). A hit is a line with its section title and "
-                    "file, most searched words first; offset pages on. titles open full sections; query ranks "
-                    "whole sections.")), search_approved_knowledge,
+        usage_note=(f"Use up to {MAX_SEARCHES} search phrases across any number of headings. "
+                    "Word forms match (post, posted). Hits show matching lines, best first. "
+                    f"Titles open up to {SECTIONS_PER_PAGE} sections per page. Query ranks whole sections. "
+                    "Use next_offset for the next page.")), search_approved_knowledge,
         contract=CapabilityContract(())),)
 
 
@@ -53,9 +55,9 @@ async def search_approved_knowledge(context, arguments):
     # Exact headings retain the larger page. Broad lexical searches start
     # with a short page, with an explicit cursor for any remaining matches.
     offset = arguments.get("offset", 0)
-    limit = arguments.get("limit", 3 if arguments.get("query", "").strip() else 8)
+    limit = arguments.get("limit", 3 if arguments.get("query", "").strip() else SECTIONS_PER_PAGE)
     section_offset = arguments.get("section_offset", 0)
-    if (type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 8
+    if (type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= SECTIONS_PER_PAGE
             or type(section_offset) is not int or section_offset < 0
             or section_offset and not (arguments.get("titles") or arguments.get("section_id"))):
         return {"error": "Use a valid knowledge page; section continuation needs a title or section ID."}
@@ -121,7 +123,7 @@ async def search_approved_knowledge(context, arguments):
         sections, method = catalog.select(visible, titles=arguments.get("titles", ()),
                                           query=arguments.get("query", ""))
     if "limit" not in arguments and method != "lexical_ranked":
-        limit = 8
+        limit = SECTIONS_PER_PAGE
     total = len(sections)
     sections = sections[offset:offset + limit]
     levels = {section.visibility for section in sections if section.visibility != "public"}
