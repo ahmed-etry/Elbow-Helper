@@ -261,6 +261,9 @@ def run_query(sources, paths, levels, sql, params=None, max_rows=DEFAULT_QUERY_R
                 connection.execute(f"CREATE TABLE state.\"{name}\" (doc TEXT)")
                 connection.execute(f"INSERT INTO state.\"{name}\" VALUES (?)", (doc,))
                 allowed[("state", name)] = source.level
+                schemas[f"state.{name}"] = {
+                    "access": source.level, "columns": {"doc": "TEXT"}, "primary_key": [],
+                }
             # Initialize JSON virtual tables before prohibiting schema operations.
             connection.execute("SELECT value FROM json_each('[]')").fetchall()
             connection.execute("SELECT value FROM json_tree('[]')").fetchall()
@@ -419,11 +422,11 @@ def reader_levels(context):
     return levels
 
 
-async def query_context(context, sql, params=None, max_rows=DEFAULT_QUERY_ROWS, *, sources=None):
+async def query_context(context, sql, params=None, max_rows=DEFAULT_QUERY_ROWS):
     from elbow_helper.agent.reads.sql.catalogue import SOURCES
     from elbow_helper.agent.reads.sql.reviewed import CLOSED, scoped_sources, current_roles_snapshot
     from elbow_helper.agent.safety.disclosure import exclude_source
-    sources = SOURCES if sources is None else sources
+    sources = context.sql_sources if context.sql_sources is not None else SOURCES
     await require_evidence_access(context)
     levels = reader_levels(context)
     identifiers = _identifiers(sql) if isinstance(sql, str) else ""
@@ -497,6 +500,8 @@ async def query_context(context, sql, params=None, max_rows=DEFAULT_QUERY_ROWS, 
 
 
 async def query_bot_data(context, arguments):
+    # The conversation loop pages the whole result. Standalone reads keep their row limit.
+    default = None if context.sql_sources is not None else DEFAULT_QUERY_ROWS
     return await query_context(
-        context, arguments["sql"], arguments.get("params"), arguments.get("max_rows", DEFAULT_QUERY_ROWS),
+        context, arguments["sql"], arguments.get("params"), arguments.get("max_rows", default),
     )

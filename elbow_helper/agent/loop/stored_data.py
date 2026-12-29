@@ -1,11 +1,9 @@
 """The SQL catalogue the loop's model reads: the declared datasets plus the reviewed additions."""
 from __future__ import annotations
 
-from functools import partial
-
 from elbow_helper.agent.reads.sql.catalogue import SOURCES
 from elbow_helper.agent.reads.sql.guide import RECRUITMENT, DataGuide
-from elbow_helper.agent.reads.sql.query import query_context, reader_levels
+from elbow_helper.agent.reads.sql.query import reader_levels
 from elbow_helper.agent.safety.access import READ_ACCESS_ROLE_SETS, has_reader_access_requirements
 from elbow_helper.agent.reads.sql.reviewed import (
     CLOSED, channel_sources, complete_source, current_roles_source,
@@ -24,7 +22,6 @@ class StoredData:
             for source in (*SOURCES, raw_agent)
         ) + channel_sources(paths) + (current_roles_source(),)
         self.guide = DataGuide(paths, self.sources)
-        self.handler = partial(query_stored_data, sources=self.sources)
 
     def describe(self, context):
         """Return the shared catalogue, visible entries by access, and unavailable names."""
@@ -41,7 +38,7 @@ class StoredData:
             if level == CLOSED:
                 closed.append(text.split(' ', 1)[0])
             elif level == "none":
-                public.append(text)
+                public.append(text.replace(" [none]:", ":", 1))
             elif level in levels:
                 context.state.required_access.add(level)
                 restricted.setdefault(level, []).append(text.replace(f'[{level}]', f'[{labels.get(level, level)}]', 1))
@@ -66,10 +63,3 @@ class StoredData:
 
 def _access_list(groups, labels):
     return "; ".join(f"{labels.get(level, level)}: {', '.join(names)}" for level, names in sorted(groups.items()))
-
-
-async def query_stored_data(context, arguments, *, sources):
-    """No max_rows reads the whole result; query_context applies the channel and role checks."""
-    return await query_context(
-        context, arguments["sql"], arguments.get("params"), arguments.get("max_rows"), sources=sources,
-    )

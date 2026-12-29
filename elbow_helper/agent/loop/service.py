@@ -311,7 +311,6 @@ class LoopService:
         self.transcript_archive = transcript_archive
         catalogue = build_agent_tools()
         self.registry = read_registry(catalogue)
-        self.registry["query_bot_data"] = replace(self.registry["query_bot_data"], handler=stored_data.handler)
         self.changes = change_registry(catalogue)
         self.outputs = output_registry(catalogue, {*self.registry, *self.changes})
         # A private pass keeps reads and artifact tools only. They start either tool list.
@@ -386,7 +385,7 @@ class LoopService:
         archive = self.transcript_archive
         charge_member = archive is not None and not exempt
         record = OperatorDebugRecord(question, usage_exempt=exempt)
-        context = replace(context, operator_debug=record)
+        context = replace(context, operator_debug=record, sql_sources=self.stored_data.sources)
         run = self.last_run = LoopRun(self)
         try:
             if charge_member:

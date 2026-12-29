@@ -22,7 +22,7 @@ family integer time columns are UTC microseconds. unix_us(iso) converts an ISO d
 to UTC microseconds; dates and date-times without an offset use UTC. iso_utc(us) converts \
 UTC microseconds to an ISO date-time in UTC. Both return NULL for NULL.
 Outside family, member_id, discord_user_id and user_id are Discord member IDs. player_tag is an uppercase \
-Clash account tag (#...). clan_code is a family clan code. One member can link many accounts; \
+Clash account tag (#...). One member can link many accounts; \
 family.account_links joins accounts.id to members.id; members.discord_id is the Discord ID; \
 to_at IS NULL selects current ownership. links.links also maps account tags to discord_user_id. \
 Join accounts across family, links, health and rosters by \

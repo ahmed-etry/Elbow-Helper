@@ -23,6 +23,7 @@ from elbow_helper.agent.actions.contracts import ActionClass
 from elbow_helper.agent.reads.clash_cache import RequestClashReads
 
 if TYPE_CHECKING:
+    from elbow_helper.agent.reads.sql.sources import DataSource
     from elbow_helper.agent.engine.capability_contract import CapabilityContract
     from elbow_helper.agent.research.repository import ResearchJobRepository
     from elbow_helper.agent.actions.store import AgentActionRepository
@@ -271,6 +272,7 @@ class AgentRequestContext:
     # Runner-owned reservation: each search page shares request lookup/evidence caps.
     reserve_search_page: Callable[[int], Awaitable[int]] | None = None
     asker_display_name: str | None = None
+    sql_sources: tuple[DataSource, ...] | None = None
 
 
 AgentToolHandler = Callable[
