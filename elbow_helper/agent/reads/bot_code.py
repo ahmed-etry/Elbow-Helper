@@ -24,7 +24,7 @@ def _relative(path):
     if given.is_absolute() or given.drive or path.startswith(('/', '\\')):
         return None
     parts = [part for part in re.split(r'[\\/]+', path) if part and part != '.']
-    if not parts or '..' in parts or '__pycache__' in parts:
+    if '..' in parts or '__pycache__' in parts:
         return None
     return '/'.join(parts)
 
