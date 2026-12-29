@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import closing
 import re
 import sqlite3
 from datetime import datetime
@@ -61,17 +63,17 @@ class AchievementCommandMixin:
             if not current:
                 return []
             
-            conn = DATABASE.connect(self.db_path, timeout=20.0)
-            cursor = conn.cursor()
-            cursor.execute('''
-                SELECT id, name, emoji
-                FROM achievements
-                WHERE (name LIKE ? OR id LIKE ?)
-                ORDER BY name
-                LIMIT 25
-            ''', (f'%{current}%', f'%{current}%'))
-            achievements = cursor.fetchall()
-            conn.close()
+            def read_achievements():
+                with closing(DATABASE.connect(self.db_path, timeout=20.0)) as conn:
+                    return conn.execute('''
+                        SELECT id, name, emoji
+                        FROM achievements
+                        WHERE (name LIKE ? OR id LIKE ?)
+                        ORDER BY name
+                        LIMIT 25
+                    ''', (f'%{current}%', f'%{current}%')).fetchall()
+
+            achievements = await asyncio.to_thread(read_achievements)
             
             choices = []
             for achievement_id, name, emoji in achievements:
