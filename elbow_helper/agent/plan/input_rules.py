@@ -273,11 +273,6 @@ def rule_sentences(schema: Mapping[str, Any], *, omit_unless: tuple[str, ...] = 
     return tuple(dict.fromkeys(sentences))
 
 
-def without_rules(schema: Mapping[str, Any]) -> dict[str, Any]:
-    """The schema a refusal shows the planner; its error already names the broken rule."""
-    return {key: value for key, value in schema.items() if key != RULES}
-
-
 def input_rule_issue(
     arguments: Mapping[str, Any], schema: Mapping[str, Any],
 ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:

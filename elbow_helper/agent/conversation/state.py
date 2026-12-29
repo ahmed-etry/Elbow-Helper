@@ -270,45 +270,6 @@ class Conversation:
         return next((turn for turn in self.turns
                      if turn.record and turn.record.request_message_id == message_id), None)
 
-    def record_answer_delivery(
-        self, request_id: int, answer: str, reply_ids: tuple[int, ...],
-        complete: bool, unknown: bool, attempted_nonces: tuple[int, ...],
-        uncertain_nonce: int | None,
-        *, replaced_reply_id: int | None = None, generated_parts: tuple[str, ...] = (),
-    ) -> None:
-        """Replace a private-answer notice's delivery with the posted answer."""
-        for index, turn in enumerate(self.turns):
-            if turn.record is None or turn.record.request_message_id != request_id:
-                continue
-            previous = turn.record
-            if replaced_reply_id is not None and replaced_reply_id in previous.reply_ids:
-                position = previous.reply_ids.index(replaced_reply_id)
-                before, after = previous.reply_ids[:position], previous.reply_ids[position + 1:]
-                parts_before = previous.generated_parts[:position]
-                parts_after = previous.generated_parts[position + 1:]
-                delivered_after = previous.generated_parts[position + 1:len(previous.reply_ids)]
-                answer = "\n".join((*parts_before, answer, *delivered_after))
-                reply_ids = (*before, *reply_ids, *after)
-                attempted_nonces = (*previous.attempted_nonces[:position], *attempted_nonces,
-                                    *previous.attempted_nonces[position + 1:])
-                generated_parts = (*parts_before, *generated_parts, *parts_after)
-                complete = complete and previous.delivery_complete
-                unknown = unknown or previous.delivery_unknown
-                if uncertain_nonce is None:
-                    uncertain_nonce = previous.uncertain_nonce
-            record = replace(
-                turn.record, delivered_answer=answer, reply_ids=reply_ids,
-                delivery_complete=complete, delivery_unknown=unknown,
-                attempted_nonces=attempted_nonces, uncertain_nonce=uncertain_nonce,
-                generated_parts=generated_parts,
-            )
-            self.turns[index] = _with_delivery_record(turn, record)
-            if self.checkpoint is not None and index < self.checkpoint.covered_turn_count:
-                self.checkpoint = None
-            self.version += 1
-            self.touched_at = time.monotonic()
-            return
-
     def replace_reply_content(self, request_id: int, reply_id: int, content: str) -> None:
         """Retain an in-place part edit without losing other replies or delivery state."""
         for index, turn in enumerate(self.turns):
@@ -323,29 +284,6 @@ class Conversation:
             parts[position] = content
             delivered = "\n".join(parts[:len(previous.reply_ids)])
             record = replace(previous, generated_parts=tuple(parts), delivered_answer=delivered)
-            self.turns[index] = _with_delivery_record(turn, record)
-            self.checkpoint = None
-            self.version += 1
-            self.touched_at = time.monotonic()
-            return
-
-    def record_additional_delivery(
-        self, request_id, answer, reply_ids, complete, unknown, attempted_nonces,
-        uncertain_nonce, generated_parts,
-    ) -> None:
-        for index, turn in enumerate(self.turns):
-            previous = turn.record
-            if previous is None or previous.request_message_id != request_id:
-                continue
-            record = replace(
-                previous, delivered_answer="\n".join(filter(None, (previous.delivered_answer, answer))),
-                reply_ids=(*previous.reply_ids, *reply_ids),
-                generated_parts=(*previous.generated_parts, *generated_parts),
-                attempted_nonces=(*previous.attempted_nonces, *attempted_nonces),
-                delivery_complete=previous.delivery_complete and complete,
-                delivery_unknown=previous.delivery_unknown or unknown,
-                uncertain_nonce=uncertain_nonce if uncertain_nonce is not None else previous.uncertain_nonce,
-            )
             self.turns[index] = _with_delivery_record(turn, record)
             self.checkpoint = None
             self.version += 1

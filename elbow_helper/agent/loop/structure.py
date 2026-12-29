@@ -284,15 +284,6 @@ class Structure:
                 + self.channel_text(asker_id, bot_id) + "\n")
 
 
-def build_structure(guild: discord.Guild | Server, asker_id: int, bot_id: int) -> str:
-    """Build a fresh block for one asker. The caller supplies the destination policy.
-
-    The request builder sends shared facts and asker-specific channels separately.
-    """
-    server = guild if isinstance(guild, Server) else Server.from_guild(guild)
-    return Structure(server).render(asker_id, bot_id)
-
-
 def _kind(name: str, identities) -> str | None:
     """Replace each member's identity in a channel name with "…", as a whole word.
 

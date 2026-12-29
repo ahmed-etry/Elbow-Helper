@@ -3,8 +3,6 @@
 from collections.abc import Mapping
 import re
 
-import discord
-
 
 _MENTION = re.compile(r"<@!?(\d+)>")
 _MEMBER_FIELDS = frozenset({
@@ -79,24 +77,6 @@ def allowed_member_ids(context, *, self_target=None):
     if flag is True:
         allowed.add(context.member.id)
     return allowed
-
-
-def harmless_member_mentions(context, answer):
-    """Replace unverified output mentions with escaped server names, or nothing."""
-    allowed = allowed_member_ids(context)
-
-    def replace(match):
-        identifier = int(match[1])
-        if identifier in allowed:
-            return match[0]
-        member = context.guild.get_member(identifier)
-        if member is None or getattr(member, 'id', None) != identifier:
-            return ''
-        name = getattr(member, 'display_name', None)
-        return (discord.utils.escape_mentions(discord.utils.escape_markdown(name).replace('@', '@\u200b'))
-                if isinstance(name, str) else '')
-
-    return _MENTION.sub(replace, answer)
 
 
 def member_target_issue(context, arguments, scope=None, *, self_target=None):

@@ -93,17 +93,6 @@ class FamilyReport:
                 'offset': offset, 'next_offset': next_offset,
                 'next_cursor': self.cursor(next_offset) if next_offset is not None else None}
 
-    def requested_rows(self, result):
-        """The rows [start, end) a step's page asked for: from its offset up to its own limit, else to
-        the last row; None for a count or tags view. The size bound on the page shown between steps
-        never narrows it."""
-        if result.get('view', 'rows') != 'rows':
-            return None
-        total = self.manifest()['total_rows']
-        offset, limit = result.get('offset'), result.get('limit')
-        start = min(offset, total) if type(offset) is int and offset >= 0 else 0
-        return start, min(total, start + limit) if type(limit) is int and limit >= 1 else total
-
     def cursor(self, offset):
         summary = json.loads(self.payload)['summary']
         return family_cursor(self.report_id, summary.get('requester_id'),

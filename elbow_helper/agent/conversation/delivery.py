@@ -612,16 +612,6 @@ class AgentDeliveryMixin:
             # failure or duplicate it because archival failed.
             LOGGER.exception("Agent transcript reply write failed: request=%s reply=%s", request_id, reply_id)
 
-    async def _archive_reply_delivery(self, request_id, reply_id, answer, attachment_names):
-        archive = getattr(self, "transcript_archive", None)
-        if archive is None:
-            return
-        try:
-            archive.enqueue_write(archive.record_reply_delivery, request_id=request_id,
-                                  reply_id=reply_id, answer=answer, attachment_names=attachment_names)
-        except Exception:
-            LOGGER.exception("Agent transcript reply metadata write failed: request=%s reply=%s", request_id, reply_id)
-
     @staticmethod
     async def _send_failure(message: discord.Message, text: str = FAILURE_MESSAGE) -> None:
         try:

@@ -36,7 +36,6 @@ def retained_entities(turn):
             and type(row.get('id')) is int and row['id'] > 0]
 
 
-
 def turn_identity(turn):
     if turn.record is not None:
         return turn.record.request_message_id, turn.record.reply_ids
@@ -142,14 +141,6 @@ async def prepare_reply_context(context):
         context.state.required_access.update(turn.required_access)
         break
     context.state.reply_context = result
-
-
-def pinned_turns(context, candidates):
-    conversation = context.state.reply_context.get("conversation", {})
-    request_id = conversation.get("request_message_id")
-    if request_id is None:
-        return ()
-    return tuple(turn for turn in candidates if turn_identity(turn)[0] == request_id)
 
 
 def causal_visible_history(context):

@@ -45,15 +45,6 @@ def store_diagnostics(connection, request_id, record):
 
 
 class RequestRecordMixin:
-    def record_reply_delivery(self, *, request_id, reply_id, answer, attachment_names):
-        """Retain a disclosed answer even when a combined message puts it in a file."""
-        with self.connect() as connection, sqlite_transaction(connection, immediate=True):
-            changed = connection.execute("""UPDATE replies SET answer_content=?, attachment_names_json=?
-                WHERE message_id=? AND request_message_id=?""",
-                (answer, json.dumps(list(attachment_names), ensure_ascii=False), reply_id, request_id))
-            if changed.rowcount != 1:
-                raise ValueError("Archived reply identity is unavailable for delivery metadata")
-
     def record_request_failure(self, *, request_id, error, terminal_cause):
         with self.connect() as connection, sqlite_transaction(connection, immediate=True):
             row = connection.execute("SELECT summary_json FROM request_diagnostics WHERE request_message_id=?",

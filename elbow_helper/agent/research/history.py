@@ -42,11 +42,6 @@ def discussion_envelope_characters() -> int:
     return MAX_TOOL_RESULT_CHARACTERS - HISTORY_MESSAGE_CHARACTER_BUDGET
 
 
-def discussion_result_characters() -> int:
-    """The most one discussion chunk may carry: its rows budget plus that envelope."""
-    return COMPLETE_HISTORY_CHARACTER_BUDGET + discussion_envelope_characters()
-
-
 def _search_snapshots(message):
     return tuple(SimpleNamespace(
         content=snapshot.get("content") or "",
