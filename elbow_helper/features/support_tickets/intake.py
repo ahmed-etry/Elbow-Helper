@@ -81,7 +81,7 @@ def _overwrites(guild, owner, kind):
         guild.default_role: discord.PermissionOverwrite(view_channel=False),
         guild.me: discord.PermissionOverwrite(
             view_channel=True, send_messages=True, read_message_history=True,
-            embed_links=True, attach_files=True, manage_channels=True, manage_roles=True,
+            embed_links=True, attach_files=True, manage_channels=True,
         ),
         owner: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
     }
