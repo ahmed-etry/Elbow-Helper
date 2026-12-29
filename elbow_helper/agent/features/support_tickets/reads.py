@@ -82,15 +82,21 @@ async def read_accessible_support_tickets(
         return {"error": "A valid support ticket channel ID is required."}
     support_workflow = context.bot.get_cog("SupportActions")
     ticket_state = getattr(support_workflow, "ticket_state", None)
+    state = getattr(ticket_state, "state", {})
+    other_ticket_ids = {
+        int(channel_id) for channel_id, info in state.items()
+        if info.get("source") in {"recruitment", "examination"}
+    }
     registered_channel_ids = tuple(
-        int(channel_id) for channel_id in getattr(ticket_state, "state", {}).keys()
+        int(channel_id) for channel_id in state if int(channel_id) not in other_ticket_ids
     )
     try:
         registrations = tuple(
             row for row in context.support_queries.ticket_registrations(
                 context.guild, registered_channel_ids=registered_channel_ids,
             )
-            if selected_channel_id is None or row.channel_id == selected_channel_id
+            if row.channel_id not in other_ticket_ids
+            and (selected_channel_id is None or row.channel_id == selected_channel_id)
         )
     except ValueError:
         return {"error": "Support ticket channels could not be listed."}

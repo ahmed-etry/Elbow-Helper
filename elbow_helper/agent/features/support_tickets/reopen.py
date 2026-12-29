@@ -42,10 +42,14 @@ async def prepare_support_reopen(context: AgentRequestContext,
                                  values: Mapping[str, Any]) -> Mapping[str, Any]:
     await require_evidence_access(context)
     workflow = context.bot.get_cog("SupportActions")
-    if workflow is None or not workflow.can_manage_ticket_controls(context.member):
+    if workflow is None:
         raise ActionRefused("That ticket couldn't be reopened.")
     channel = await resolve_channel(context, values.get("channel_id") or context.source_message.channel.id)
     if not isinstance(channel, discord.TextChannel):
+        raise ActionRefused("That ticket couldn't be reopened.")
+    info = workflow.support_ticket_registration(channel.id)
+    if (info is None or info.get("_closing") or info.get("source", "reactivation") in {"recruitment", "reactivation"}
+            or not workflow.can_manage_registered_ticket(context.member, channel, info)):
         raise ActionRefused("That ticket couldn't be reopened.")
     check_bot_post_access(channel, context.guild.me)
     owner = workflow.support_reopen_state(context.guild, channel)
@@ -61,7 +65,10 @@ async def prepare_support_reopen(context: AgentRequestContext,
     )
 
     async def recheck() -> str | None:
-        if not workflow.can_manage_ticket_controls(context.member):
+        live_info = workflow.support_ticket_registration(channel.id)
+        if (live_info is None or live_info.get("_closing")
+                or live_info.get("source", "reactivation") in {"recruitment", "reactivation"}
+                or not workflow.can_manage_registered_ticket(context.member, channel, live_info)):
             return "The requester can no longer reopen support tickets."
         check_bot_post_access(channel, context.guild.me)
         check_member(owner, context.guild.me, requester=context.member, guild=context.guild)

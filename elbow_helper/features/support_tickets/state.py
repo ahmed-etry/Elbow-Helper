@@ -1,10 +1,10 @@
-"""The only writer of support and reactivation ticket registrations."""
+"""Ticket registrations, handoffs and their workflow events."""
 
 from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-
+from weakref import WeakValueDictionary
 
 from elbow_helper.data.events import Event, finish_on_cancel, initialize_state, load_state, now_us, record, save_state
 
@@ -31,6 +31,10 @@ class TicketState:
         self.state = {}
         self._lock = asyncio.Lock()
         self._deleting = {}
+        self._channel_locks = WeakValueDictionary()
+
+    def channel_lock(self, channel_id):
+        return self._channel_locks.setdefault(channel_id, asyncio.Lock())
 
     def registration(self, channel_id):
         return deepcopy(self.state.get(str(channel_id)))
@@ -68,6 +72,36 @@ class TicketState:
             return True
         return await self._change(edit)
 
+    async def save_transcript(self, channel_id, log_channel_id, log_message_id):
+        def edit(connection, state):
+            info = state.get(str(channel_id))
+            if info is None or info.get("_status", "open") != "open":
+                return False
+            info["_transcript"] = {"channel": log_channel_id, "message": log_message_id}
+            return True
+        return await self._change(edit)
+
+    async def set_closing(self, channel_id, closing):
+        def edit(connection, state):
+            info = state.get(str(channel_id))
+            if info is None:
+                return False
+            if closing is None:
+                info.pop("_closing", None)
+            else:
+                info["_closing"] = closing
+            return True
+        return await self._change(edit)
+
+    async def finish_intake(self, channel_id):
+        def edit(connection, state):
+            info = state.get(str(channel_id))
+            if info is None:
+                return False
+            info.pop("_intake_pending", None)
+            return True
+        return await self._change(edit)
+
     async def transition(self, channel_id, status, *, actor_id=None, via="command"):
         if status not in {"closed", "open", "deleted"}:
             raise ValueError("Invalid ticket status")
@@ -77,6 +111,9 @@ class TicketState:
                 return False
             info["_revision"] = info.get("_revision", 0) + 1
             info["_status"] = status
+            info.pop("_closing", None)
+            if status == "open":
+                info.pop("_transcript", None)
             kind = {"closed": "ticket_closed", "open": "ticket_reopened", "deleted": "ticket_deleted"}[status]
             record(connection, ticket_event(channel_id, info, kind, actor_id=actor_id, via=via))
             if status == "deleted":

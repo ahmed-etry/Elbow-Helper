@@ -148,7 +148,7 @@ def validate(event):
                 raise ValueError("Invalid examination follow-up")
             continue
         if key == "source":
-            if value not in {"open", "reactivation"}:
+            if value not in {"open", "reactivation", "panel", "examination", "recruitment"}:
                 raise ValueError("Invalid ticket source")
             continue
         if key == "how":
