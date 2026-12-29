@@ -25,8 +25,8 @@ CLAN_ROLES = {'leadership': 'leadership_role_id', 'member': 'member_role_id',
               'war': 'war_role_id', 'cwl': 'cwl_role_id', 'cwl_helper': 'cwl_helper_role_id'}
 DEFAULT_ROSTER_BASIS = 'community'
 ROSTER_BASIS = {'type': 'string', 'enum': ['community', 'current_in_game', 'seasonal_cwl'],
-    'description': 'current_in_game: accounts in the clan in game right now; community: home assignments by '
-                   'Discord role, including assigned accounts temporarily elsewhere; seasonal_cwl: a season\'s CWL lineup.'}
+    'description': 'community (default): current in-game members, except CWL-only clans use seasonal_cwl. '
+                   'current_in_game: who is in the clan now. seasonal_cwl: accounts in the selected CWL season.'}
 EXCLUDE_LEADERSHIP = {'type': 'boolean', 'description':
     'For clan rosters, exclude leader/co-leader accounts and all selected accounts of their linked owners, '
     'plus active/sleeping Discord leadership owners. Unknown owners remain explicitly unverified.'}
@@ -681,7 +681,7 @@ TOOLS = (
       'include_war_stars':{'type':'boolean', 'description':
           'Optional lifetime war stars; requires a player-profile read per account. Use war participation for recent activity.'},
       'sort':{'type':'string','enum':['town_hall','clan','donations','war_stars']}}, clan_rosters,
-     usage_note='Default basis is home assignment by Discord role; current_in_game lists who is in game now. exclude_leadership drops leadership owners and alts.',
+     usage_note='For Discord home roles use read_member_cohort with basis=role_holders, clan_codes and clan_role=member. exclude_leadership drops leadership owners and alts.',
      whole=True),
  family_tool('read_member_cohort', 'Read named Discord role holders, clan assignments, join dates, trials or roster activity.',
      {'basis': {'type': 'string', 'enum': ['joined_discord', 'role_holders', 'accepted_recruitment', 'clan_rosters', 'selected']},

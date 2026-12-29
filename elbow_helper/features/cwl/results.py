@@ -137,7 +137,7 @@ class CwlResults:
                     'unobserved_accounts': sorted(set(arguments.get('account_tags', []))
                         - {row['player_tag'] for row in rows}),
                     'rank_scope': 'separate ranking for each selected clan and season',
-                    'coverage': 'stored completed CWL wars; per-clan scoring settings and gaps remain explicit'}
+                    'coverage': 'Finished CWL wars only. Check each clan’s scoring rules and missing results.'}
         try:
             if arguments.get('season_keys'):
                 if metric == 'mega_ass':
@@ -169,7 +169,7 @@ class CwlResults:
                     season = self.queries.latest_season(clan_code=clan[0])
                     if season is None:
                         return {'rows': [], 'metric': metric, 'seasons': [],
-                                'coverage': 'No stored completed CWL wars for the selected clan.'}
+                                'coverage': 'No results found for this clan in finished CWL wars.'}
                     arguments = {**arguments, 'season': season}
                 selected = ({'war_ids': arguments['war_ids']} if arguments.get('war_ids')
                             else self.selection(arguments))
@@ -278,7 +278,7 @@ class CwlResults:
             return {**data, **analysis, 'rows': rows, 'metric': metric, 'ranked_population': full_count,
                     'unobserved_accounts': unobserved,
                     'rank_scope': 'selected clan, season and completed wars before account filtering',
-                    'coverage': 'stored completed CWL wars; missing seasons remain unknown'}
+                    'coverage': 'Finished CWL wars only. Missing seasons tell us nothing about whether someone played.'}
         except CwlWarSelectionError as error:
             # Too many wars or a war ID that cannot be scored: the selection is to change, the data is there.
             return {'error': str(error), 'cause': 'invalid_arguments',

@@ -12,8 +12,13 @@ LEAGUE_MONTHS_ONLY = 'CWL signups and rosters are chosen by league month: use se
 
 
 def league_month(cycle):
-    """Signups for a league open in the month before it, so a cycle serves the next month's league."""
-    return league_month_from_signup(cycle.opened_ts)
+    """Reopening a monthly roster changes opened_ts but keeps its original signup month."""
+    if cycle.cycle_key.startswith('manual-'):
+        return None
+    if cycle.cycle_key.startswith('once:'):
+        return league_month_from_signup(int(cycle.cycle_key.removeprefix('once:')))
+    month = datetime.strptime(cycle.cycle_key, '%Y-%m').replace(tzinfo=timezone.utc)
+    return league_month_from_signup(int(month.timestamp()))
 
 
 def cycle_dates(roster, cycle):
@@ -36,6 +41,8 @@ async def league_cycles(context, roster_id):
             return chosen
         for cycle in page.cycles:
             season = league_month(cycle)
+            if season is None:
+                continue
             if season not in chosen or (cycle.opened_ts, cycle.id) > (chosen[season].opened_ts, chosen[season].id):
                 chosen[season] = cycle
         if page.next_before_id is None:
@@ -86,8 +93,11 @@ async def cwl_rosters(context, arguments):
         for snapshot in snapshots:
             cycle = snapshot.cycle
             cycle_id = cycle.id if cycle else None
+            season = league_month(cycle) if cycle else None
+            if cycle and season is None:
+                missing.append({'roster_id': roster.id, 'cause': 'Manual roster. Its CWL month is unknown.'})
             rosters.append({'roster_id': roster.id, 'name': roster.name, 'clan_code': roster.clan_code,
-                'cycle_id': cycle_id, 'season': league_month(cycle) if cycle else None,
+                'cycle_id': cycle_id, 'season': season,
                 **cycle_dates(roster, cycle),
                 'accounts': len(snapshot.members), 'source_posts': posts})
             rows.extend({'roster_id': roster.id, 'cycle_id': cycle_id,
@@ -95,7 +105,9 @@ async def cwl_rosters(context, arguments):
                 'member_name': getattr(context.guild.get_member(member.discord_user_id), 'display_name', None),
                 'player_tag': member.player_tag,
                 'player_name': member.player_name, 'townHallLevel': member.townhall,
-                'clan_code': member.clan_code, 'signed_up_ts': member.signed_up_ts}
+                'season': season, 'in_game_clan': member.clan_code,
+                'clan_code': member.clan_code if pool else roster.clan_code,
+                'signed_up_ts': member.signed_up_ts}
                 for member in snapshot.members)
     if not rosters and not any(item['cause'] == 'missing_history' for item in missing):
         return {'error': 'No selected CWL roster is accessible here.', 'cause': 'scope_refused',
@@ -112,6 +124,8 @@ async def cwl_rosters(context, arguments):
         'roster_population': population, 'selected_population': selected_count,
         'unobserved_accounts': unobserved,
         'missing_sources': missing, 'selection_complete': not missing,
-        'coverage': ('The family CWL signup list by league month (season); signing up is not a clan placement.'
+        'coverage': ('Everyone signs up together. Members choose accounts. The clan shown beside each account '
+                     'is the one last seen on its Clash profile. Check the announced rosters for placements.'
                      if pool else
-                     "Each clan's CWL roster by league month (season), as posted in source_posts: the accounts placed in that clan for CWL.")}
+                     "clan_code is where the account was assigned to play CWL. in_game_clan is the clan "
+                     "last seen on its Clash profile. See source_posts for the posted rosters.")}

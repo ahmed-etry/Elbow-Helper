@@ -163,7 +163,7 @@ RESULT_FIELDS['read_member_accounts']['rows'][0]['activity'] = {
     kind: {**names('status,error,cause'), **RESULT_FIELDS[family]['rows'][0]}
     for kind, family in (('regular_war', 'read_war_participation'), ('cwl', 'read_war_participation'),
                          ('ranked', 'read_ranked_activity'))}
-RESULT_FIELDS['read_cwl_results']['rows'][0].update(names('member_id,member_name,roster_id,cycle_id,townHallLevel,signed_up_ts'))
+RESULT_FIELDS['read_cwl_results']['rows'][0].update(names('member_id,member_name,roster_id,cycle_id,townHallLevel,signed_up_ts,in_game_clan'))
 RESULT_FIELDS['read_cwl_results']['rosters'] = [{**names('roster_id,name,clan_code,cycle_id,season,cycle_key,opened_at,closed_at,taking_signups,accounts'),
     'source_posts': [names('channel_id,message_id')]}]
 RESULT_FIELDS['read_recruitment_pipeline']['rows'][0].update(
