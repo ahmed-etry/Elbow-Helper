@@ -42,6 +42,7 @@ class AgentToolResult:
 
     call_id: str
     content: str
+    images: tuple[AgentImage, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

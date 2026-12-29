@@ -28,6 +28,11 @@ class RequestStatus:
     def show_lookup(self, calls, line=None):
         """Show the model's own line, or the fixed label when it wrote none."""
         text = thinking_line(line) or lookup_group_status(calls)
+        if text:
+            for index, character in enumerate(text):
+                if character.isalpha():
+                    text = text[:index] + character.upper() + text[index + 1:]
+                    break
         if text and text != self.text:
             self.text = text
             self.changed.set()

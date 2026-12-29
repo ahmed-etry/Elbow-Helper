@@ -40,6 +40,7 @@ from elbow_helper.agent.engine.usage import RequestUsage
 from .lookup_access import disclosure_issue
 from .names import PERMISSIONS
 from elbow_helper.agent.files.images import request_images
+from elbow_helper.agent.files.attachment_tools import list_supported_attachments
 from elbow_helper.agent.knowledge.answers import private_answer_pass, private_check_available
 from elbow_helper.agent.knowledge.store import format_note_section, select_visible_notes
 from elbow_helper.agent.knowledge.tools import _section_id, channel_knowledge_access
@@ -300,8 +301,12 @@ async def _question_context(context):
             context.state.source_channels.add(channel.id)
     roles = [{"role_id": role.id, "name": role.name} for role in getattr(message, "role_mentions", ())]
     instructions = [asdict(instruction) for instruction in context.state.authorized_instructions]
+    files = []
+    if any(getattr(source, "attachments", ()) for source in context.attachment_sources):
+        files = (await list_supported_attachments(context, {}))["attachments"]
     open_cards = _open_cards(context.state)
     return (f"Request time: {message.created_at.isoformat()}"
+            + (f"\nFiles available to inspect (contents not yet read): {_json(files)}" if files else "")
             + ("\nSome image sources were unavailable. Only the images supplied can be inspected."
                if context.state.image_source_status else "")
             + (f"\nMentioned members: {_json(mentioned)}" if mentioned else "")
@@ -740,7 +745,7 @@ class LoopRun:
         if len(group) == 1:
             call, args = group[0]
             output = await self._run_call(context, registry, call, args, lookups)
-            return [AgentToolResult(call.call_id, output)]
+            return [self._tool_result(context, call, output)]
 
         children = [read_context(context) for _ in group]
         tasks = [asyncio.create_task(self._run_call(child, registry, call, args, lookups))
@@ -754,7 +759,15 @@ class LoopRun:
             raise
         merge_reads(context.state, [child.state for child in children])
         await require_evidence_access(context)
-        return [AgentToolResult(call.call_id, output) for (call, _), output in zip(group, outputs)]
+        return [self._tool_result(child, call, output)
+                for child, (call, _), output in zip(children, group, outputs)]
+
+    @staticmethod
+    def _tool_result(context, call, output):
+        # Pictures belong only to this lookup. Keep them out of replay text and saved reports.
+        images = context.state.document_images
+        context.state.document_images = ()
+        return AgentToolResult(call.call_id, output, images)
 
     async def _run_call(self, context, registry, call, arguments, lookups):
         started = time.monotonic()

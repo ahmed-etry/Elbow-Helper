@@ -16,6 +16,7 @@ from discord.ext import commands
 
 from elbow_helper.infrastructure.discord.message_search import DiscordMessageSearch
 from elbow_helper.infrastructure.ai import AgentToolDefinition
+from elbow_helper.infrastructure.ai.agent import AgentImage
 from elbow_helper.agent.conversation.state import ConversationCheckpoint, ConversationTurn
 from elbow_helper.agent.reports.base import ReportArtifact
 from elbow_helper.agent.conversation.instructions import TaskInstruction, WorkingState
@@ -184,6 +185,7 @@ class AgentTurnState:
     member_self_target: bool = False
     image_sources: list[tuple[int, int]] = field(default_factory=list)
     image_source_status: list[str] = field(default_factory=list)
+    document_images: tuple[AgentImage, ...] = ()
     gif_url: str | None = None
     gif_item_id: str | None = None
     gif_skipped_recent: list[str] = field(default_factory=list)

@@ -1,5 +1,6 @@
 """Tools for bounded imports from authorized Discord attachments."""
 
+from pathlib import PurePosixPath
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from .contracts import (
     TextImportArtifact,
     XlsxImportArtifact,
     MAX_TEXT_PAGE_CHARACTERS,
+    TEXT_EXTENSIONS,
 )
 from .attachments import (
     acquire_csv_attachment,
@@ -25,8 +27,13 @@ from elbow_helper.agent.engine.models import AgentRequestContext, RegisteredAgen
 
 
 USAGE_NOTES = {
+    "import_text_attachment": (
+        "Read text first. For scans or needed visuals use read_conversation_evidence, mode=attachments, "
+        "projection=document_images with attachment_ids and visual_numbers. Disclose unreadable parts."
+    ),
     "import_xlsx_attachment": (
-        "Use a listed attachment_id; formulas, macros and hidden content are rejected."
+        "Read visible sheets using saved values. Formulas are never run. Missing results are marked. "
+        "Inspect the actual sheets and rows before using live data as a comparison."
     ),
     "read_xlsx_import": "Supply the exact sheet_name when more than one sheet was imported.",
 }
@@ -71,7 +78,7 @@ def attachment_tools() -> tuple[RegisteredAgentTool, ...]:
         ("list_supported_attachments",
          "List supported attachments on the request and replied-to message.",
          {}, (), list_supported_attachments),
-        ("import_csv_attachment", "Import a listed CSV attachment into a saved result.",
+        ("import_csv_attachment", "Import a listed CSV or TSV attachment into a saved result.",
          {"attachment_id": {"type": "integer", "minimum": 1},
           "delimiter": {"type": "string", "enum": ["comma", "semicolon", "tab"]}},
          ("attachment_id",), import_csv_attachment),
@@ -80,7 +87,7 @@ def attachment_tools() -> tuple[RegisteredAgentTool, ...]:
           "offset": {"type": "integer", "minimum": 0},
           "limit": {"type": "integer", "minimum": 1, "maximum": 25}},
          ("report_id",), read_csv_import),
-        ("import_xlsx_attachment", "Import a listed XLSX attachment into a saved result.",
+        ("import_xlsx_attachment", "Import a listed XLSX or XLS workbook into a saved result.",
          {"attachment_id": {"type": "integer", "minimum": 1}},
          ("attachment_id",), import_xlsx_attachment),
         ("read_xlsx_import", (
@@ -93,7 +100,7 @@ def attachment_tools() -> tuple[RegisteredAgentTool, ...]:
           "limit": {"type": "integer", "minimum": 1, "maximum": 25}},
          ("report_id",), read_xlsx_import),
         ("import_text_attachment",
-         "Import a listed TXT, Markdown or HTML attachment into a report.",
+         "Extract text from a listed PDF, DOCX, PPTX, HTML, Markdown, code, log or text file.",
          {"attachment_id": {"type": "integer", "minimum": 1}},
          ("attachment_id",), import_text_attachment),
         ("read_text_import",
@@ -129,17 +136,13 @@ async def list_supported_attachments(
         context.state.source_channels.add(message.channel.id)
         source = "request" if index == 0 else "replied_message"
         for metadata in attachment_metadata(message):
-            filename = metadata["filename"].casefold()
-            if filename.endswith(".csv"):
+            suffix = PurePosixPath(metadata["filename"].casefold()).suffix
+            if suffix in (".csv", ".tsv"):
                 kind = "csv"
-            elif filename.endswith(".xlsx"):
+            elif suffix in (".xlsx", ".xls"):
                 kind = "xlsx"
-            elif filename.endswith(".txt"):
-                kind = "text"
-            elif filename.endswith((".md", ".markdown")):
-                kind = "markdown"
-            elif filename.endswith((".html", ".htm")):
-                kind = "html"
+            elif suffix in TEXT_EXTENSIONS:
+                kind = TEXT_EXTENSIONS[suffix]
             else:
                 continue
             candidates.append({

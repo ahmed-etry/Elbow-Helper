@@ -26,31 +26,59 @@ MAX_XLSX_CELL_CHARACTERS = MAX_CSV_CELL_CHARACTERS
 MAX_XLSX_PARSE_SECONDS = 10.0
 MAX_ATTACHMENT_FILENAME_CHARACTERS = 255
 MAX_TEXT_BYTES = 256 * 1024
+MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARACTERS = 256 * 1024
 MAX_TEXT_LINES = 5_000
 MAX_TEXT_LINE_CHARACTERS = 10_000
 MAX_TEXT_PAGE_CHARACTERS = 8_000
 SUPPORTED_CSV_CONTENT_TYPES = frozenset({
+    "text/tab-separated-values", "application/octet-stream",
     "text/csv", "application/csv", "text/plain", "application/vnd.ms-excel",
 })
 DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t"}
 SUPPORTED_XLSX_CONTENT_TYPES = frozenset({
+    "application/vnd.ms-excel",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/octet-stream", "application/zip",
-})
-SUPPORTED_TEXT_CONTENT_TYPES = frozenset({
-    "text/plain", "text/markdown", "text/x-markdown", "text/html",
-    "application/octet-stream",
 })
 TEXT_EXTENSIONS = {
     ".txt": "text", ".md": "markdown", ".markdown": "markdown",
     ".html": "html", ".htm": "html",
+    ".log": "text", ".json": "text", ".jsonl": "text", ".xml": "text",
+    ".yaml": "text", ".yml": "text", ".toml": "text", ".ini": "text",
+    ".py": "text", ".js": "text", ".sql": "text", ".css": "text",
 }
+DOCUMENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+TEXT_EXTENSIONS.update({suffix: suffix[1:] for suffix in DOCUMENT_TYPES})
+
+
+def document_size_limit(suffix: str) -> int:
+    return MAX_DOCUMENT_BYTES if suffix in DOCUMENT_TYPES else MAX_TEXT_BYTES
+
+
+def supported_text_type(suffix: str, content_type: str | None) -> bool:
+    if content_type in (None, "application/octet-stream"):
+        return True
+    if not isinstance(content_type, str):
+        return False
+    if suffix in DOCUMENT_TYPES:
+        return content_type == DOCUMENT_TYPES[suffix] or (
+            suffix != ".pdf" and content_type == "application/zip"
+        )
+    return content_type.startswith("text/") or content_type in {
+        "application/json", "application/x-ndjson", "application/xml", "application/yaml",
+        "application/x-yaml", "application/javascript", "application/sql", "application/toml",
+    }
+
+
 REQUIRED_XLSX_PARTS = frozenset({"[content_types].xml", "xl/workbook.xml"})
 UNSUPPORTED_XLSX_PATH_PARTS = (
     "xl/externallinks/", "xl/embeddings/", "xl/activex/", "customui/",
-    "xl/querytables/", "xl/connections.xml", "xl/drawings/", "xl/media/",
-    "xl/comments", "xl/threadedcomments/", "xl/persons/",
+    "xl/querytables/", "xl/connections.xml",
 )
 
 
@@ -89,11 +117,10 @@ class TextImportArtifact:
             or suffix not in TEXT_EXTENSIONS
             or self.document_format != TEXT_EXTENSIONS[suffix]
             or not isinstance(self.imported_at, str) or not self.imported_at
-            or self.content_type is not None
-            and self.content_type not in SUPPORTED_TEXT_CONTENT_TYPES
+            or not supported_text_type(suffix, self.content_type)
             or self.parser_version != 1 or self.encoding != "utf-8-sig"
             or type(self.byte_size) is not int
-            or not 0 < self.byte_size <= MAX_TEXT_BYTES
+            or not 0 < self.byte_size <= document_size_limit(suffix)
             or not isinstance(self.sha256, str) or len(self.sha256) != 64
             or any(character not in string.hexdigits for character in self.sha256)
             or not isinstance(self.text, str) or not self.text
@@ -290,7 +317,7 @@ class XlsxImportArtifact:
             raise ValueError("Invalid XLSX import source identity")
         if not isinstance(self.report_id, str) or not self.report_id or len(self.report_id) > 32 or not safe_filename(self.filename):
             raise ValueError("Invalid XLSX import identity")
-        if not self.filename.casefold().endswith(".xlsx"):
+        if not self.filename.casefold().endswith((".xlsx", ".xls")):
             raise ValueError("Invalid XLSX import filename")
         if not isinstance(self.imported_at, str) or not self.imported_at:
             raise ValueError("Invalid XLSX import timestamp")

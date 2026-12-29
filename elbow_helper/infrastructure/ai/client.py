@@ -438,7 +438,8 @@ class _DeepSeekAgentSession:
                 {
                     "role": "tool",
                     "tool_call_id": result.call_id,
-                    "content": result.content,
+                    "content": ([{"type": "text", "text": result.content}, *_image_parts(result.images)]
+                                if result.images else result.content),
                 }
             )
 
