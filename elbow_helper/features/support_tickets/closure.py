@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import logging
 
 import chat_exporter
@@ -66,22 +67,26 @@ class TicketClosureMixin:
             if owner is None:
                 LOGGER.warning("Could not resolve ticket owner for channel %s during reopen.", channel.id)
                 return None, False
-            overwrite = channel.overwrites_for(owner)
             closed = info.get("_status") == "closed"
-            if closed:
-                # A lost Discord response can still mean the owner has access.
-                await self.ticket_state.cancel_deletion(channel.id)
-            elif overwrite.send_messages is not False:
-                return owner, False
-            overwrite.send_messages = True
-            kind = "Hibernation" if hibernation else "Support"
-            try:
-                await channel.set_permissions(owner, overwrite=overwrite, reason=f"{kind} ticket reopened by {actor}")
-            except discord.HTTPException:
-                LOGGER.warning("Could not unlock ticket %s for owner %s", channel.id, owner.id)
-                return owner, False
-            changed = await self.ticket_state.transition(channel.id, "open", actor_id=actor.id, via=via)
-            return owner, changed or not closed
+            option = info.get("kind") if closed and info.get("source") in {"panel", "examination"} else None
+            async with self._option_lock(owner.id, option) if option else nullcontext():
+                if option and (channel.category is None or await self._existing_ticket(channel.category, owner, option)):
+                    return owner, False
+                overwrite = channel.overwrites_for(owner)
+                if closed:
+                    # A lost Discord response can still mean the owner has access.
+                    await self.ticket_state.cancel_deletion(channel.id)
+                elif overwrite.send_messages is not False:
+                    return owner, False
+                overwrite.send_messages = True
+                kind = "Hibernation" if hibernation else "Support"
+                try:
+                    await channel.set_permissions(owner, overwrite=overwrite, reason=f"{kind} ticket reopened by {actor}")
+                except discord.HTTPException:
+                    LOGGER.warning("Could not unlock ticket %s for owner %s", channel.id, owner.id)
+                    return owner, False
+                changed = await self.ticket_state.transition(channel.id, "open", actor_id=actor.id, via=via)
+                return owner, changed or not closed
 
     async def close_support_ticket(self, prepared: dict[str, object], report) -> dict[str, object]:
         async with self.ticket_state.channel_lock(prepared["channel"].id):

@@ -158,6 +158,9 @@ def _topic(owner, kind):
 
 
 class PanelIntakeMixin:
+    def _option_lock(self, owner_id, kind):
+        return self._intake_locks.setdefault((owner_id, kind), asyncio.Lock())
+
     async def _existing_ticket(self, category, owner, kind):
         for key, info in tuple(self.ticket_state.state.items()):
             if (info.get("owner") != owner.id or info.get("kind") != kind
@@ -181,7 +184,7 @@ class PanelIntakeMixin:
         if not isinstance(category, discord.CategoryChannel) or (workflow_name and workflow is None):
             await interaction.edit_original_response(content="I couldn’t open this ticket. Please contact leadership.")
             return
-        lock = self._intake_locks.setdefault((owner.id, kind), asyncio.Lock())
+        lock = self._option_lock(owner.id, kind)
         async with lock, self._dev_lock if kind in APPLICATIONS else nullcontext():
             existing = await self._existing_ticket(category, owner, kind)
             if existing is not None:
