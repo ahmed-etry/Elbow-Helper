@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -158,11 +159,11 @@ async def prepare_role_connection_change(context: AgentRequestContext,
 
     async def run() -> ActionOutcome:
         if operation == "create":
-            workflow.add_connection(after)
+            await asyncio.to_thread(workflow.add_connection, after)
         elif operation == "update":
-            if not workflow.replace_connection(connection_id, after):
+            if not await asyncio.to_thread(workflow.replace_connection, connection_id, after):
                 raise ActionRefused('That role connection is unavailable.')
-        elif not workflow.remove_connection(connection_id):
+        elif not await asyncio.to_thread(workflow.remove_connection, connection_id):
             raise ActionRefused('That role connection is unavailable.')
         board = await workflow.refresh_connections_message(channel)
         verb = {"create": "Added a connection", "update": "Updated the connection",
@@ -211,9 +212,9 @@ async def prepare_role_connection_undo(context: AgentRequestContext,
 
     async def run() -> ActionOutcome:
         if prior is None:
-            if not workflow.remove_connection(connection_id):
+            if not await asyncio.to_thread(workflow.remove_connection, connection_id):
                 raise ActionRefused('That role connection is unavailable.')
-        elif not workflow.replace_connection(connection_id, prior):
+        elif not await asyncio.to_thread(workflow.replace_connection, connection_id, prior):
             raise ActionRefused('That role connection is unavailable.')
         board = await workflow.refresh_connections_message(channel)
         verb = "Removed" if prior is None else "Restored"
