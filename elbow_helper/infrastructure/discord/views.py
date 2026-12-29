@@ -6,14 +6,13 @@ from elbow_helper.infrastructure.discord.interactions import is_unknown_interact
 from elbow_helper.infrastructure.discord.interactions import log_interaction_error
 
 
-def linked_account_option(account, *, selected=False):
+def linked_account_option(account):
     clan = account.clan_code or "No clan"
     townhall = f"TH{account.townhall}" if account.townhall else "TH unknown"
     return discord.SelectOption(
         label=f"{account.player_name} ({account.player_tag})"[:100],
         value=account.player_tag,
         description=f"{townhall} • {clan}"[:100],
-        default=selected,
     )
 
 

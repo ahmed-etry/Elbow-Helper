@@ -10,6 +10,8 @@ from .services.accounts import RosterAccountDirectory
 from .repository import RosterRepository
 from .cog import Rosters
 from .services.roles import RosterRoleSynchronizer
+
+
 async def setup(bot: ElbowHelperBot) -> None:
     account_links = bot.get_cog("AccountLinks")
     if account_links is None:
