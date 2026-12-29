@@ -31,6 +31,7 @@ from elbow_helper.configuration.clans import CLAN_CWL_ROLE_IDS
 from elbow_helper.configuration.clans import CLAN_NAMES
 from elbow_helper.configuration.roles import LEAD_CWL_ROLE_ID
 from elbow_helper.configuration.roles import LEAD
+from elbow_helper.data.events import finish_on_cancel
 from elbow_helper.domain.cwl_season import scheduled_start
 from elbow_helper.features.rosters.config import CWL_CLAN_ROSTER_IDS
 from elbow_helper.infrastructure.time import resolve_timezone
@@ -566,13 +567,13 @@ class CwlAnnouncementMixin:
                         await self._react_with_detected_emojis(message, content)
 
                 signup_key = f"signup-{suffix}"
-                await send_signup_event(
+                await finish_on_cancel(send_signup_event(
                     "opening",
                     signup_key,
                     signup_time_utc + SIGNUP_ANNOUNCEMENT_GRACE,
                     SIGNUP_STATEMENT,
                     react=True,
-                )
+                ))
 
                 first_reminder_time, final_reminder_time = _signup_reminder_times(
                     signup_time_utc,
@@ -580,20 +581,20 @@ class CwlAnnouncementMixin:
                 )
                 first_key = f"reminder1-{suffix}"
                 if first_reminder_time is not None:
-                    await send_signup_event(
+                    await finish_on_cancel(send_signup_event(
                         "first_reminder",
                         first_key,
                         first_reminder_time,
                         FIRST_REMINDER,
-                    )
+                    ))
                 final_key = f"reminder2-{suffix}"
                 if final_reminder_time is not None:
-                    await send_signup_event(
+                    await finish_on_cancel(send_signup_event(
                         "final_reminder",
                         final_key,
                         final_reminder_time,
                         SECOND_REMINDER_TEMPLATE,
-                    )
+                    ))
 
         except Exception as e:
             LOGGER.exception("reminder loop iteration failed: %s", e)

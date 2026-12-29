@@ -209,6 +209,12 @@ class CwlTransferMixin:
 
     async def apply_transfer_reminder(self, prepared: dict[str, object],
                                       *, enforce_state: bool = False) -> dict[str, object]:
+        return await finish_on_cancel(
+            self._apply_transfer_reminder(prepared, enforce_state=enforce_state)
+        )
+
+    async def _apply_transfer_reminder(self, prepared: dict[str, object],
+                                       *, enforce_state: bool = False) -> dict[str, object]:
         if prepared["status"] not in ("post", "clear"):
             return {"status": prepared["status"],
                     "result_lines": prepared["result_lines"]}
