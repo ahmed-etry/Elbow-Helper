@@ -13,7 +13,7 @@ import discord
 from discord.ext import commands
 
 from elbow_helper.core.background import start_resilient_loop
-from elbow_helper.configuration.channels import OVERSEEING_TERRACE, TICKETS_LOG
+from elbow_helper.configuration.channels import OVERSEEING_TERRACE
 from elbow_helper.configuration.clans import CLAN_MEMBER_ROLE_IDS
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.configuration.roles import APPLICANT_ROLE_ID, HIBERNATING_ROLE_ID, MEMBER_ROLE_ID, TRIAL_ROLE_ID
@@ -133,15 +133,6 @@ class MemberLifecycle(commands.Cog, TicketIndexMixin, ReportsMixin):
             if not task.done():
                 task.cancel()
         self.lifecycle_state.events.unregister_member_deletion(WORKFLOW)
-
-    @commands.Cog.listener()
-    async def on_message(self, message: discord.Message):
-        # Last messages are the Discord collector's; a message only updates the ticket-log index.
-        if not message.guild or message.author.bot:
-            return
-        if message.guild.id == GUILD_ID and message.channel.id == TICKETS_LOG:
-            await self._index_ticket_log_message(message)
-
 
     async def _application_emoji(self, name: str) -> str | None:
         if not callable(getattr(self.bot, "fetch_application_emojis", None)):

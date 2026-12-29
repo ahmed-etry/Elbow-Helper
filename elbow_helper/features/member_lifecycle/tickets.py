@@ -20,25 +20,14 @@ from .helpers import ticket_log_value
 LOGGER = logging.getLogger(__name__)
 
 
-def index_ticket_log_entries(state: dict[str, Any], entries) -> bool:
-    """Add (owner IDs, jump URL, message ID) entries to the state's ticket-log index."""
-    changed = False
-    for owner_ids, jump_url, message_id in entries:
-        owner_links = state["ticket_owner_links"]
+def index_ticket_log_entries(state: dict[str, Any], entries) -> None:
+    """Only a completed, ordered history page may advance the ticket cursor."""
+    owner_links = state["ticket_owner_links"]
+    for owner_ids, jump_url in entries:
         for owner_id in owner_ids:
             links = owner_links.setdefault(owner_id, [])
             if jump_url not in links:
                 links.append(jump_url)
-                changed = True
-        last_message_id_raw = state.get("ticket_log_last_message_id")
-        try:
-            last_message_id = int(last_message_id_raw) if last_message_id_raw else 0
-        except (TypeError, ValueError):
-            last_message_id = 0
-        if message_id > last_message_id:
-            state["ticket_log_last_message_id"] = str(message_id)
-            changed = True
-    return changed
 
 
 class TicketIndexMixin:
@@ -51,19 +40,6 @@ class TicketIndexMixin:
                     continue
                 owner_ids.update(re.findall(r"\d{15,22}", field.value or ""))
         return owner_ids
-
-    def _ticket_log_entry(self, message: discord.Message):
-        return self._ticket_owner_ids_in_message(message), message.jump_url, message.id
-
-    async def _index_ticket_log_message(self, message: discord.Message) -> bool:
-        entry = self._ticket_log_entry(message)
-
-        def edit(connection, state):
-            if not index_ticket_log_entries(state, (entry,)):
-                return None
-            state["ticket_log_index_ready"] = True
-            return ()
-        return await self.lifecycle_state.change(edit)
 
     @staticmethod
     def _ticket_scan_retry_seconds(error: discord.HTTPException) -> float:
@@ -116,7 +92,7 @@ class TicketIndexMixin:
                     await self.lifecycle_state.update({"ticket_log_index_ready": True})
                     return
 
-                entries = [self._ticket_log_entry(message) for message in batch]
+                entries = [(self._ticket_owner_ids_in_message(msg), msg.jump_url) for msg in batch]
                 cursor_id = batch[-1].id
                 finished = len(batch) < TICKET_LOG_SCAN_BATCH_SIZE
 
