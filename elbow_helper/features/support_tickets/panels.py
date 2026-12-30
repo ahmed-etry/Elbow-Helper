@@ -173,7 +173,7 @@ def _pace_embed() -> discord.Embed:
             "right now and tell us about your longer-term goals in your application.\n\n"
             "Your choice isn't permanent. There's room to move between clans as your account, "
             "availability and performance change.\n\n"
-            "Choose a group below to open the five application questions."
+            "Choose a group below to start your application."
         ),
         inline=False,
     )
