@@ -1,17 +1,25 @@
 """Owner-approved memes, delivered as the clip the model named."""
 
+import asyncio
+from hashlib import sha256
+from io import BytesIO
 import json
 import logging
 from importlib.resources import files
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
+import aiohttp
 import discord
+from PIL import Image
 
 from elbow_helper.core.paths import ApplicationPaths
 from elbow_helper.agent.engine.models import AgentAttachment
-from ..files.gif_media import provider_url
+from elbow_helper.infrastructure.gifs.images import library_preview
+from ..files.gif_media import MAX_MEDIA_BYTES, MediaTags, download, provider_url
 
 GROUPS = (
     "greeting", "goodbye", "agree", "refuse", "confused", "disbelief", "roast", "cringe",
@@ -31,7 +39,11 @@ def catalogue_text():
         items = [item for item in ITEM_BY_ID.values() if item["group"] == group]
         if items:
             lines.append(group + ":")
-            lines.extend(f"{item['id']} = {item['use']} [{item['shows']}]" for item in items)
+            for item in items:
+                line = f"{item['id']} = {item['use']} [{item['shows']}]"
+                if caption := item.get("caption"):
+                    line += f" caption: {caption}"
+                lines.append(line)
     return "\n".join(lines)
 
 
@@ -43,6 +55,64 @@ def upload_limit(context):
 def library_directory(context):
     paths = getattr(context.bot, "paths", None) or ApplicationPaths.discover()
     return paths.data_root / "agent" / "gifs"
+
+
+def preview_path(directory, item, data=None):
+    """A changed link or replaced attachment gets a new preview."""
+    source = item["media"].encode() if data is None else data
+    return directory / "previews" / f"{item['id']}-{sha256(source).hexdigest()[:20]}.jpg"
+
+
+def _cache_preview(path, data):
+    sheet = library_preview(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as temp:
+        temp.write(sheet)
+        temp.close()
+        Path(temp.name).replace(path)
+    return sheet
+
+
+def _read_preview(context, item):
+    data = None
+    if not provider_url(item["media"]):
+        attachment = _read_media(context, item["media"])
+        if attachment is None:
+            return None, None
+        data = attachment.data
+    path = preview_path(library_directory(context), item, data)
+    if path.is_file() and path.stat().st_size <= MAX_MEDIA_BYTES:
+        sheet = path.read_bytes()
+        try:
+            with Image.open(BytesIO(sheet), formats=("JPEG",)) as image:
+                if image.width * image.height <= 1_000_000:
+                    image.load()
+                    return path, sheet
+        except (OSError, ValueError, Image.DecompressionBombError):
+            LOGGER.warning("Discarding unreadable GIF preview for %s", item["id"])
+    return path, _cache_preview(path, data) if data is not None else None
+
+
+async def preview(context, item_id):
+    """Only use the linked animation itself, never a related result from its page."""
+    item = ITEM_BY_ID[item_id]
+    try:
+        path, sheet = await asyncio.to_thread(_read_preview, context, item)
+        if sheet or path is None:
+            return sheet
+        async with asyncio.timeout(4):
+            data = await download(context, item["media"])
+            if data and not data.startswith((b"GIF87a", b"GIF89a")):
+                tags = MediaTags()
+                tags.feed(data.decode("utf-8", errors="replace"))
+                link = next((url for url in tags.urls
+                             if provider_url(url) and urlsplit(url).path.lower().endswith(".gif")), None)
+                data = await download(context, link) if link else None
+            if data and data.startswith((b"GIF87a", b"GIF89a")):
+                return await asyncio.to_thread(_cache_preview, path, data)
+    except (aiohttp.ClientError, OSError, EOFError, ValueError, Image.DecompressionBombError) as error:
+        LOGGER.warning("GIF preview failed for %s: %s", item_id, error)
+    return None
 
 
 def _entry_key(entry):
@@ -61,8 +131,14 @@ def _entry_key(entry):
 ITEM_BY_KEY = {key: item for item in LIBRARY if (key := _entry_key(item["media"]))}
 
 
+def gif_description(item):
+    """Keep the words visible in conversation history alongside the scene."""
+    caption = item.get("caption")
+    return f"{item['shows']}; caption: {caption}" if caption else item["shows"]
+
+
 def sent_gif_text(item):
-    return f"[GIF you sent: {item['shows']}]"
+    return f"[GIF you sent: {gif_description(item)}]"
 
 
 def describe_sent_gifs(text):
@@ -125,32 +201,16 @@ def clip_family(item_id):
 
 
 def library_gif(context, item_id):
-    """Deliver the chosen item, an unused clip of its joke if it was already posted here, or nothing."""
-    chosen = ITEM_BY_ID[item_id]
+    """Deliver only the exact clip that was reviewed."""
+    media = ITEM_BY_ID[item_id]["media"]
+    key = _entry_key(media)
     seen = context.state.channel_gif_urls | context.state.used_gif_urls
-    family = clip_family(item_id)
-    clips = []
-    if _entry_key(chosen["media"]) in seen:
-        clips = [item for item in ITEM_BY_ID.values()
-                 if item is not chosen and clip_family(item["id"]) == family
-                 and _entry_key(item["media"]) not in seen]
-        if context.state.gif_requested:
-            clips.append(chosen)
-    # Prefer unused clips; only an explicit request permits the chosen clip to repeat.
-    for item in (clips if _entry_key(chosen["media"]) in seen else (chosen,)):
-        media = item["media"]
-        key = _entry_key(media)
-        if key is None:
-            continue
-        if key.startswith("attachment://"):
-            attachment = _read_media(context, media)
-            if attachment is not None:
-                context.state.gif_item_id = item["id"]
-                return attachment
-        else:
-            context.state.gif_item_id = item["id"]
-            return media
-    return None
+    if key is None or (key in seen and not context.state.gif_requested):
+        return None
+    result = _read_media(context, media) if key.startswith("attachment://") else media
+    if result is not None:
+        context.state.gif_item_id = item_id
+    return result
 
 
 def channel_used_items(context):

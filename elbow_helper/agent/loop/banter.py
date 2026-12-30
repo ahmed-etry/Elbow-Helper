@@ -8,7 +8,8 @@ import re
 
 import discord
 
-from elbow_helper.agent.discord_actions.gif_library import ITEM_BY_ID
+from elbow_helper.agent.discord_actions.gif_library import ITEM_BY_ID, gif_description
+from elbow_helper.agent.discord_actions.meme_usage import preview_candidates
 from elbow_helper.agent.engine.social_members import social_member_identity
 from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME, salvage_choice, social_plan, social_reply_definition
 from elbow_helper.agent.plan.checker import PlanCheck, argument_issue
@@ -24,7 +25,7 @@ _UNRESOLVED_MEMBER = "Resolve the member name with find_discord_members first."
 
 
 def banter_definition(registry):
-    """The old tool and schema; its instruction is the description, so the cached prefix holds it once."""
+    """Keep the social tool instructions in the shared prompt prefix."""
     definition = social_reply_definition(registry)
     return AgentToolDefinition(
         definition.name, definition.description + " " + SOCIAL_REPLY_INSTRUCTION, definition.parameters,
@@ -40,7 +41,7 @@ class Banter:
         self.replied_member = None
         self.replied_name = ""
 
-    async def call(self, execute, context, registry, call, arguments):
+    async def call(self, execute, context, registry, call, arguments, rate_gifs):
         """The tool result for one call. `self.reply` is set once the line is final."""
         issue = ""
         plan = None
@@ -52,25 +53,33 @@ class Banter:
             if member is None and choice.get("member_query"):
                 raise ValueError(_UNRESOLVED_MEMBER)
             addressed = member is not None and member.id != context.member.id and choice.get("address_member") is True
+            if not choice["text"]:
+                raise ValueError("Supply the missing social text.")
+            if issue := member_target_issue(context, choice["text"]):
+                raise ValueError(issue)
             line_answers = choice.get("line_answers")
             carries = addressed or line_answers is True or any(
                 lookup.get("kind") != "action" and lookup["capability"] not in (SOCIAL_REPLY_NAME, GIF_NAME)
                 for lookup in map(json.loads, context.state.lookup_results)
             )
+            scores = []
+            if GIF_NAME in registry and choice["meme_shortlist"]:
+                candidates = await asyncio.to_thread(
+                    preview_candidates, context, choice["meme_shortlist"], choice["gif_requested"])
+                if candidates:
+                    scores = await rate_gifs(context, member if addressed else context.member, choice, candidates)
+                    await require_evidence_access(context)
             plan, with_line = await asyncio.to_thread(
-                social_plan, choice, call.call_id, carries=carries, gif_available=GIF_NAME in registry,
+                social_plan, choice, call.call_id, scores, carries=carries,
                 channel_bot_gifs=context.state.channel_bot_gifs, context=context)
             issue = next((found.error for found in (
                 argument_issue(registry, step["capability"], step["arguments"], None, step_id=step["id"])
                 for step in plan["steps"]) if found is not None), "")
-            issue = issue or member_target_issue(context, plan.get("reply", ""))
         except (TypeError, ValueError) as error:
             issue = str(error)
         record.checked(call.call_id, PlanCheck(not issue, issue))
         if issue or plan is None:
             return json.dumps({"error": issue}, ensure_ascii=False)
-        if not plan.get("reply"):
-            return json.dumps({"error": "Supply the missing social text."})
         context.state.gif_requested = choice["gif_requested"]
         for step in plan["steps"]:
             await execute(context, registry, step["capability"], step["arguments"])
@@ -81,8 +90,7 @@ class Banter:
         sent_id = state.gif_item_id if state.gif_url else None
         state.gif_with_line = bool(state.gif_url and with_line)
         state.gif_choice = {
-            "shortlist": choice["meme_shortlist"],
-            "after_line": choice.get("meme_after_line"),
+            "shortlist": scores,
             "line_answers": line_answers,
             "carries": carries,
             "form": "line_then_gif" if state.gif_with_line else "gif_alone" if state.gif_url else "line_alone",
@@ -102,7 +110,7 @@ class Banter:
         self.reply = "" if state.gif_url and not state.gif_with_line else text
         state.social_reply_completed = True
         # The GIF's meaning rides in the result: this call ends the request, so the model sees it only in later turns.
-        return json.dumps({"sent": sent_id, **({"shows": ITEM_BY_ID[sent_id]["shows"]} if sent_id else {}),
+        return json.dumps({"sent": sent_id, **({"shows": gif_description(ITEM_BY_ID[sent_id])} if sent_id else {}),
                            "reactions": list(state.reactions.emojis)}, ensure_ascii=False)
 
     def _addressed(self, context, member):

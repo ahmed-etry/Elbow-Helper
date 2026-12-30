@@ -183,7 +183,7 @@ class DeepSeekTextClient:
 
     @property
     def supports_images(self) -> bool:
-        return False
+        return True
 
     async def complete(
         self,
@@ -453,9 +453,10 @@ class _DeepSeekAgentSession:
         options: dict[str, Any] = {
             "model": DEEPSEEK_MODEL,
             "messages": request_messages,
-            "reasoning_effort": effort,
             "extra_body": {"thinking": {"type": "disabled" if effort == AgentReasoningEffort.NONE.value else "enabled"}},
         }
+        if effort != AgentReasoningEffort.NONE.value:
+            options["reasoning_effort"] = effort
         # Keep the tools parameter so DeepSeek retains earlier reasoning in
         # context. Disable calls explicitly when the research phase has ended.
         if self._tools:

@@ -59,6 +59,7 @@ from elbow_helper.agent.conversation.identity import guild_identity
 
 from .banter import GIF_NAME, Banter, banter_definition
 from .community_map import load_meanings
+from .gif_review import ratings, review_session
 from .prior import last_result_id, prior_messages, question_with_asker
 from .read_batches import call_groups, merge_reads, read_context
 from .results import row_pages, shape
@@ -436,6 +437,9 @@ class LoopService:
                 record.status = "failed"
             raise
         finally:
+            # The service keeps the last run for diagnostics, not the member's pictures.
+            run.images = ()
+            run.reply_to = ""
             record.usage = run.usage_summary()
             LOGGER.info("Agent usage: request=%s status=%s invoker=%s rounds=%s tools=%s "
                         "prompt_tokens=%s completion_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
@@ -473,6 +477,8 @@ class LoopRun:
         self.reactions = ""
         self.banter = Banter()
         self.banter_context = ""
+        self.reply_to = ""
+        self.images = ()
         self.registry = {}
         self.usage = RequestUsage()
         self.change_refused = False
@@ -504,7 +510,8 @@ class LoopRun:
                 continuation = replace(continuation, content=step.content + "\n" + continuation.content)
         return None if continuation.output_limit_reached else continuation
 
-    async def _advance(self, session, context, results, continuation_instruction=None):
+    async def _advance(self, session, context, results, continuation_instruction=None, *,
+                       effort=AgentReasoningEffort.HIGH):
         """One model round. A provider failure is the request failing, not an answer."""
         record = context.operator_debug
         if not self.usage.attempted_rounds:
@@ -515,7 +522,7 @@ class LoopRun:
         outcome = "failed"
         try:
             step = await session.advance(
-                results, reasoning_effort=AgentReasoningEffort.HIGH,
+                results, reasoning_effort=effort,
                 **({"continuation_instruction": continuation_instruction} if continuation_instruction else {}))
             self.usage.observe(step.usage)
             outcome = "completed"
@@ -527,11 +534,30 @@ class LoopRun:
             raise AgentUnavailableError(str(error)) from error
         finally:
             record.rounds.append({
-                "round": self.usage.attempted_rounds, "effort": AgentReasoningEffort.HIGH.value, "outcome": outcome,
+                "round": self.usage.attempted_rounds, "effort": effort.value, "outcome": outcome,
                 "elapsed_ms": int((time.monotonic() - started) * 1000),
                 "usage": asdict(step.usage) if step is not None else None,
                 "content": step.content if step is not None else None,
             })
+
+    async def _rate_gifs(self, context, recipient, choice, candidates):
+        """A single metered visual round. A failed review cannot authorize a GIF."""
+        deadline = context.deadline_monotonic
+        available = 12 if deadline is None else min(12, deadline - time.monotonic() - 2)
+        if available <= 0:
+            return []
+        try:
+            async with asyncio.timeout(available):
+                session, clips = await review_session(
+                    self.service.model, context, recipient, choice, candidates, self.reply_to, self.images)
+                if session is None:
+                    return []
+                await require_evidence_access(context)
+                step = await self._advance(session, context, (), effort=AgentReasoningEffort.NONE)
+        except (AgentUnavailableError, TimeoutError) as error:
+            LOGGER.warning("GIF review unavailable: %s", error)
+            return []
+        return ratings(step, clips)
 
     async def _system_prompt(self, context):
         service = self.service
@@ -614,7 +640,8 @@ class LoopRun:
         context.state.source_channels.update(
             instruction.source_channel_id for instruction in context.state.authorized_instructions)
         system = await self._system_prompt(context)
-        images = await request_images(context)
+        self.images = await request_images(context)
+        self.reply_to = reply_to
         registry = self.service.request_tools(context)
         # Every second reply under the channel's pacing may carry a reaction combination.
         context.state.reaction_combo_due = "react_to_request" in registry and reply_combo_due(context)
@@ -649,7 +676,7 @@ class LoopRun:
         session = self.service.model.create_agent_session(
             system_prompt=system, prompt=await self._question_message(context, question, reply_to, standing_scope),
             tools=tools,
-            images=images,
+            images=self.images,
             prior_messages=[*examples, {"role": "user", "content": self._stable_message(context)}, *prior],
             sent_reasoning_effort="high",
             max_output_tokens=limits.AGENT_MAX_OUTPUT_TOKENS,
@@ -888,7 +915,7 @@ class LoopRun:
             if context.private_pass or call is None:
                 return _json({"error": "unavailable_lookup"})
             # The reply tool sends through the full registry: find_gif is run by it, never listed to the model.
-            return await self.banter.call(self._execute, context, self.registry, call, arguments)
+            return await self.banter.call(self._execute, context, self.registry, call, arguments, self._rate_gifs)
         if name == PAGE_TOOL.name:
             issue = argument_issue({name: RegisteredAgentTool(PAGE_TOOL, self._page)}, name, arguments)
             if issue is not None:

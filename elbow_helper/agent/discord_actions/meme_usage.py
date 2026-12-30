@@ -97,9 +97,33 @@ def recent_meme_context(context):
             "so shortlist others. " + ", ".join(ids))
 
 
+def preview_candidates(context, ids, requested):
+    """Resolve repeats before review so the exact clip being rated can be sent."""
+    from .gif_library import ITEM_BY_ID, channel_used_items, clip_family
+
+    excluded = channel_used_items(context)
+    usage = recent_memes(context) if not requested else ()
+    cutoff = time.time() - RECENT_SECONDS
+    recent = {row["clip_family"] for row in usage if row["posted_at"] >= cutoff}
+    used = {row["item_id"] for row in usage}
+    candidates = []
+    for key in ids:
+        family = clip_family(key)
+        if key in excluded or (family in recent and key in used):
+            alternate = next((other for other in ITEM_BY_ID
+                              if clip_family(other) == family and other not in excluded
+                              and (family not in recent or other not in used)), None)
+            if alternate or not requested:
+                context.state.gif_skipped_recent.append(key)
+                key = alternate
+        if key and key not in candidates:
+            candidates.append(key)
+    return candidates
+
+
 def select_meme(shortlist, *, requested=False, send_fit=4, usage=(), now=None, excluded=()):
-    """Order good fits, skip recent families, then try a never-used sibling clip."""
-    from .gif_library import ITEM_BY_ID, clip_family
+    """Prefer a fresh family, then a reviewed, never-used sibling."""
+    from .gif_library import clip_family
 
     current = time.time() if now is None else now
     last_used = {}
@@ -118,8 +142,7 @@ def select_meme(shortlist, *, requested=False, send_fit=4, usage=(), now=None, e
         if clip_family(item["id"]) not in recent_families:
             return item["id"], skipped
         skipped.append(item["id"])
-    top = candidates[0]["id"]
-    alternate = next((item_id for item_id in ITEM_BY_ID
-                      if item_id != top and clip_family(item_id) == clip_family(top)
-                      and item_id not in last_used and item_id not in excluded), None)
+    alternate = next((key for key in skipped if key not in last_used and key not in excluded), None)
+    if alternate:
+        skipped.remove(alternate)
     return alternate, skipped

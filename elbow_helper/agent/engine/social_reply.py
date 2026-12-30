@@ -12,10 +12,6 @@ MEME_SEND_FIT = 4
 PAIR_SEND_FIT = 5
 
 
-MEME_SAYS = {"type": "string", "minLength": 1, "maxLength": 120,
-             "description": "What the member will take this meme to mean, put as your own words to them, caption included."}
-
-
 def social_reply_definition(registry):
     forms = ["text"]
     if "react_to_request" in registry:
@@ -36,27 +32,26 @@ def social_reply_definition(registry):
                              "description": "True when every selected emoji refers to the same point in the member's message and the complete expression fits."},
             "reaction_basis": {"type": "string", "minLength": 0, "maxLength": 240,
                                "description": "Internal reason naming the point in the member's message the emojis react to and each one's contribution. Empty when unused."},
+            "self_target": {"type": "boolean"},
+            "address_member": {"type": "boolean",
+                               "description": "True when this reply is directed to the named member, including an invited tease. False for a question about them. "
+                                              "Your line is sent with their ping, so all of it is said to them: no name, and nothing meant for the asker."},
+            "member_query": {"type": "string", "minLength": 1, "maxLength": 100,
+                             "description": "Complete identity label from the request, including all supplied name parts and qualifiers."},
             "gif_requested": {"type": "boolean",
                               "description": "True when the member asks for a GIF/meme in context, including "
                                              "a short named meme or mood request. False for ordinary banter. "
                                              "Requests use only the library."},
             "meme_shortlist": {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": True,
-                               "items": {"type": "object", "properties": {
-                                   "id": {"type": "string", "enum": list(ITEM_BY_ID),
-                                          "description": "A distinct library meme ID; do not repeat an ID in the shortlist."},
-                                   "says": MEME_SAYS,
-                                   "fit": {"type": "integer", "minimum": 1, "maximum": 5},
-                               }, "required": ["id", "says", "fit"], "additionalProperties": False},
-                               "description": "The three library memes closest to this moment. "
+                               "items": {"type": "string", "enum": list(ITEM_BY_ID)},
+                               "description": "Three distinct library meme IDs closest to this moment. "
                                               "You post it, so you are the one saying or feeling what it shows; a meme that fits only with the "
                                               "member as its speaker is wrong. "
-                                              "Rate fit: how well what it says works alone as your reply to this message: "
-                                              "5 = a member here would post it as the reply, "
-                                              "4 = it fits and works as the reply, 3 = same topic but says something else, 1-2 = wrong. "
+                                              "The actual clips will be viewed with your draft before one can be sent. "
                                               "Items by group, as id = when members post it [what it shows]:\n"
                                               + catalogue_text()},
             "text": {"type": "string", "minLength": 1, "maxLength": 1800,
-                     "description": "Your line. Start with what you add, not a recap of the chat. "
+                     "description": "Always supply a complete line, even for a GIF request. Start with what you add, not a recap of the chat. "
                                     "Deliver a requested roast at its requested intensity, swearing included. "
                                     "Do not invent a target's real history, habits or gameplay. "
                                     "Share the mood of reactions and any GIF; celebrate a win without a jab. "
@@ -66,21 +61,6 @@ def social_reply_definition(registry):
                                             "correction, or the welcome, roast or writing they asked for. False for a comeback, "
                                             "reaction, quip or refusal, when a shortlisted meme already gives your answer, "
                                             "and when what they asked for is a GIF."},
-            "meme_after_line": {"type": "object", "properties": {
-                "id": {"type": "string", "enum": list(ITEM_BY_ID)},
-                "says": MEME_SAYS,
-                "fit": {"type": "integer", "minimum": 1, "maximum": 5}},
-                "required": ["id", "says", "fit"], "additionalProperties": False,
-                "description": "Read the line you just wrote. The meme you would send right after it as your second message, "
-                               "read as two messages in a row from one person: 5 = it adds something your line didn't say, and the "
-                               "two together are better than either, 4 = it fits, but your line already said it, 3 = same topic but "
-                               "says something else, 1-2 = it answers the member again, or answers, praises or laughs at your own line."},
-            "self_target": {"type": "boolean"},
-            "address_member": {"type": "boolean",
-                               "description": "True when this reply is directed to the named member, including an invited tease. False for a question about them. "
-                                              "Your line is sent with their ping, so all of it is said to them: no name, and nothing meant for the asker."},
-            "member_query": {"type": "string", "minLength": 1, "maxLength": 100,
-                             "description": "Complete identity label from the request, including all supplied name parts and qualifiers."},
             "reply_form": {"type": "string", "enum": forms,
                            "description": "Choose the reactions that go on the member's message. "
                                "A combination is optional when offered; "
@@ -90,7 +70,7 @@ def social_reply_definition(registry):
                                          "A celebration reaction requires a celebratory line, never a jab.",
                           "items": {"type": "string", "minLength": 1, "maxLength": 100}},
         }, "required": ["mechanic_check", "reaction_fit", "reaction_basis", "reply_form", "gif_requested",
-                        "meme_shortlist", "text", "line_answers", "meme_after_line", "reactions"],
+                        "meme_shortlist", "text", "line_answers", "reactions"],
          "additionalProperties": False},
     )
 
@@ -106,13 +86,11 @@ def salvage_choice(choice, registry, *, combo_due=False):
               )}
     shortlist = choice.get("meme_shortlist")
     fields["meme_shortlist"] = []
-    seen = set()
     if isinstance(shortlist, list):
-        for item in shortlist:
-            if (valid_arguments(item, schema["properties"]["meme_shortlist"]["items"])
-                    and item["id"] not in seen):
-                fields["meme_shortlist"].append(dict(item))
-                seen.add(item["id"])
+        limit = schema["properties"]["meme_shortlist"]["maxItems"]
+        fields["meme_shortlist"] = list(dict.fromkeys(
+            key for key in shortlist if isinstance(key, str) and key in ITEM_BY_ID
+        ))[:limit]
     reactions = choice.get("reactions", [])
     reactions = [item for item in reactions if valid_arguments(
         {"emoji": item}, {"properties": {"emoji": schema["properties"]["reactions"]["items"]}},
@@ -131,18 +109,17 @@ def salvage_choice(choice, registry, *, combo_due=False):
             "reactions": reactions}
 
 
-def social_plan(choice, call_id, *, carries, gif_available=False, channel_bot_gifs=None, context=None):
+def social_plan(choice, call_id, ratings, *, carries, channel_bot_gifs=None, context=None):
     """Convert salvaged fields into the existing checked GIF/reaction execution path."""
     text, reactions = choice["text"], choice["reactions"]
     send_fit = MEME_SEND_FIT + int(bool(channel_bot_gifs and channel_bot_gifs[-1]))
-    shortlist = choice["meme_shortlist"]
     requested = choice["gif_requested"]
-    after_line = [choice["meme_after_line"]] if "meme_after_line" in choice else []
-    alone = max((item["fit"] for item in shortlist), default=0)
-    paired = max((item["fit"] for item in after_line), default=0)
+    alone = max((item["fit"] for item in ratings), default=0)
+    paired = max((item["after"] for item in ratings), default=0)
     with_line = carries or (not requested and (alone < send_fit or paired >= PAIR_SEND_FIT > alone))
-    if with_line and (after_line or not requested):
-        shortlist = after_line
+    shortlist = ratings
+    if with_line and not requested:
+        shortlist = [dict(item, fit=item["after"]) for item in ratings]
         send_fit = PAIR_SEND_FIT
     meme, skipped = select_meme(
         shortlist, requested=requested, send_fit=send_fit,
@@ -150,9 +127,9 @@ def social_plan(choice, call_id, *, carries, gif_available=False, channel_bot_gi
         excluded=channel_used_items(context) if context is not None else (),
     )
     if context is not None:
-        context.state.gif_skipped_recent = skipped
+        context.state.gif_skipped_recent.extend(skipped)
     steps = []
-    if gif_available and text and meme is not None:
+    if text and meme is not None:
         steps.append({"id": "social_gif_" + call_id[-24:], "capability": "find_gif",
                       "arguments": {"query": meme}, "depends_on": []})
     if reactions:
