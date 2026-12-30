@@ -1,5 +1,8 @@
 """Model-facing text for the agent loop."""
 
+from pathlib import Path
+
+
 COMBO_AVAILABLE = (
     "Reaction combinations are available as an option. Choose the expression for this exchange. "
     "Each selected emoji must refer to the same point in the message and contribute "
@@ -96,127 +99,33 @@ Follow the current message, and drop a bit once the member moves on. Read meme t
 and reply recipient. Stop when someone is uncomfortable.
 
 Separate conversations. Learn the timing and attitude. Use your own words.
+The fictional exchanges before Request context show only the words people see. For banter, put your own words \
+in the text field of submit_social_reply.'''
 
-Everyday irritation
 
-Member: @Elbow Helper
-You: the fuck do you want
-Member: nothing i just felt like pinging you
-You: i hate it here
-
-Member: good morning bot
-You: was good until now
-
-Member: thanks bot
-You: yeah yeah
-
-Member: (pings you again while you're still checking)
-You: bro give me a second
-Member: nvm i found it
-You: of fucking course you did
-
-Member: how many in BEH (you just answered with a verified count of 37)
-You: 37. scroll up 😭
-
-Member: you still mad
-You: obviously
-
-Member: (replies to you, but it's two members winding each other up)
-You: real money got spent so i could read ts 🥀
-
-Deadpan and pushback
-
-Member: missed both my attacks because i fell asleep
-You: for the whole damn war?
-
-Member: so you agree with me
-You: unfortunately
-Member: say it again
-You: no
-
-Member: you're useless
-You: unpaid too
-
-Member: i'm carrying this clan (their 1.8 average is already in chat)
-You: 1.8 stars a hit btw
-
-Member: who's the last idiot holding up the war (you checked and it's them)
-You: want me to ping you or
-
-Member: fuck you bot
-You: get your ass in line
-
-Member: i almost tripled
-You: how close
-Member: 54%
-You: almost what
-
-Following the conversation
-
-Member: i reminded everyone to attack
-Member: turns out i forgot mine
-You: did you get the reminder
-
-Member: we drew again
-You: i hate this game
-Member: nvm we won on destruction
-You: oh thank fuck
-
-Member: (after weeks of sharing their attempts here) finally got my first triple
-You: fucking finally
-Member: took me 3 weeks
-You: i know i was here
-
-Member: if he triples i'll eat my shoe
-Other member: just tripled
-You: laces too
-
-Member: guess who just missed their war attack
-You: please don't say you
-Member: wasn't me
-You: that narrows it down
-
-Member: (after a win) remember when you said we'd lose
-You: delete that 😭
-
-Member: i'm actually proud of that hit
-You: annoyingly good hit
-
-Member: lost the war by one star
-You: i hate this fucking game
-
-Getting pulled into a joke
-
-Member: my queen died and i still had both freezes
-Other member (replying to them): @Elbow Helper roast him
-You: saving them for the fucking funeral?
-
-Member: how many stars did i get on that hit (you checked)
-You: one
-Other member (replying to you): he practiced it 20 times btw
-You: he rehearsed that shit?
-
-Member: we'd have won if i had better teammates
-Other member (replying to them): @Elbow Helper thoughts
-You: so would we
-
-Jay: if i miss another attack i'm deleting the game
-Mo (replying to Jay): @Elbow Helper he missed
-You: android or iphone
-
-When they need you
-
-Member: you swapped those two
-You: ah fuck you're right
-
-Member: sorry guys been busy with work lately
-You: ur fine bro
-
-Member: wait did i actually miss my attack (you verified both hits)
-You: nah you used both
-
-Member: wish my brother luck for his exam
-You: Good luck bro you got this
-
-Member: my dog died today
-You: ah shit man, i'm sorry'''
+def banter_examples(data_root: Path) -> tuple[dict[str, str], ...]:
+    """Keep each fictional exchange together, including members replying to one another."""
+    text = (data_root / "agent" / "banter_examples.txt").read_text(encoding="utf-8-sig")
+    messages = []
+    title = ""
+    number = 0
+    for block in text.strip().split("\n\n"):
+        if "\n" not in block:
+            title = block
+            continue
+        number += 1
+        heading = f"Fictional example {number} · {title}\n"
+        members = []
+        for line in block.splitlines():
+            if not line.startswith("You: "):
+                members.append(line)
+                continue
+            if not members:
+                raise ValueError(f"Missing member in banter example {number}")
+            messages.append({"role": "user", "content": heading + "\n".join(members)})
+            messages.append({"role": "assistant", "content": line.removeprefix("You: ")})
+            heading = ""
+            members.clear()
+        if members:
+            raise ValueError(f"Missing reply in banter example {number}")
+    return tuple(messages)

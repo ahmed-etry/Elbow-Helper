@@ -65,7 +65,7 @@ from .results import row_pages, shape
 from .progress import PROGRESS_SYSTEM, take_progress, with_progress
 from .structure import Server, Structure
 from .tools import CARD_ONLY, REPLACES_CARD_ID, model_tools
-from .wording import BANTER_SYSTEM, COMBO_AVAILABLE
+from .wording import BANTER_SYSTEM, COMBO_AVAILABLE, banter_examples
 
 LOGGER = logging.getLogger(__name__)
 
@@ -552,7 +552,7 @@ class LoopRun:
                                "visibility": note.visibility, "source": "system_map"} for note in meanings)
         state.required_access.update(note.visibility for note in meanings if note.visibility != "public")
         parts = [SYSTEM_OPENING, PROGRESS_SYSTEM, "Community map: roles and channels on the server", structure.fixed_text()]
-        # Holder counts and reaction emojis change between requests, so they travel in the first message.
+        # Holder counts and emoji change between requests, so they follow the shared examples.
         self.holders = structure.holder_text()
         self.reactions = "" if context.private_pass else server_reaction_context(
             context.guild, await own_emojis(context.bot))
@@ -586,7 +586,7 @@ class LoopRun:
         return system
 
     def _stable_message(self, context):
-        """What repeats for this asker in this channel; it leads the conversation so the prompt cache covers it."""
+        """What repeats for this asker in this channel, ahead of the actual conversation."""
         built_by = _built_by(context)
         return ((f"{self.reactions}\n" if self.reactions else "")
                 + (f"{self.audience_context}\n\n" if self.audience_context else "")
@@ -629,7 +629,9 @@ class LoopRun:
         self.registry = registry
         listed = {name: tool for name, tool in registry.items() if name != GIF_NAME}
         banter = () if context.private_pass else (banter_definition(registry),)
+        examples = ()
         if banter:
+            examples = await asyncio.to_thread(banter_examples, context.bot.paths.data_root)
             recent_memes = await asyncio.to_thread(recent_meme_context, context)
             self.banter_context = "\n".join(filter(None, (recent_reaction_context(context), recent_memes)))
         lookups = [PAGE_TOOL]
@@ -643,11 +645,12 @@ class LoopRun:
             resumes = (CONTINUE_TOOL, QUIET_TOOL) if context.conversation_root_id is not None else ()
             position = len(lookups) + len(shared)
             tools[position:position] = [OFFER_TOOL, *resumes, *banter]
-        fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools]])
+        fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools], *examples])
         session = self.service.model.create_agent_session(
             system_prompt=system, prompt=await self._question_message(context, question, reply_to, standing_scope),
             tools=tools,
-            images=images, prior_messages=[{"role": "user", "content": self._stable_message(context)}, *prior],
+            images=images,
+            prior_messages=[*examples, {"role": "user", "content": self._stable_message(context)}, *prior],
             sent_reasoning_effort="high",
             max_output_tokens=limits.AGENT_MAX_OUTPUT_TOKENS,
             prompt_cache_key=sha256(fixed.encode("utf-8")).hexdigest(),

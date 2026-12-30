@@ -57,8 +57,11 @@ def server_reaction_context(guild, own):
         if meaning and token:
             emojis.append(f"{token}: {meaning}")
     return (
-        "React with a server emoji by the meaning given here, or a common default one like 😂 😭 💀 🔥 ❤️ 💯 🫡:\n" + "\n".join(emojis)
-        + "\nReact only when the emoji's meaning fits the member's message."
+        "Server emoji and their meanings. Common emoji like 😂 😭 💀 🔥 ❤️ 💯 🫡 work too.\n"
+        + "\n".join(emojis)
+        + "\nRead an emoji with the words it follows. The same line can be a flex or someone laughing at themselves. "
+        "React only when it fits their message. Put an emoji in your own text when it changes how the line lands. "
+        "Deadpan works best bare."
     ) if emojis else ""
 
 
