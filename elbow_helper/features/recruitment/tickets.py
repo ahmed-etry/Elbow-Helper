@@ -378,28 +378,33 @@ class TicketMixin:
                 return
             await self._close_ticket_locked(channel_id, entry)
 
-    async def close_native_ticket(self, channel: discord.TextChannel, owner_id: int, actor_id: int) -> bool:
-        if not is_application_ticket(self.bot, channel):
-            raise ValueError("Invalid recruitment ticket")
-        async with self._ticket_closure_lock:
-            key = str(channel.id)
+    async def close_native_ticket(self, support, interaction: discord.Interaction) -> None:
+        channel, actor = interaction.channel, interaction.user
+        await interaction.response.defer()
 
-            def schedule(state):
-                closures = state.setdefault("closures", {})
-                entry = closures.get(key)
-                if entry is None:
-                    entry = {"applicant_id": owner_id}
-                    closures[key] = entry
-                elif int(entry["applicant_id"]) != owner_id:
-                    raise ValueError("Ticket owner does not match scheduled closure")
-                entry["due_at"] = int(time.time())
-                return ()
+        async def report(message):
+            await interaction.followup.send(message, ephemeral=True)
 
-            await self.recruitment_state.change(schedule)
-            entry = self.recruitment_state.closures()[key]
-            return await self._close_ticket_locked(channel.id, entry, actor_id=actor_id)
+        async with support.ticket_state.channel_lock(channel.id), self._ticket_closure_lock:
+            info = support.ticket_state.registration(channel.id)
+            if (not info or info.get("source") != "recruitment"
+                    or not support.can_manage_registered_ticket(actor, channel, info)):
+                await report("You don't have permission to use these controls.")
+                return
+            if info.get("_status", "open") != "open":
+                await report("That isn't available any more. Open the list again.")
+                return
+            result = await support.close_registered_ticket({
+                "guild": channel.guild, "channel": channel, "actor": actor, "via": "button",
+                "source": "recruitment", "ticket_info": info, "log_channel_id": TICKETS_LOG,
+                "owner": channel.guild.get_member(info["owner"]),
+            }, report)
+            # A finalized trial may already have a separate deletion scheduled.
+            entry = self.recruitment_state.closures().get(str(channel.id))
+            if entry and result["status"] == "complete":
+                await self._finish_closure(channel.id, entry)
 
-    async def _close_ticket_locked(self, channel_id: int, entry: dict, *, actor_id: int | None = None) -> bool:
+    async def _close_ticket_locked(self, channel_id: int, entry: dict) -> bool:
         channel = self.bot.get_channel(channel_id)
         if channel is None:
             try:
@@ -430,8 +435,7 @@ class TicketMixin:
                 await self._finish_closure(channel_id, entry)
                 return False
         try:
-            reason = f"Recruitment ticket closed by {actor_id}" if actor_id else "Trial finalized"
-            await channel.delete(reason=reason)
+            await channel.delete(reason="Trial finalized")
         except discord.NotFound:
             pass
         await self._finish_closure(channel_id, entry)

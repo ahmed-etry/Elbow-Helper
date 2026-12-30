@@ -47,7 +47,9 @@ class TicketClosureMixin:
                 await interaction.response.send_message(UNAVAILABLE, ephemeral=True)
                 return
             await interaction.response.send_message(
-                await loading_status(interaction.client, "Deleting this ticket"), ephemeral=True,
+                embed=build_status_embed(
+                    await loading_status(interaction.client, "Deleting this ticket"), discord.Color.red(),
+                ),
             )
             await self.ticket_state.delete_channel(channel, actor_id=interaction.user.id)
 
@@ -68,7 +70,7 @@ class TicketClosureMixin:
                 LOGGER.warning("Could not resolve ticket owner for channel %s during reopen.", channel.id)
                 return None, False
             closed = info.get("_status") == "closed"
-            option = info.get("kind") if closed and info.get("source") in {"panel", "examination"} else None
+            option = info.get("kind") if closed and info.get("source") in {"panel", "examination", "recruitment"} else None
             async with self._option_lock(owner.id, option) if option else nullcontext():
                 if option and (channel.category is None or await self._existing_ticket(channel.category, owner, option)):
                     return owner, False
@@ -181,6 +183,7 @@ class TicketClosureMixin:
     async def _save_and_close(self, prepared, report):
         guild, channel = prepared["guild"], prepared["channel"]
         reactivation = prepared["source"] == "reactivation"
+        recruitment = prepared["source"] == "recruitment"
         status = None
 
         async def failed(issue):
@@ -193,7 +196,7 @@ class TicketClosureMixin:
 
         try:
             status = await channel.send(embed=build_status_embed("Saving Transcript", discord.Color.gold()))
-            options = {"military_time": True, "bot": self.bot} if reactivation else {}
+            options = {"military_time": True, "bot": self.bot} if reactivation or recruitment else {}
             try:
                 transcript = await chat_exporter.export(
                     channel, limit=None, tz_info="UTC", raise_exceptions=True, **options,
@@ -213,10 +216,15 @@ class TicketClosureMixin:
                 return await failed("The transcript log channel hasn't been set up.")
             info = prepared["ticket_info"]
             owner = prepared["owner"]
-            ticket_type = {"examination": "Promotion Ticket", "reactivation": "Reactivation Ticket"}.get(
-                prepared["source"], "Support Ticket",
-            )
-            link_id = "hibernation_transcript_link" if reactivation else "support_transcript_link"
+            ticket_type = {
+                "examination": "Promotion Ticket",
+                "reactivation": "Reactivation Ticket",
+                "recruitment": "Recruitment Ticket",
+            }.get(prepared["source"], "Support Ticket")
+            link_id = {
+                "reactivation": "hibernation_transcript_link",
+                "recruitment": "recruitment_transcript_link",
+            }.get(prepared["source"], "support_transcript_link")
             owner_id = owner.id if owner else info.get("owner")
             log_message_id = await post_transcript(
                 channel, log_channel, data, owner=owner, owner_label=f"<@{owner_id}>" if owner_id else channel.topic,
@@ -236,6 +244,10 @@ class TicketClosureMixin:
             return await _partial(report, UNAVAILABLE)
         saved = info["_transcript"]
         return await self._finish_close(prepared, report, status, saved)
+
+    @staticmethod
+    def _controls_title(source):
+        return "Recruitment Ticket Controls" if source == "recruitment" else "Support Ticket Controls"
 
     async def _finish_close(self, prepared, report, status, saved):
         channel, actor = prepared["channel"], prepared["actor"]
@@ -257,7 +269,7 @@ class TicketClosureMixin:
                 title = "Reactivation Ticket Controls"
             else:
                 view = self.build_confirm_view()
-                title = "Support Ticket Controls"
+                title = self._controls_title(prepared["source"])
             description = f"```\n{title}\n```"
             delete_at = saved.get("delete_at")
             if delete_at is not None:

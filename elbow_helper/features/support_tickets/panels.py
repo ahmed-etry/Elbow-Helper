@@ -7,10 +7,9 @@ import logging
 import discord
 
 from elbow_helper.configuration.channels import (
-    GET_STARTED_CHANNEL, PORTAL_ROOM, RECRUITMENT_TICKET_CATEGORY, SPECIALISATIONS_CHANNEL,
+    GET_STARTED_CHANNEL, PORTAL_ROOM, SPECIALISATIONS_CHANNEL,
 )
 from elbow_helper.configuration.guild import GUILD_ID
-from elbow_helper.configuration.roles import LEAD, RECRUITERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
 from elbow_helper.infrastructure.discord.interactions import deny, fail, warn
@@ -305,46 +304,8 @@ class RecruitmentCloseView(discord.ui.View):
     @discord.ui.button(label="Close", emoji="🔒", style=discord.ButtonStyle.secondary,
                        custom_id="recruitment_ticket_close")
     async def close(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if not _can_close(interaction, self.cog):
-            await deny(interaction)
-            return
-        await interaction.response.send_message(
-            "Save the transcript and delete this recruitment ticket?",
-            view=ConfirmRecruitmentClose(self.cog, interaction.user.id), ephemeral=True,
-        )
-
-
-def _can_close(interaction, cog):
-    info = cog.ticket_state.registration(interaction.channel_id)
-    return (interaction.guild_id == GUILD_ID and info and info.get("source") == "recruitment"
-            and getattr(interaction.channel, "category_id", None) == RECRUITMENT_TICKET_CATEGORY
-            and isinstance(interaction.user, discord.Member)
-            and any(role.id in LEAD | RECRUITERS for role in interaction.user.roles))
-
-
-class ConfirmRecruitmentClose(discord.ui.View):
-    def __init__(self, cog, actor_id: int):
-        super().__init__(timeout=90)
-        self.cog, self.actor_id = cog, actor_id
-
-    @discord.ui.button(label="Close ticket", style=discord.ButtonStyle.danger)
-    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        if interaction.user.id != self.actor_id or not _can_close(interaction, self.cog):
-            await deny(interaction)
-            return
         workflow = self.cog.bot.get_cog("Recruitment")
         if workflow is None:
             await warn(interaction, "Recruitment tools aren't available.")
             return
-        await interaction.response.edit_message(content="Saving the transcript", view=None)
-        self.stop()
-        info = self.cog.ticket_state.registration(interaction.channel_id)
-        if not info:
-            return
-        try:
-            closed = await workflow.close_native_ticket(interaction.channel, info["owner"], self.actor_id)
-        except discord.HTTPException:
-            LOGGER.exception("Could not close recruitment ticket %s", interaction.channel_id)
-            closed = False
-        if not closed:
-            await interaction.edit_original_response(content="The ticket is still open. I’ll try again shortly.")
+        await workflow.close_native_ticket(self.cog, interaction)

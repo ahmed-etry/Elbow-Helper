@@ -13,12 +13,13 @@ from elbow_helper.infrastructure.discord.interactions import warn
 from elbow_helper.configuration.channels import (
     EXAMINATION_TICKET_CATEGORY,
     EXAM_TRANSCRIPTS,
+    RECRUITMENT_TICKET_CATEGORY,
     SUPPORT_TICKET_CATEGORY,
     SUPPORT_TRANSCRIPTS,
     TICKETS_LOG,
 )
 from elbow_helper.configuration.guild import GUILD_ID
-from elbow_helper.configuration.roles import LEAD, PROMOTION_TICKET_MANAGERS, SUPPORT_TICKET_MANAGERS
+from elbow_helper.configuration.roles import LEAD, PROMOTION_TICKET_MANAGERS, RECRUITERS, SUPPORT_TICKET_MANAGERS
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 
 from .closure import TicketClosureMixin
@@ -47,7 +48,10 @@ class SupportCommandMixin(TicketClosureMixin):
                 return False
             allowed = LEAD
         elif source == "recruitment":
-            return False
+            if (channel.guild.id != GUILD_ID or channel.category_id != RECRUITMENT_TICKET_CATEGORY
+                    or not isinstance(member, discord.Member)):
+                return False
+            allowed = LEAD | RECRUITERS
         else:
             allowed = SUPPORT_TICKET_MANAGERS
         return any(role.id in allowed for role in member.roles)
@@ -73,7 +77,8 @@ class SupportCommandMixin(TicketClosureMixin):
         ticket_info = self.ticket_state.registration(channel.id)
         if ticket_info is None:
             return {"issue": "This channel is not a ticket created by Elbow Helper."}
-        if actor is None or not self.can_manage_registered_ticket(actor, channel, ticket_info):
+        if (ticket_info.get("source") == "recruitment" or actor is None
+                or not self.can_manage_registered_ticket(actor, channel, ticket_info)):
             return {"issue": "You don't have permission to use these controls."}
         if ticket_info.get("_status", "open") != "open":
             return {"issue": "That isn't available any more. Open the list again."}
@@ -265,8 +270,9 @@ class SupportCommandMixin(TicketClosureMixin):
             await interaction.response.send_message("That ticket couldn't be reopened.", ephemeral=True)
             return
 
+        info = self.ticket_state.registration(channel.id) or {}
         embed = build_reopened_ticket_embed(
-            owner_member, interaction.user, footer="Support Ticket Controls",
+            owner_member, interaction.user, footer=self._controls_title(info.get("source")),
         )
         await interaction.response.edit_message(embed=embed, view=None)
 
