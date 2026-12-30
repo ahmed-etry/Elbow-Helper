@@ -44,7 +44,7 @@ CHECKUP_TEMPLATE = (
     "Before we continue, please make sure you have read <#{server_rules}>.\n\n"
     "{account_link_line}"
     "Once you've read through the rules, **please let us know if everything's clear or if you have any questions.**\n\n"
-    "We'll then have a few questions of our own."
+    "We'll then have a few questions for you."
     "{additional_notes}"
 )
 

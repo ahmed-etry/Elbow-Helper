@@ -116,6 +116,7 @@ def _welcome(owner, kind, roles):
         return (
             f"{member} Welcome, **{main}** **{recruiter}** {intern} will be with you soon "
             "to assist you with joining our clan family.",
+            "You can expect a response within the next 24 hours.\n\n"
             f"In the meantime, please link your account in <#{GET_STARTED_CHANNEL}> if you haven't already.",
         )
     if kind in PROMOTION_TICKET_TYPES:
@@ -128,13 +129,15 @@ def _welcome(owner, kind, roles):
         core, co = contacts
         return (
             f"Thanks for your interest in joining our leadership {member}!\n{core} **{co}** will assist you.",
-            f"This is the first step if we have a spot open. Check <#{CLAN_STRUCTURE_CHANNEL}> if you want to help out.",
+            f"If you haven't already, feel free to check out the internships in <#{CLAN_STRUCTURE_CHANNEL}>. "
+            "They're a great way to get to know the team, ease into the responsibilities and gradually "
+            "work your way up. :)",
         )
     if kind == CWL:
         return (
-            f"Thanks for reaching out about CWL assistance {member}!\n|| {contacts[0]} ||",
-            "One of our team members will be with you shortly to help you get involved and answer any "
-            "questions you have. In the meantime, feel free to share any details or specific help you need.",
+            f"Thanks for your interest in helping out with CWL {member}!\n|| {contacts[0]} ||",
+            "One of our team members will be with you shortly to discuss how you can get involved "
+            "and answer any questions you have.",
         )
     if kind in TRACKS:
         full, main = contacts
@@ -145,21 +148,43 @@ def _welcome(owner, kind, roles):
     return f"{member} Welcome, a **{contacts[0]}** will be with you soon to help you with your question.", None
 
 
-def _opening(cog, owner, kind, pace, answers, roles):
-    content, guidance = _welcome(owner, kind, roles)
-    title = "Clan Application" if kind == "join" else BUTTONS[kind][0]
-    form = discord.Embed(title=title, description=guidance, color=DEFAULT_EMBED_COLOR_HEX)
+def _opening_embeds(kind, guidance, pace, answers):
+    if kind == "question":
+        (question, answer), = answers.items()
+        if "```" not in answer:
+            answer = f"{ANSWER_START}{answer}{ANSWER_END}"
+        return [
+            discord.Embed(description="You will receive a response in the next 24h.", color=0x1EC45C),
+            discord.Embed(description=f"**{question}** {answer}"),
+        ]
+
     if kind == "join":
+        form = discord.Embed(title="Clan Application", color=DEFAULT_EMBED_COLOR_HEX)
         answers = {PLAY_STYLE_FIELD: pace, **answers}
+    else:
+        title = {
+            LEADERSHIP: "Leadership Application",
+            CWL: "CWL Helper Application",
+        }.get(kind, BUTTONS[kind][0])
+        if kind in TRACKS:
+            title += " Application"
+        form = discord.Embed(title=title, description=guidance, color=DEFAULT_EMBED_COLOR_HEX)
     for question, answer in answers.items():
         if "```" not in answer:
             boxed = f"{ANSWER_START}{answer}{ANSWER_END}"
             if len(boxed) <= 1024:
                 answer = boxed
         form.add_field(name=question, value=answer, inline=False)
+    if kind == "join":
+        return [discord.Embed(description=guidance, color=0x1EC45C), form]
+    return [form]
+
+
+def _opening(cog, owner, kind, pace, answers, roles):
+    content, guidance = _welcome(owner, kind, roles)
     return {
         "content": content,
-        "embeds": [form],
+        "embeds": _opening_embeds(kind, guidance, pace, answers),
         "view": RecruitmentCloseView(cog) if kind == "join" else cog.build_close_view(),
         "allowed_mentions": discord.AllowedMentions(users=[owner], roles=roles, everyone=False),
     }
