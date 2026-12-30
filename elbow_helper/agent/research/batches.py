@@ -16,7 +16,7 @@ from .contracts import (
     DiscordResearchJob, MAX_RESEARCH_BATCH_JOBS, ResearchJobDefinition,
 )
 from .dates import message_time, search_date
-from .history import HISTORY_PAGE_LIMIT, SEARCH_RESULT_LIMIT
+from .history import HISTORY_PAGE_LIMIT, SEARCH_RESULT_LIMIT, forum_history_refusal
 from ..plan.input_rules import RULES
 
 BATCH_RULES = [
@@ -168,6 +168,8 @@ async def start_discord_research_batch(
         source = await accessible_message_channel(context, channel_id)
         if source is None:
             return {"error": "Some research sources are not available here."}
+        if kind == "history" and (refusal := forum_history_refusal(source)):
+            return refusal
     definitions = tuple(ResearchJobDefinition(
         source_channel_id=channel_id,
         query=query,

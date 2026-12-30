@@ -80,7 +80,8 @@ class DiscordResearchReport:
             validated_messages != self.messages
             or validated_coverage != self.coverage
             or any(
-                message["channel_id"] != self.source_channel_id
+                (self.research_kind == "history"
+                 and message["channel_id"] != self.source_channel_id)
                 or (
                     self.author_id is not None
                     and message["author_id"] != self.author_id

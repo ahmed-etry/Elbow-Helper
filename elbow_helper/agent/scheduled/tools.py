@@ -21,7 +21,7 @@ from elbow_helper.agent.safety.access import accessible_message_channel
 from elbow_helper.agent.safety.disclosure import can_show, request_scope
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
 from elbow_helper.agent.conversation.wording import ACTION_STANDING_ONCE, ACTION_STANDING_REPEAT, ACTION_STANDING_SAVE, ACTION_STANDING_SCOPE, ACTION_STANDING_NO_CHANGES, ACTION_STANDING_FIXED, ACTION_STANDING_ACTION, ACTION_STANDING_TIME, ACTION_STANDING_WATCHER_NAME, ACTION_STANDING_SAVE_LABELS, ACTION_STANDING_MANAGE_LABELS, ACTION_STANDING_OPERATIONS, ACTION_STANDING_TARGET_ONE, ACTION_STANDING_TARGET_MANY, ACTION_VALUE_YES, ACTION_VALUE_NO, ACTION_STANDING_REMINDER_NAME, ACTION_UNAVAILABLE, ACTION_SCHEDULE_END, ACTION_SCHEDULE_RUNS_ONE, ACTION_SCHEDULE_RUNS_MANY
-from ..discord_actions.safety import check_post_access, resolve_channel
+from ..discord_actions.safety import check_can_send, check_post_access, resolve_channel
 from ..discord_actions.messages import content_options, post_mentions
 from ..discord_actions.direct_messages import dm_recipients
 from ..engine.adapters import enabled_adapters
@@ -369,6 +369,7 @@ async def prepare_save(
     channel = await resolve_channel(context, values["destination_channel_id"])
     if values.get("deliver_to", "channel") == "channel":
         check_post_access(channel, context.member, context.guild.me)
+        check_can_send(channel)
         if kind == "reminder":
             post_mentions(context, values, channel_reminder_content(context.guild, values), channel)
     elif kind == "reminder" and not values.get("dm_member_ids"):

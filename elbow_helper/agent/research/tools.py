@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import AgentAccessLost
-from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable
+from elbow_helper.agent.safety.access import accessible_message_channel, hidden_matches, message_channel_unavailable
 from elbow_helper.agent.safety.access import require_evidence_access
 from ..reports.base import ArtifactCapacityError, retain_report
 from elbow_helper.agent.engine.models import AgentCapabilityEffect, AgentRequestContext, RegisteredAgentTool
@@ -18,7 +19,7 @@ from .execution import advance_discord_research_job
 from .report import DiscordResearchReport
 from .dates import message_time, search_date
 from .history import (
-    HISTORY_PAGE_LIMIT, SEARCH_RESULT_LIMIT,
+    HISTORY_PAGE_LIMIT, SEARCH_RESULT_LIMIT, forum_history_refusal,
 )
 from .batches import research_batch_tools
 from ..plan.input_rules import RULES
@@ -272,6 +273,8 @@ async def start_discord_history_job(
     source = await accessible_message_channel(context, channel_id)
     if source is None:
         return {"error": "That conversation is not available here."}
+    if refusal := forum_history_refusal(source):
+        return refusal
     try:
         after = search_date(arguments.get("after"))
         before = search_date(arguments.get("before")) or message_time(context)
@@ -328,6 +331,19 @@ async def continue_discord_research_job(
     )
 
 
+async def _readable_job(context, job):
+    """Saved messages may come from threads; keep the ones that can still be shown here."""
+    readable, left_out = set(), []
+    for channel_id in {message["channel_id"] for message in job.messages}:
+        if await accessible_message_channel(context, channel_id) is None:
+            left_out.append(channel_id)
+        else:
+            readable.add(channel_id)
+    context.state.source_channels.update(readable)
+    messages = tuple(message for message in job.messages if message["channel_id"] in readable)
+    return replace(job, messages=messages), left_out
+
+
 async def read_discord_research_job(
     context: AgentRequestContext,
     arguments: Mapping[str, Any],
@@ -352,6 +368,7 @@ async def read_discord_research_job(
     )
     if job is None:
         return {"error": "That research job has expired."}
+    job, left_out = await _readable_job(context, job)
     offset = min(len(job.messages), max(0, int(arguments.get("offset", 0))))
     limit = min(25, max(1, int(arguments.get("limit", 25))))
     result = job.manifest()
@@ -359,6 +376,7 @@ async def read_discord_research_job(
         "matched_count": len(job.messages),
         "messages": list(job.messages[offset:offset + limit]),
         "next_offset": offset + limit if offset + limit < len(job.messages) else None,
+        **hidden_matches(context, left_out),
     })
     await require_evidence_access(context)
     return result
@@ -395,6 +413,7 @@ async def retain_discord_research_report(
                 "A bounded terminal partial result is allowed."
             )
         }
+    job, left_out = await _readable_job(context, job)
     try:
         report = DiscordResearchReport.from_job(uuid4().hex, job)
         retain_report(context.state.reports, report)
@@ -406,7 +425,7 @@ async def retain_discord_research_report(
             )
         }
     await require_evidence_access(context)
-    return report.page()
+    return {**report.page(), **hidden_matches(context, left_out)}
 
 
 async def read_discord_research_report(

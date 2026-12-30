@@ -92,10 +92,10 @@ def discord_tools() -> tuple[RegisteredAgentTool, ...]:
                     ("mentions", "discord_member_set"),
                 ),
                 source_scope="channel_messages",
-                # Multi-channel searches drop unavailable channels inside the reader.
+                # Multi-channel searches drop unavailable channels inside the reader, which also
+                # keeps matches to the chosen channels and their threads.
                 channel_fields=("channel_id",),
                 result_channel_lists=(("matches", "channel_id"),),
-                result_sources_within_query=True,
             ),
         ),
         RegisteredAgentTool(

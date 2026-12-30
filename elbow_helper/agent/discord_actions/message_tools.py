@@ -36,7 +36,8 @@ def discord_message_tools() -> tuple[RegisteredAgentTool, ...]:
             }, "required": ["channel_id", "text"], "additionalProperties": False},
             usage_note=(
                 "Use set_discord_reply_target for answers here; Confirm posts elsewhere. "
-                "The post appears as Elbow Helper's own message; the requester isn't shown."
+                "The post appears as Elbow Helper's own message; the requester isn't shown. "
+                "A new post in a forum uses create_discord_forum_post."
             ),
         ), prepare_post, AgentCapabilityEffect.COMMAND, ActionClass.CHANGE,
             contract=CapabilityContract(entity_fields=(

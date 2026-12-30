@@ -169,6 +169,14 @@ async def read_discord_channel_history(
     return result
 
 
+def forum_history_refusal(channel: Any) -> dict[str, Any] | None:
+    """A forum holds posts, and each post is a thread with its own history."""
+    if not isinstance(channel, discord.ForumChannel):
+        return None
+    return {"error": "This is a forum. Search it with search_discord_messages, or list its posts with "
+                     "find_discord_threads and read each one.", "cause": "invalid_arguments"}
+
+
 def _row_characters(row, complete_content):
     """Size of a row as the model receives it: values only, with the reply column always counted."""
     if complete_content:
@@ -204,6 +212,8 @@ async def _read_history_page(context, arguments, *, character_budget, complete_c
     channel = await accessible_message_channel(context, channel_id)
     if channel is None:
         return message_channel_unavailable(context, channel_id)
+    if refusal := forum_history_refusal(channel):
+        return refusal
     try:
         after = search_date(arguments.get("after"))
         before = search_date(arguments.get("before"))

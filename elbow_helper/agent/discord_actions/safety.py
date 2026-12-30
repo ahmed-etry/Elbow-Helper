@@ -162,6 +162,12 @@ async def resolve_channel(context: Any, channel_id: int) -> Any:
     return channel
 
 
+def check_can_send(channel: Any) -> None:
+    """Forums and categories hold no messages of their own, whatever the permissions say."""
+    if not callable(getattr(channel, "send", None)):
+        raise DiscordActionRefused("That channel cannot receive messages.", cause="ineligible")
+
+
 def check_post_access(channel: Any, member: Any, bot_member: Any) -> None:
     """Both need to view and post, and a locked thread also needs Manage Threads."""
     lacking = []
@@ -201,6 +207,7 @@ def check_bot_post_access(channel: Any, bot_member: Any) -> None:
     _check_send_access(channel, allowed, ACTION_UNAVAILABLE,
                        reason="The bot no longer has permission to post in that channel.",
                        locked_reason="The bot cannot post in a locked thread without Manage Threads.")
+    check_can_send(channel)
 
 
 def _check_send_access(channel: Any, allowed: Any, error: str, *,

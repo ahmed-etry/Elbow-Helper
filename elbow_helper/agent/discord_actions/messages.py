@@ -24,7 +24,7 @@ from ..actions.outcomes import ActionOutcome
 from elbow_helper.agent.engine.models import AgentAttachment, AgentRequestContext
 from ..files.delivery import spreadsheet_links
 from elbow_helper.agent.conversation.wording import ACTION_ATTACH_LINE, ACTION_DELETE_LABEL, ACTION_DELETE_LINE, ACTION_EDIT_LABEL, ACTION_EDIT_LINE, ACTION_PINGS_LINE, ACTION_POST_FUTURE_LINE, ACTION_POST_LABEL, ACTION_POST_LINE, ACTION_UNDO_CHANGED, ACTION_PREVIEW_BLANK, ACTION_REPLY_NO_PING, ACTION_REPLY_WITH_PING
-from .safety import (DiscordActionRefused, check_ping_access, check_post_access,
+from .safety import (DiscordActionRefused, check_can_send, check_ping_access, check_post_access,
                              check_view_access, resolve_channel)
 from .management import guard
 from .message_parts import image_attachment, media_links, outgoing_parts
@@ -151,6 +151,13 @@ async def _channel_for_post(context: AgentRequestContext, channel_id: int,
                             *, attachment: Any = None) -> Any:
     channel = await resolve_channel(context, channel_id)
     check_post_access(channel, context.member, context.guild.me)
+    if channel.type == discord.ChannelType.forum:
+        raise DiscordActionRefused(
+            "Use create_discord_forum_post with a title and content for a new forum post. "
+            "To reply, use the existing post's thread ID as channel_id.",
+            cause="invalid_arguments", reason="A forum needs a new post or a reply in an existing post.",
+        )
+    check_can_send(channel)
     if mentions is not None:
         check_ping_access(channel, context.member, mentions)
     if attachment is not None:

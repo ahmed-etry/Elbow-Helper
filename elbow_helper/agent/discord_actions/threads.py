@@ -161,6 +161,8 @@ async def prepare_create_thread(context: AgentRequestContext,
         return error.result()
     if isinstance(parent, discord.ForumChannel) and not arguments.get("initial_message"):
         return {"error": "A forum thread needs its opening message."}
+    if isinstance(parent, discord.ForumChannel) and parent.flags.require_tag:
+        return {"error": "This forum requires a tag. Use create_discord_forum_post."}
     if isinstance(parent, discord.TextChannel) and arguments.get("initial_message"):
         return {"error": "Post the opening message after creating the text thread."}
     name = arguments["name"].strip()

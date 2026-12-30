@@ -40,7 +40,8 @@ class ResearchTransitionStore:
             dict(coverage), kind=claimed.kind,
         )
         if any(
-            message["channel_id"] != claimed.source_channel_id
+            # A search also returns the channel's threads and forum posts.
+            (claimed.kind == "history" and message["channel_id"] != claimed.source_channel_id)
             or (
                 claimed.author_id is not None
                 and message["author_id"] != claimed.author_id

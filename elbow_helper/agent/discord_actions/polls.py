@@ -8,7 +8,7 @@ import discord
 from elbow_helper.agent.safety.access import require_evidence_access
 from ..actions.values import display_value
 from .management import ID, complete, guard, queue, state_action, text, tool
-from .safety import DiscordActionRefused, resolve_channel
+from .safety import DiscordActionRefused, check_can_send, resolve_channel
 
 
 @dataclass(frozen=True)
@@ -47,8 +47,7 @@ def poll_tools():
 
 async def post_channel(context, identifier):
     channel = await resolve_channel(context, identifier)
-    if not callable(getattr(channel, "send", None)):
-        raise DiscordActionRefused("That channel cannot receive messages.")
+    check_can_send(channel)
     thread_types = (discord.ChannelType.public_thread, discord.ChannelType.private_thread,
                     discord.ChannelType.news_thread)
     sending = ("send_messages_in_threads" if getattr(channel, "type", None) in thread_types

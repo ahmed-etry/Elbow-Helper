@@ -202,7 +202,8 @@ def decode_research_job(row: sqlite3.Row) -> DiscordResearchJob:
         created_at > updated_at
         or updated_at > expires_at
         or expires_at - updated_at > JOB_IDLE_SECONDS
-        or any(message["channel_id"] != source_channel_id for message in decoded_messages)
+        or kind == "history"
+        and any(message["channel_id"] != source_channel_id for message in decoded_messages)
         or author_id is not None
         and any(message["author_id"] != author_id for message in decoded_messages)
         or kind == "history"
