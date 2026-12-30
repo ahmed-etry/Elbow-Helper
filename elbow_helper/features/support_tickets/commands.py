@@ -22,6 +22,7 @@ from elbow_helper.configuration.roles import LEAD, PROMOTION_TICKET_MANAGERS, SU
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
 
 from .closure import TicketClosureMixin
+from .config import SUPPORT_TICKET_PREFIX
 from .intake import ticket_team
 from .queries import parse_support_owner_id
 from .views import SupportTicketCloseView
@@ -111,7 +112,7 @@ class SupportCommandMixin(TicketClosureMixin):
         display_name = user.display_name or user.name
         return {
             "guild": guild, "user": user, "topic": topic, "actor": actor,
-            "name": f"🎫｜support-{display_name}",
+            "name": f"{SUPPORT_TICKET_PREFIX}{display_name}",
             "category": guild.get_channel(SUPPORT_TICKET_CATEGORY),
             "overwrites": overwrites, "visible_roles": visible_roles,
             "bot_member_id": bot_member.id if bot_member else None,

@@ -45,6 +45,7 @@ class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, Applicatio
         self._dev_task = None
         self._dev_lock = asyncio.Lock()
         self._intake_locks = weakref.WeakValueDictionary()
+        self._order_warnings: set[str] = set()
 
     async def cog_load(self):
         await self.ticket_state.startup()
@@ -52,8 +53,10 @@ class SupportActions(commands.Cog, SupportCommandMixin, RoutingMixin, Applicatio
         self._scan_task = asyncio.create_task(self.scan_existing_tickets())
         self._dev_task = asyncio.create_task(self.dev_run())
         start_resilient_loop(self.delete_closed_tickets)
+        start_resilient_loop(self.organize_support_tickets)
 
     def cog_unload(self):
+        self.organize_support_tickets.cancel()
         self.delete_closed_tickets.cancel()
         self.ticket_state.events.unregister_member_deletion("support")
         for task in (self._scan_task, self._dev_task):

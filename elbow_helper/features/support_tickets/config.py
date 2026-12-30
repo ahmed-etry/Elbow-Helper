@@ -3,7 +3,7 @@ from __future__ import annotations
 from elbow_helper.configuration.channels import (
     EXAMINATION_TICKET_CATEGORY, RECRUITMENT_TICKET_CATEGORY, SUPPORT_TICKET_CATEGORY,
 )
-from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES
+from elbow_helper.configuration.tickets import PROMOTION_TICKET_TYPES, support_ticket_name
 
 SCAN_RETRY_COUNT = 5
 SCAN_RETRY_DELAY_SECONDS = 2.0
@@ -46,3 +46,13 @@ TICKET_TYPES = {
         "short": "helper",
     },
 }
+
+SUPPORT_TICKET_PREFIX = "🎫｜support-"
+SUPPORT_TICKET_ORDER = (
+    support_ticket_name(TICKET_TYPES["join_leadership"], ""),
+    support_ticket_name(TICKET_TYPES["intern"], ""),
+    support_ticket_name(TICKET_TYPES["helper_cwl"], ""),
+    SUPPORT_TICKET_PREFIX,
+    support_ticket_name(TICKET_TYPES["question"], ""),
+    support_ticket_name(TICKET_TYPES["alliance_member"], ""),
+)

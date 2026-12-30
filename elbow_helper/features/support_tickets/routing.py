@@ -4,19 +4,59 @@ import asyncio
 import logging
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from elbow_helper.configuration.channels import SUPPORT_TICKET_CATEGORY
 from elbow_helper.configuration.tickets import TICKET_BASE_PREFIX, legacy_ticket_name
+from elbow_helper.infrastructure.discord.channel_ordering import reorder_ticket_channels
 from elbow_helper.infrastructure.discord.message_text import normalize_message
 
 from .config import SCAN_RETRY_COUNT, SCAN_RETRY_DELAY_SECONDS, STARTUP_SCAN_DELAY_SECONDS, TICKET_TYPES
+from .config import SUPPORT_TICKET_ORDER
 from .publishing import sync_panels
 
 LOGGER = logging.getLogger(__name__)
 
 
+def _support_group(name: str) -> int | None:
+    return next((i for i, prefix in enumerate(SUPPORT_TICKET_ORDER) if name.startswith(prefix)), None)
+
+
 class RoutingMixin:
+    def _warn_support_order(self, key, message, *args):
+        if key not in self._order_warnings:
+            self._order_warnings.add(key)
+            LOGGER.warning(message, *args)
+
+    @tasks.loop(minutes=15)
+    async def organize_support_tickets(self):
+        category = self.bot.get_channel(SUPPORT_TICKET_CATEGORY)
+        if not isinstance(category, discord.CategoryChannel):
+            return
+        await reorder_ticket_channels(
+            category, self.bot,
+            is_ticket=lambda channel: channel.name.startswith(SUPPORT_TICKET_ORDER),
+            sort_key=lambda channel: (_support_group(channel.name), channel.id),
+            reason="Group support tickets by type",
+            warn=self._warn_support_order,
+            clear=lambda *keys: self._order_warnings.difference_update(keys),
+        )
+
+    @organize_support_tickets.before_loop
+    async def before_organize_support_tickets(self):
+        await self.bot.wait_until_ready()
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after):
+        if not isinstance(after, discord.TextChannel) or after.category_id != SUPPORT_TICKET_CATEGORY:
+            return
+        # Ignore position updates from the reorder itself.
+        if before.category_id == after.category_id and before.name == after.name:
+            return
+        group = _support_group(after.name)
+        if group is not None and (before.category_id != after.category_id or group != _support_group(before.name)):
+            await self.organize_support_tickets()
+
     async def detect_ticket_type(self, channel: discord.TextChannel) -> dict[str, str] | None:
         try:
             async for msg in channel.history(limit=10, oldest_first=True):
@@ -77,6 +117,9 @@ class RoutingMixin:
         if not isinstance(channel, discord.TextChannel):
             return
         if channel.category_id != SUPPORT_TICKET_CATEGORY:
+            return
+        if channel.name.startswith(SUPPORT_TICKET_ORDER):
+            await self.organize_support_tickets()
             return
         if not channel.name.startswith(TICKET_BASE_PREFIX):
             return
