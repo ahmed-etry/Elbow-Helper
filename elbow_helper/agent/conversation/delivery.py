@@ -221,7 +221,7 @@ class AgentDeliveryMixin:
         has_answer_text = bool(response.strip())
         response = discord_text(response)
         guild = getattr(context, "guild", None) or getattr(message, "guild", None)
-        response = render_server_emojis(response, guild)
+        response = await render_server_emojis(response, guild, self.bot)
         if context is not None:
             await assert_answer_scope(context, response)
             if has_preview:
@@ -365,7 +365,7 @@ class AgentDeliveryMixin:
             context = view.context
             destination = context.delivery_channel or context.source_message.channel
             response = spreadsheet_response(
-                render_server_emojis(discord_text(answer), context.guild), attachments,
+                await render_server_emojis(discord_text(answer), context.guild, self.bot), attachments,
             )
             media_reply = any(image_attachment(item) for item in attachments)
             if media_reply:

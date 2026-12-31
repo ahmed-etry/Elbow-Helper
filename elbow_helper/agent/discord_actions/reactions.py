@@ -22,10 +22,17 @@ _TEXT_EMOJI = re.compile(
 )
 
 
-def render_server_emojis(text, guild):
+async def render_server_emojis(text, guild, bot):
     """Resolve known shortcodes without rewriting markup, URLs or code."""
-    available = {item.name.casefold(): str(item) for item in getattr(guild, "emojis", ())
-                 if item.is_usable()}
+    if ":" not in text:
+        return text
+    own = await own_emojis(bot)
+    available = dict(own.tokens)
+    for item in getattr(guild, "emojis", ()):
+        if item.is_usable():
+            available[item.name.casefold()] = str(item)
+        elif item.id in REACTION_COPY_NAMES and (copy := own.get(REACTION_COPY_NAMES[item.id])):
+            available.setdefault(item.name.casefold(), copy)
     rendered = _TEXT_EMOJI.sub(
         lambda match: available.get((match.group(1) or match.group(2) or "").casefold(), match.group(0)), text,
     )
