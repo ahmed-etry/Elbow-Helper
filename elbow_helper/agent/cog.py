@@ -24,7 +24,7 @@ from elbow_helper.agent.safety.access import AgentAccessLost, require_evidence_a
 from elbow_helper.agent.safety.access import has_agent_entry_access
 from elbow_helper.agent.safety.access import require_access
 from .conversation.state import Conversation, ConversationStore
-from elbow_helper.agent.conversation.text import message_text
+from elbow_helper.agent.conversation.text import explicit_mentions, message_text
 from elbow_helper.agent.engine.models import AgentRequestContext, AgentIdentity, ChannelReactions
 from elbow_helper.agent.conversation.identity import agent_identity, member_identity
 from .conversation.wording import FAILURE_MESSAGE, OUT_OF_CREDIT_MESSAGE
@@ -616,7 +616,7 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
             )
         targets = [
             target
-            for target in message.mentions
+            for target in explicit_mentions(message)
             if self.bot.user is None or target.id != self.bot.user.id
         ]
         if targets:

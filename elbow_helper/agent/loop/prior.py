@@ -37,7 +37,7 @@ def _retained_reply(anchor, history_labels):
     if not turn:
         return ""
     author = _member_label(turn["requester_name"], turn["requester_id"])
-    target = f"Replying to {history_labels[anchor['message_id']]} {author}".rstrip()
+    target = f"The asker replied to {history_labels[anchor['message_id']]} {author}".rstrip()
     # Only quote the selected Discord message. Another part may carry the text.
     text = anchor.get("content")
     if not text:
@@ -287,7 +287,7 @@ async def prior_messages(context, referenced):
             status = " " + _json(ALLOWANCE_REFUSED)
         state.local_messages.append(row)
         if row["message_id"] == state.reply_context.get("message_id"):
-            reply_to = f"Replying to {label}{status}: {_json(row['content'])}"
+            reply_to = f"The asker replied to this message from {label}{status}: {_json(row['content'])}"
             continue
         prior.append({"role": "user", "content": (
             f"Earlier message in this reply chain, from {label}{status}: {row['content']}"

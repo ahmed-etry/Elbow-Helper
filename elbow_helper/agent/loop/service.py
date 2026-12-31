@@ -19,6 +19,7 @@ from elbow_helper.agent.commands.bridge import build_command_tools
 from elbow_helper.agent.conversation.debug import OperatorDebugRecord
 from elbow_helper.agent.conversation.preparation import prepare_history
 from elbow_helper.agent.conversation.reply_context import turn_identity
+from elbow_helper.agent.conversation.text import explicit_mentions
 from elbow_helper.agent.conversation.wording import ACTION_UNAVAILABLE, AGENT_ANSWER_UNFINISHED
 from elbow_helper.agent.discord_actions.meme_usage import recent_meme_context
 from elbow_helper.agent.discord_actions.permission_checks import asker_permissions
@@ -292,7 +293,7 @@ async def _question_context(context):
     """The request lines that can change between two questions."""
     message = context.source_message
     mentioned = [{"member_id": member.id, "display_name": member.display_name}
-                 for member in getattr(message, "mentions", ())]
+                 for member in explicit_mentions(message)]
     channels = []
     for channel_id in dict.fromkeys(getattr(message, "raw_channel_mentions", ())):
         channel = await accessible_message_channel(context, channel_id, relevant=False)
@@ -628,7 +629,7 @@ class LoopRun:
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
                 + (f"{standing_scope}\n\n" if standing_scope else "")
-                + (f"{reply_to}\n" if reply_to else "") + question)
+                + (f"{reply_to}\nCurrent message (answer its author by default):\n" if reply_to else "") + question)
 
     async def answer(self, question, context, standing_scope=""):
         referenced = next((item for item in context.attachment_sources

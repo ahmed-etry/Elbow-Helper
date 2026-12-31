@@ -8,6 +8,12 @@ from elbow_helper.agent.conversation.identity import member_identity
 from elbow_helper.agent.engine.models import AgentIdentity
 
 
+def explicit_mentions(message):
+    """Discord can include the author of a replied-to message even without a typed mention."""
+    identifiers = set(getattr(message, "raw_mentions", ()))
+    return [member for member in getattr(message, "mentions", ()) if member.id in identifiers]
+
+
 def message_text(
     message: discord.Message, *, identity: AgentIdentity | None = None,
 ) -> str:
