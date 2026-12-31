@@ -266,7 +266,8 @@ class TicketClosureMixin:
             description = f"```\n{title}\n```"
             delete_at = saved.get("delete_at")
             if delete_at is not None:
-                description += f"\nThis ticket will be deleted <t:{delete_at}:R>. Reopen it to cancel."
+                description += (f"\nThis ticket will be automatically deleted <t:{delete_at}:R> "
+                                "if you don’t delete it yourself. Reopen it to cancel.")
             embeds = [
                 build_status_embed(f"Ticket Closed by <@{actor.id}>", discord.Color.gold()),
                 build_status_embed(transcript_saved_text, discord.Color.green()),
