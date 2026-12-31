@@ -106,7 +106,7 @@ class TicketClosureMixin:
         channel = current["channel"]
         info = current["ticket_info"]
         if info.get("_closing") and info.get("_transcript"):
-            return await self._finish_close(current, report, None, info["_transcript"])
+            return await self._finish_close(current, report, info["_transcript"])
         owner = current["owner"]
         if owner is None:
             owner_id = current.get("owner_id", info.get("owner"))
@@ -178,7 +178,7 @@ class TicketClosureMixin:
                 actor = channel.guild.get_member(closing["actor"]) or discord.Object(id=closing["actor"])
                 prepared = {"guild": channel.guild, "channel": channel, "actor": actor,
                             "via": closing["via"], "source": info.get("source", "reactivation")}
-                await self._finish_close(prepared, None, None, info["_transcript"])
+                await self._finish_close(prepared, None, info["_transcript"])
 
     async def _save_and_close(self, prepared, report):
         guild, channel = prepared["guild"], prepared["channel"]
@@ -232,7 +232,7 @@ class TicketClosureMixin:
             )
             if log_message_id is None:
                 return await failed("I couldn't save the transcript. Try again in a moment.")
-            if not await self.ticket_state.save_transcript(channel.id, log_channel_id, log_message_id):
+            if not await self.ticket_state.save_transcript(channel.id, log_channel_id, log_message_id, status_id=status.id):
                 return await failed(UNAVAILABLE)
         except (discord.HTTPException, OSError, RuntimeError, TypeError, ValueError):
             LOGGER.exception("Failed saving transcript for ticket %s", channel.id)
@@ -243,23 +243,16 @@ class TicketClosureMixin:
         if not info or not info.get("_transcript"):
             return await _partial(report, UNAVAILABLE)
         saved = info["_transcript"]
-        return await self._finish_close(prepared, report, status, saved)
+        return await self._finish_close(prepared, report, saved)
 
     @staticmethod
     def _controls_title(source):
         return "Recruitment Ticket Controls" if source == "recruitment" else "Support Ticket Controls"
 
-    async def _finish_close(self, prepared, report, status, saved):
+    async def _finish_close(self, prepared, report, saved):
         channel, actor = prepared["channel"], prepared["actor"]
         log_channel_id = saved["channel"]
         transcript_saved_text = f"Transcript saved to <#{log_channel_id}>"
-        if status is not None:
-            try:
-                await status.edit(embed=build_status_embed(transcript_saved_text, discord.Color.green()))
-            except (discord.HTTPException, RuntimeError, TypeError, ValueError):
-                LOGGER.exception("Could not update transcript status for ticket %s", channel.id)
-                if report is not None:
-                    await report(transcript_saved_text)
         try:
             if prepared["source"] == "reactivation":
                 hibernation = self.bot.get_cog("Hibernate")
@@ -274,13 +267,22 @@ class TicketClosureMixin:
             delete_at = saved.get("delete_at")
             if delete_at is not None:
                 description += f"\nThis ticket will be deleted <t:{delete_at}:R>. Reopen it to cancel."
-            controls = await channel.send(
-                embed=discord.Embed(
-                    description=description,
-                    color=discord.Color(DEFAULT_EMBED_COLOR_HEX),
-                ),
-                view=view,
-            )
+            embeds = [
+                build_status_embed(f"Ticket Closed by <@{actor.id}>", discord.Color.gold()),
+                build_status_embed(transcript_saved_text, discord.Color.green()),
+                discord.Embed(description=description, color=discord.Color(DEFAULT_EMBED_COLOR_HEX)),
+            ]
+            # Reuse the saving message on restart, even if Discord already applied the edit.
+            status_id = saved.get("status_id")
+            if status_id is not None:
+                status = channel.get_partial_message(status_id)
+                try:
+                    controls = await status.edit(embeds=embeds, view=view)
+                except discord.NotFound:
+                    controls = await channel.send(embeds=embeds, view=view)
+            else:
+                # Older interrupted closes did not store their status message ID.
+                controls = await channel.send(embeds=embeds, view=view)
             if not await self.ticket_state.transition(
                 channel.id, "closed", actor_id=actor.id, via=prepared["via"], controls_id=controls.id,
             ):
@@ -291,9 +293,5 @@ class TicketClosureMixin:
                 await report(f"{transcript_saved_text}\n"
                              f"https://discord.com/channels/{prepared['guild'].id}/{log_channel_id}/{saved['message']}")
             return await _partial(report, UNAVAILABLE)
-        try:
-            await channel.send(embed=build_status_embed(f"Ticket Closed by <@{actor.id}>", discord.Color.gold()))
-        except discord.HTTPException:
-            LOGGER.warning("Could not post close notice for ticket %s", channel.id)
         return {"status": "complete", "log_channel_id": log_channel_id,
                 "log_message_id": saved["message"], "transcript_uploaded": True}

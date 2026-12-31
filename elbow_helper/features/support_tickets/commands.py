@@ -274,7 +274,7 @@ class SupportCommandMixin(TicketClosureMixin):
         embed = build_reopened_ticket_embed(
             owner_member, interaction.user, footer=self._controls_title(info.get("source")),
         )
-        await interaction.response.edit_message(embed=embed, view=None)
+        await interaction.response.edit_message(embeds=[*interaction.message.embeds[:-1], embed], view=None)
 
     @app_commands.command(name="close", description="Close this ticket and save the transcript.")
     @app_commands.guilds(discord.Object(id=GUILD_ID))

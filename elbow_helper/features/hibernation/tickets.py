@@ -641,7 +641,7 @@ class HibernationTicketMixin:
         embed = build_reopened_ticket_embed(
             owner_member, interaction.user, footer="Reactivation Ticket Controls",
         )
-        await interaction.response.edit_message(embed=embed, view=None)
+        await interaction.response.edit_message(embeds=[*interaction.message.embeds[:-1], embed], view=None)
 
     def _build_close_ticket_view(self) -> discord.ui.View:
         from .views import CloseTicketView

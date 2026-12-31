@@ -81,12 +81,12 @@ class TicketState:
             return True
         return await self._change(edit)
 
-    async def save_transcript(self, channel_id, log_channel_id, log_message_id):
+    async def save_transcript(self, channel_id, log_channel_id, log_message_id, *, status_id):
         def edit(connection, state):
             info = state.get(str(channel_id))
             if info is None or info.get("_status", "open") != "open":
                 return False
-            saved = {"channel": log_channel_id, "message": log_message_id}
+            saved = {"channel": log_channel_id, "message": log_message_id, "status_id": status_id}
             if "_delete_after_seconds" in info:
                 saved["delete_at"] = ceil(time.time()) + info["_delete_after_seconds"]
             info["_transcript"] = saved
