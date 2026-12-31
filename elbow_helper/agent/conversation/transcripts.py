@@ -116,15 +116,18 @@ class TranscriptArchive(RequestRecordMixin):
                 store_diagnostics(connection, request_message_id, json.loads(encoded))
             self._prune_debug(connection, now)
 
-    def allowance_refusals(self, guild_id, message_ids):
+    def request_metadata(self, guild_id, message_ids):
+        """Discord reply links and limit refusals for already selected messages."""
         placeholders = ",".join("?" for _ in message_ids)
         with self.connect() as connection:
-            rows = connection.execute(f"""SELECT q.message_id FROM requests q
-                JOIN request_diagnostics d ON d.request_message_id=q.message_id
+            rows = connection.execute(f"""SELECT q.message_id, q.replied_to_message_id,
+                    json_extract(d.summary_json, '$.status')='member_limit'
+                FROM requests q
+                LEFT JOIN request_diagnostics d ON d.request_message_id=q.message_id
                 WHERE q.guild_id=? AND q.message_id IN ({placeholders})
-                    AND json_extract(d.summary_json, '$.status')='member_limit'
                 """, (guild_id, *message_ids)).fetchall()
-        return {row[0] for row in rows}
+        return ({message: parent for message, parent, _ in rows if parent is not None},
+                {message for message, _, refused in rows if refused})
 
     def member_usage(self, guild_id, member_id, since, until):
         return self._usage(guild_id, since, until, member_id=member_id)
@@ -243,18 +246,23 @@ class TranscriptArchive(RequestRecordMixin):
 ALLOWANCE_REFUSED = {"agent_request_status": "refused_daily_allowance"}
 
 
-async def allowance_refusals(context, message_ids):
+async def request_metadata(context, message_ids):
     archive = getattr(context, "transcript_archive", None)
     if archive is None:
-        return set()
+        return {}, set()
     identifiers = tuple(dict.fromkeys(identifier for identifier in message_ids if identifier is not None))
     if not identifiers:
-        return set()
+        return {}, set()
     try:
-        return await asyncio.to_thread(archive.allowance_refusals, context.guild.id, identifiers)
+        return await asyncio.to_thread(archive.request_metadata, context.guild.id, identifiers)
     except (OSError, sqlite3.Error):
-        LOGGER.exception("Agent allowance refusals could not be read")
-        return set()
+        LOGGER.exception("Agent request metadata could not be read")
+        return {}, set()
+
+
+async def allowance_refusals(context, message_ids):
+    _, refused = await request_metadata(context, message_ids)
+    return refused
 
 
 async def archive_write(operation, **values):

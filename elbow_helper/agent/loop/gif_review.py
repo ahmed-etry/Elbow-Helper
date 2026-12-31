@@ -35,12 +35,14 @@ _RATING = {
 
 def _conversation(context):
     """Only member questions and delivered replies from authorized turns."""
-    for turn in context.state.authorized_history or ():
+    for index, (turn, target) in enumerate(context.state.replayed_history):
         data = json.loads(turn.text)
         question = turn.record.question if turn.record else data.get("question")
         answer = turn.record.delivered_answer if turn.record else data.get("answer")
         if question or answer:
-            yield {"from": data.get("asker"), "message": question,
+            yield {"turn": f"[{index + 1}]", "from": data.get("asker"),
+                   "member_id": turn.record.member_id if turn.record else data.get("member_id"),
+                   **({"replying_to": target} if target else {}), "message": question,
                    "reply": describe_sent_gifs(answer) if answer else ""}
 
 
@@ -71,6 +73,7 @@ async def review_session(model, context, recipient, choice, candidates, reply_to
         "earlier": list(_conversation(context)), "reply_to": reply_to,
         "asker": context.asker_display_name or context.member.display_name,
         "message": context.state.request_text, "recipient": recipient.display_name,
+        **({"asker_id": context.member.id, "recipient_id": recipient.id} if context.state.replayed_history else {}),
         "recipient_is_asker": recipient.id == context.member.id,
         "requested_gif": choice["gif_requested"], "draft": choice["text"],
         "reactions": choice["reactions"],

@@ -10,7 +10,7 @@ import discord
 from elbow_helper.agent.conversation.own_output import action_outcome
 from elbow_helper.agent.conversation.reply_context import prepare_reply_context, turn_identity
 from elbow_helper.agent.conversation.text import message_text
-from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals
+from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals, request_metadata
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, own_message_text
 from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME
 from elbow_helper.agent.files.images import earlier_images
@@ -86,28 +86,92 @@ def _ended_with_reply(output):
     return isinstance(result, dict) and ("sent" in result or "asked" in result)
 
 
+def _reply_branch(turns, parents, anchor, member_id):
+    """Keep the selected exchange and this member's earlier exchanges, including their ancestors."""
+    if not parents or anchor is None:
+        return turns, ()
+    needed = {anchor}
+    separate = set()
+    found = False
+    # Discord replies always point backwards. Each turn can have several delivered messages.
+    for turn in reversed(turns):
+        record = turn.record
+        if record is None:
+            continue
+        request = record.request_message_id
+        if anchor == request or anchor in record.reply_ids:
+            found = True
+        if request not in parents:
+            continue
+        if record.member_id == member_id or request in needed or needed.intersection(record.reply_ids):
+            needed.add(parents[request])
+        else:
+            separate.add(request)
+    if not found or not separate:
+        return turns, ()
+    branch, comments = [], []
+    for turn in turns:
+        if turn.record and turn.record.request_message_id in separate:
+            comments.append(turn)
+        elif turn.record or json.loads(turn.text).get("proposal_request_id") not in separate:
+            # A Confirm card's outcome travels with the request that proposed it.
+            branch.append(turn)
+    return branch, comments
+
+
+def _other_comments(state, comments, parents, labels, refused):
+    """Keep other members' words as quotes, without continuing the bot's exchanges with them."""
+    rows = []
+    for turn in comments:
+        record = turn.record
+        request = record.request_message_id
+        state.source_channels.update(turn.source_channels)
+        state.required_access.update(turn.required_access)
+        target = labels.get(parents[request])
+        rows.append({"from": json.loads(turn.text).get("asker"), "member_id": record.member_id,
+                     "request_message_id": request, **({"replying_to": target} if target else {}),
+                     "message": record.question, **(ALLOWANCE_REFUSED if request in refused else {})})
+        labels[request] = f"message {request}"
+        for reply_id in record.reply_ids:
+            labels[reply_id] = f"your reply to message {request}"
+    return ("Separate replies by other members, quoted for context only. "
+            "Use read_conversation_history for the full exchanges.\n" + _json(rows))
+
+
 async def prior_messages(context, referenced):
     await require_evidence_access(context)
     state = context.state
     authorized = state.authorized_history or ()
-    pictures = await earlier_images(context, authorized)
+    parents, refused = await request_metadata(context, (turn_identity(turn)[0] for turn in authorized))
+    reference = getattr(context.source_message, "reference", None)
+    anchor = getattr(reference, "message_id", None)
+    if getattr(reference, "channel_id", None) not in (None, context.source_message.channel.id):
+        anchor = None
+    branch, comments = _reply_branch(authorized, parents, anchor, context.member.id)
+    pictures = await earlier_images(context, branch)
     # What came of each request's Confirm card, to go with the call that proposed it.
     outcomes = {}
     resolved_outcomes = set()
-    for turn in authorized:
+    for turn in branch:
         data = json.loads(turn.text) if turn.record is None else {}
         if (outcome := action_outcome(data)) is not None and type(data.get("proposal_request_id")) is int:
             outcomes.setdefault(data["proposal_request_id"], []).append(outcome)
-    refused = await allowance_refusals(context, (turn_identity(turn)[0] for turn in authorized))
     prior = []
     history_labels = {}
-    for index, turn in enumerate(authorized):
+    state.replayed_history.clear()
+    own_turns = []
+    other_speakers = False
+    for index, turn in enumerate(branch):
         record = turn.record
         data = json.loads(turn.text)
         request_id, reply_ids = turn_identity(turn)
-        # Stable across branches, even if the same member got the same answer twice.
+        # Match the exact message even if the same member got the same answer twice.
         label = f"[{index + 1}]"
-        history_labels[request_id] = label
+        # A reply can point back past another member's exchange. Link only visible messages.
+        target = history_labels.get(parents.get(request_id))
+        state.replayed_history.append((turn, target))
+        if request_id is not None:
+            history_labels[request_id] = label
         for part, reply_id in enumerate(reply_ids, 1):
             position = f"part {part} of " if len(reply_ids) > 1 else ""
             history_labels[reply_id] = f"{position}your answer to {label}"
@@ -122,8 +186,13 @@ async def prior_messages(context, referenced):
         images = pictures.get(index, ())
         if question or images:
             member_id = record.member_id if record else data.get("member_id")
+            if member_id == context.member.id:
+                own_turns.append(label)
+            elif member_id is not None:
+                other_speakers = True
             asker_line = question_with_asker(question or "", data.get("asker"), member_id)
-            message = {"role": "user", "content": f"{label} {asker_line}"}
+            link = f" (replying to {target})" if target else ""
+            message = {"role": "user", "content": f"{label}{link} {asker_line}"}
             if request_id in refused:
                 message["content"] = _json(ALLOWANCE_REFUSED) + "\n" + message["content"]
             if images:
@@ -223,6 +292,11 @@ async def prior_messages(context, referenced):
         prior.append({"role": "user", "content": (
             f"Earlier message in this reply chain, from {label}{status}: {row['content']}"
         )})
+    if other_speakers or comments:
+        speaker = f"Earlier messages from the current speaker in this history: {', '.join(own_turns) or 'none'}."
+        reply_to = "\n".join(filter(None, (speaker, reply_to)))
+    if comments:
+        prior.append({"role": "user", "content": _other_comments(state, comments, parents, history_labels, refused)})
     return context, prior, reply_to
 
 

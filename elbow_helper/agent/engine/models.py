@@ -176,6 +176,7 @@ class AgentTurnState:
     attachments: list[AgentAttachment] = field(default_factory=list)
     history_status: dict[str, int | bool] = field(default_factory=dict)
     authorized_history: tuple[ConversationTurn, ...] | None = None
+    replayed_history: list[tuple[ConversationTurn, str | None]] = field(default_factory=list)
     authorized_checkpoint: ConversationCheckpoint | None = None
     working: WorkingState = field(default_factory=WorkingState)
     authorized_instructions: tuple[TaskInstruction, ...] = ()
