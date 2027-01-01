@@ -1,28 +1,63 @@
-"""Chart rendering for monthly clan war summaries."""
+"""Monthly clan war charts, using the same game lettering as the CWL boards."""
 
 from __future__ import annotations
 
-import io
-from typing import Optional
+from io import BytesIO
+from pathlib import Path
 
 import discord
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+from elbow_helper.features.cwl.artwork import Lettering, rgba
 
 from .config import WAR_CHART_FILENAME
 
 
-try:
-    import matplotlib
+_SIZE = (1600, 830)
+_GOLD = (255, 222, 60)
+_WHITE = (255, 255, 255)
+_SOFT = (222, 205, 194)
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import FancyBboxPatch, Rectangle
 
-    MATPLOTLIB_AVAILABLE = True
-except (ImportError, ModuleNotFoundError, OSError, RuntimeError):
-    MATPLOTLIB_AVAILABLE = False
-    plt = None
-    FancyBboxPatch = None
-    Rectangle = None
+def _badge(image: Image.Image, data: bytes | None) -> int:
+    """Place the clan badge and return the left edge of the title."""
+    left = 56
+    if not data:
+        return left
+    try:
+        icon = rgba(BytesIO(data))
+    except OSError:
+        return left
+    bounds = icon.getbbox()
+    if not bounds:
+        return left
+    icon = ImageOps.contain(icon.crop(bounds), (172, 172), Image.Resampling.LANCZOS)
+    top = 112 - icon.height // 2
+    shadow = Image.new("RGBA", (icon.width + 40, icon.height + 40))
+    shadow.paste((0, 0, 0, 150), (20, 20, icon.width + 20, icon.height + 20), icon.getchannel("A"))
+    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(6)), (left - 17, top - 13))
+    image.alpha_composite(icon, (left, top))
+    return left + icon.width + 32
+
+
+def _ring(image: Image.Image, outcomes, total: int, center: tuple[int, int]) -> None:
+    """Draw the results in legend order, clockwise from twelve o'clock."""
+    if not total:
+        return
+    radius = 235
+    # Draw at double resolution so the edges stay smooth in the Discord preview.
+    ring = Image.new("RGBA", (radius * 4 + 8,) * 2)
+    draw = ImageDraw.Draw(ring)
+    position = -90.0
+    for _, count, color in outcomes:
+        if not count:
+            continue
+        end = position + 360 * count / total
+        gap = 1.25 if count < total else 0
+        draw.arc((4, 4, ring.width - 4, ring.height - 4), position + gap, end - gap, fill=color, width=146)
+        position = end
+    ring = ring.resize((ring.width // 2, ring.height // 2), Image.Resampling.LANCZOS)
+    image.alpha_composite(ring, (center[0] - ring.width // 2, center[1] - ring.height // 2))
 
 
 def build_war_summary_chart(
@@ -31,92 +66,43 @@ def build_war_summary_chart(
     wins: int,
     losses: int,
     ties: int,
-) -> Optional[discord.File]:
-    """Render the monthly war summary chart when matplotlib is available."""
-    if not MATPLOTLIB_AVAILABLE or plt is None:
-        return None
+    *,
+    art: Path,
+    badge: bytes | None = None,
+) -> discord.File:
+    """Show every war in the ring and only decided wars in the win rate."""
+    outcomes = (("Wins", wins, "#78ce3e"), ("Ties", ties, "#ffb62e"), ("Losses", losses, "#f35348"))
+    total = wins + ties + losses
+    decided = wins + losses
+    rate = wins / decided * 100 if decided else 0.0
+    win_rate = f"{rate:.1f}".removesuffix(".0") + "%"
 
-    labels = ["Wins", "Ties", "Losses"]
-    values = [wins, ties, losses]
-    colors = ["#3ba55c", "#faa81a", "#ed4245"]
-    total = wins + losses + ties
-    win_rate_denominator = wins + losses
-    win_rate = (wins / win_rate_denominator * 100) if win_rate_denominator else 0.0
-
-    fig, ax = plt.subplots(figsize=(7.2, 4.05), dpi=160)
-    fig.patch.set_facecolor("#ffffff")
-    ax.set_facecolor("none")
-    ax.set_zorder(2)
-    ax.patch.set_alpha(0)
-
-    shadow = FancyBboxPatch(
-        (0.05, 0.05),
-        0.9,
-        0.88,
-        boxstyle="round,pad=0.02,rounding_size=0.03",
-        transform=fig.transFigure,
-        facecolor="#d9d9d9",
-        edgecolor="none",
-        alpha=0.35,
-        zorder=0,
+    image = Image.composite(
+        Image.new("RGBA", _SIZE, (30, 22, 20)), Image.new("RGBA", _SIZE, (50, 37, 32)),
+        Image.linear_gradient("L").resize(_SIZE),
     )
-    card = FancyBboxPatch(
-        (0.04, 0.06),
-        0.9,
-        0.88,
-        boxstyle="round,pad=0.02,rounding_size=0.03",
-        transform=fig.transFigure,
-        facecolor="#ffffff",
-        edgecolor="#e5e5e5",
-        linewidth=1.0,
-        zorder=1,
-    )
-    fig.add_artist(shadow)
-    fig.add_artist(card)
+    text = Lettering(image, art, {})
+    draw = ImageDraw.Draw(image)
+    left = _badge(image, badge)
+    text.draw((left, 81), clan_name, 59, _GOLD)
+    text.draw((left, 157), month_label, 39, _SOFT)
+    text.draw((1540, 81), win_rate, 64, _WHITE, anchor="r")
+    text.draw((1540, 157), "Win rate", 38, _SOFT, anchor="r")
+    draw.line((60, 225, 1540, 225), fill="#5a4438", width=3)
 
-    header = Rectangle(
-        (0.04, 0.83),
-        0.9,
-        0.1,
-        transform=fig.transFigure,
-        facecolor="#f5f5f5",
-        edgecolor="none",
-        zorder=4,
-    )
-    fig.add_artist(header)
-    fig.text(0.5, 0.885, f"{clan_name} - {month_label}", ha="center", va="center", color="#222222", fontsize=11, zorder=5)
-    fig.text(0.9, 0.885, f"Total {total}", ha="right", va="center", color="#333333", fontsize=9, zorder=5)
-    fig.text(0.9, 0.85, f"Win rate {win_rate:.1f}%", ha="right", va="center", color="#666666", fontsize=9, zorder=5)
+    center = (377, 519)
+    _ring(image, outcomes, total, center)
+    text.draw((center[0], center[1] - 32), str(total), 107, _WHITE, anchor="m")
+    text.draw((center[0], center[1] + 75), "War" if total == 1 else "Wars", 43, _SOFT, anchor="m")
+    for index, (label, count, color) in enumerate(outcomes):
+        y = center[1] + (index - 1) * 150
+        if index:
+            draw.line((778, y - 75, 1470, y - 75), fill="#4c3b33", width=3)
+        draw.rounded_rectangle((778, y - 23, 824, y + 23), radius=10, fill=color)
+        text.draw((863, y), label, 53, _WHITE)
+        text.draw((1470, y), str(count), 68, _WHITE, anchor="r")
 
-    ax.set_position([0.12, 0.18, 0.76, 0.64])
-
-    bar_positions = [0.0, 1.4, 2.8]
-    bars = ax.bar(bar_positions, values, width=0.55, color=colors)
-    ax.set_xticks(bar_positions, labels)
-    ax.tick_params(axis="x", colors="#222222", labelsize=9)
-    ax.tick_params(axis="y", colors="#222222", labelsize=9)
-    ax.grid(axis="y", color="#e0e0e0", linewidth=0.7, alpha=0.9)
-    ax.set_axisbelow(True)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-
-    max_value = max(values) if max(values) > 0 else 1
-    ax.set_ylim(0, max_value * 1.35)
-    ax.set_yticks(list(range(0, int(max_value) + 1)))
-
-    for bar, value in zip(bars, values):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + (max_value * 0.05),
-            str(value),
-            ha="center",
-            va="bottom",
-            color="#222222",
-            fontsize=9,
-        )
-
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", facecolor=fig.get_facecolor())
-    plt.close(fig)
+    buffer = BytesIO()
+    image.convert("RGB").save(buffer, format="PNG")
     buffer.seek(0)
     return discord.File(buffer, filename=WAR_CHART_FILENAME)

@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
 
+import aiohttp
 import discord
 from discord.ext import tasks
 
@@ -92,9 +93,14 @@ class ClanReportingWarMixin:
             embed = _new_summary_embed()
             embed.description = "No wars recorded for this month."
         else:
-            chart_file = build_war_summary_chart(clan_label, month_label, wins, losses, ties)
-            if not chart_file:
-                LOGGER.warning("Skipping monthly war summary for %s because chart rendering is unavailable", clan_code)
+            badge = await self._war_summary_badge(clan_tag)
+            try:
+                chart_file = await asyncio.to_thread(
+                    build_war_summary_chart, clan_label, month_label, wins, losses, ties,
+                    art=self.bot.paths.data_root / "appearance" / "cwl", badge=badge,
+                )
+            except OSError:
+                LOGGER.exception("Could not render monthly war summary for %s", clan_code)
                 return False
 
         old_message_id = summaries.get(clan_code)
@@ -120,10 +126,22 @@ class ClanReportingWarMixin:
                     LOGGER.debug("Failed to delete previous summary for %s: %s", clan_code, exc)
         return log_available
 
+    async def _war_summary_badge(self, clan_tag: str) -> bytes | None:
+        """A missing badge shouldn't hold up the month's results."""
+        try:
+            appearances = await self.bot.cwl_reads.clan_appearances((clan_tag,))
+            _, url = appearances[clan_tag]
+            if url:
+                async with asyncio.timeout(5):
+                    return await self.bot.http.get_from_cdn(url)
+        except (sqlite3.Error, OSError, discord.HTTPException, aiohttp.ClientError) as exc:
+            LOGGER.warning("Could not load the war summary badge for %s: %s", clan_tag, exc)
+        return None
+
     async def _month_war_counts(
         self, clan_tag: str, month_start: datetime
     ) -> tuple[str, tuple[int, int, int]]:
-        """Regular log results and individual CWL rounds ended in the calendar month.
+        """Regular wars that ended in the calendar month.
 
         The status is "available", "unavailable" (no log to count; the notice
         stays pending) or "waiting" (nothing to post yet, try again later).
@@ -138,8 +156,7 @@ class ClanReportingWarMixin:
             return "waiting", (0, 0, 0)
         if recorded["status"] != "available":
             return "unavailable", (0, 0, 0)
-        league = recorded["coverage"]["league_rounds"]
-        if recorded["unknown_result"] or league.get("missing_wars") or league.get("pending_rounds"):
+        if recorded["unknown_result"]:
             return "waiting", (0, 0, 0)
         if not recorded["coverage"]["read_after_month"]:
             # A log read before the month ended may lack its last wars.
