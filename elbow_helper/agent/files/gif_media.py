@@ -7,7 +7,11 @@ import re
 import time
 from urllib.parse import urlsplit
 
+import aiohttp
 import discord
+from PIL import Image
+
+from elbow_helper.infrastructure.gifs.images import is_animated
 
 PROVIDERS = ("klipy.com", "giphy.com", "tenor.com")
 URLS = re.compile(r"https://[^\s<>\"'\\]+")
@@ -63,7 +67,7 @@ async def download(context, url):
         return None
     try:
         data = await context.bot.http.get_from_cdn(url)
-    except (discord.HTTPException, OSError, TimeoutError):
+    except (discord.HTTPException, aiohttp.ClientError, OSError, TimeoutError):
         return None
     return data if isinstance(data, bytes) and 0 < len(data) <= MAX_MEDIA_BYTES else None
 
@@ -102,12 +106,12 @@ async def gif_media(context, source, wait_until):
     result = []
     for selected_links, selected_embeds in groups[:4]:
         data = await resolve_media(context, selected_links, selected_embeds)
-        if data is not None:
-            result.append(data)
+        result.append((selected_links[0] if selected_links else None, data))
     return tuple(result)
 
 
-async def resolve_media(context, links, embeds):
+async def _media_candidates(context, links, embeds):
+    """Use direct animation URLs first, then the provider's own media tags and stills."""
     direct, stills = [], []
     for embed in embeds:
         for name in ("video", "image", "thumbnail"):
@@ -116,30 +120,43 @@ async def resolve_media(context, links, embeds):
                 url = getattr(part, field, None)
                 if not url:
                     continue
-                if urlsplit(url).path.lower().endswith(".gif"):
+                if urlsplit(url).path.lower().endswith((".gif", ".webp")):
                     direct.append(url)
                 elif name != "video":
                     stills.append(url)
-    for url in dict.fromkeys([*direct, *links]):
+    seen = set()
+    for url in [*direct, *links, *stills]:
+        if url in seen:
+            continue
+        seen.add(url)
         data = await download(context, url)
         if not data:
             continue
-        if data.startswith((b"GIF87a", b"GIF89a")):
-            return data
-        if url in direct:
+        if url not in links or data.startswith((b"GIF87a", b"GIF89a", b"RIFF", b"\x89PNG", b"\xff\xd8\xff")):
+            yield data
             continue
         page = unescape(data.decode("utf-8", errors="replace").replace("\\/", "/"))
         tags = MediaTags()
         tags.feed(page)
-        candidates = [*tags.urls, *URLS.findall(page)]
-        candidates = [candidate for candidate in dict.fromkeys(candidates)
-                      if provider_url(candidate) and urlsplit(candidate).path.endswith(".gif")]
-        for candidate in candidates[:6]:
-            animation = await download(context, candidate)
-            if animation and animation.startswith((b"GIF87a", b"GIF89a")):
-                return animation
-    for url in dict.fromkeys(stills):
-        data = await download(context, url)
-        if data:
+        # Other GIFs in the page can be recommendations for entirely different clips.
+        for candidate in tags.urls[:6]:
+            if (candidate not in seen and provider_url(candidate)
+                    and urlsplit(candidate).path.lower().endswith((".gif", ".webp"))):
+                seen.add(candidate)
+                if media := await download(context, candidate):
+                    yield media
+
+
+async def resolve_media(context, links, embeds):
+    """Discord's thumbnail can itself be the complete animation."""
+    still = None
+    async for data in _media_candidates(context, links, embeds):
+        try:
+            animated = await asyncio.to_thread(is_animated, data)
+        except (OSError, EOFError, ValueError, SyntaxError, Image.DecompressionBombError):
+            continue
+        if animated:
             return data
-    return None
+        if still is None:
+            still = data
+    return still

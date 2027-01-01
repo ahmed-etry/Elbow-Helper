@@ -10,10 +10,10 @@ import discord
 
 from elbow_helper.infrastructure.ai.agent import AgentImage
 from elbow_helper.infrastructure.gifs.images import animation_sheet
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 from elbow_helper.agent.safety.access import accessible_message_channel, can_access_message_channel
 
-from .gif_media import gif_embed, gif_links, gif_media
+from .gif_media import gif_embed, gif_media
 
 MIME_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 EXTENSIONS = {
@@ -182,8 +182,8 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
 
     Each download that failed is added to misses, when given.
     """
-    async for source, label_source in pairs:
-        label_source = _source_label(context, source, label_source, earlier=earlier)
+    async for source, location in pairs:
+        label_source = _source_label(context, source, location, earlier=earlier)
         for attachment in getattr(source, "attachments", ()):
             mime = str(getattr(attachment, "content_type", "") or "").split(";")[0].lower()
             if not mime:
@@ -204,6 +204,9 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
                 if image is not None:
                     result.append(image)
                     _remember_source(context, source, earlier)
+                else:
+                    _miss(misses)
+                    _source_status(context, "An attached image could not be viewed.")
             if len(result) == limit:
                 return tuple(result)
         for sticker in getattr(source, "stickers", ()):
@@ -221,10 +224,7 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
                     _miss(misses)
                     data = None
                 if isinstance(data, bytes) and 0 < len(data) <= MAX_IMAGE_BYTES:
-                    image = await model_image(
-                        data, mime, label, source.id, len(result) + 1,
-                        animated=sticker.format == discord.StickerFormatType.apng,
-                    )
+                    image = await model_image(data, mime, label, source.id, len(result) + 1, sticker=True)
             _remember_source(context, source, earlier)
             if image is None:
                 _source_status(context, f"Sticker image could not be viewed: {label} (message {source.id}).")
@@ -232,18 +232,16 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
                 result.append(image)
             if len(result) == limit:
                 return tuple(result)
-        gif_pictures = await gif_media(context, source, wait_until)
-        # GIF links or GIF embeds that produced no picture: a failed download, read again on the next question.
-        if not gif_pictures and (gif_links(source) or any(
-            gif_embed(embed) for embed in getattr(source, "embeds", ())
-        )):
-            _miss(misses)
-        for data in gif_pictures:
-            image = await model_image(data, "image/jpeg", label_source, source.id, len(result) + 1,
-                                      gif_source=True)
-            if image is not None:
-                result.append(image)
-                _remember_source(context, source, earlier)
+        for link, data in await gif_media(context, source, wait_until):
+            label = _source_label(context, source, location, earlier=earlier, gif_url=link)
+            image = await model_image(data, "image/jpeg", label, source.id, len(result) + 1,
+                                      gif_source=True, source_url=link) if data else None
+            if image is None:
+                _miss(misses)
+                _source_status(context, f"GIF could not be viewed (message {source.id}).")
+                continue
+            result.append(image)
+            _remember_source(context, source, earlier)
             if len(result) == limit:
                 return tuple(result)
         for embed in getattr(source, "embeds", ()):
@@ -274,7 +272,7 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
     return tuple(result)
 
 
-def _source_label(context, source, label, *, earlier=False):
+def _source_label(context, source, label, *, earlier=False, gif_url=None):
     """Keep visual speakers and reply targets attached to their own media."""
     bot_id = getattr(getattr(getattr(context, "bot", None), "user", None), "id", None)
 
@@ -286,7 +284,7 @@ def _source_label(context, source, label, *, earlier=False):
     details = {}
     if getattr(source, "author", None) is not None:
         details["sender"] = author_identity(source.author)
-    if getattr(source, "content", ""):
+    if getattr(source, "content", "") and source.content.strip() != gif_url:
         details["message_text"] = source.content
     if earlier and getattr(source, "created_at", None) is not None:
         details["posted_at"] = source.created_at.isoformat()
@@ -307,20 +305,32 @@ def _source_label(context, source, label, *, earlier=False):
     return label + ("; " + json.dumps(details, ensure_ascii=False) if details else "")
 
 
-async def model_image(data, mime, label_source, message_id, number, *, gif_source=False, animated=False):
-    mime = _image_mime(data, mime)
+def message_with_images(text, images):
+    """A GIF sent on its own speaks for the member. Keep the link if it didn't load."""
+    if text and any(image.source_url == text.strip() for image in images):
+        return "[GIF reaction]"
+    return text
+
+
+async def model_image(data, mime, label_source, message_id, number, *, gif_source=False, source_url=None,
+                      sticker=False):
+    mime = _image_mime(data, None if gif_source else mime)
+    if mime is None:
+        return None
     label = f"Image {number}, from {label_source} (message {message_id})"
     if gif_source:
         label = f"Still of one GIF {number}, from {label_source} (message {message_id})"
-    if mime == "image/gif" or animated:
+    if mime in ("image/gif", "image/webp", "image/png"):
         try:
-            data = await asyncio.to_thread(animation_sheet, data)
-        except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+            sheet = await asyncio.to_thread(animation_sheet, data)
+        except (OSError, EOFError, ValueError, SyntaxError, Image.DecompressionBombError):
             return None
-        mime = "image/png"
-        kind = "sticker" if animated else "GIF"
-        label = f"Frames of one {kind} {number}, from {label_source} (message {message_id})"
-    return AgentImage(mime, data, label)
+        if sheet is not None:
+            data, mime = sheet, "image/jpeg"
+            kind = "sticker" if sticker else "GIF"
+            label = (f"Frames of one {kind} {number} in playback order, left to right then down through "
+                     f"the ending, from {label_source} (message {message_id})")
+    return AgentImage(mime, data, label, source_url)
 
 
 def _image_mime(data, fallback):

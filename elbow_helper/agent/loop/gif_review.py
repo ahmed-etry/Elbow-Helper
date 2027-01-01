@@ -5,6 +5,7 @@ import json
 
 from elbow_helper.infrastructure.ai.agent import AgentImage, AgentToolDefinition
 from ..discord_actions.gif_library import ITEM_BY_ID, describe_sent_gifs, preview
+from ..files.images import message_with_images
 from ..plan.checker import valid_arguments
 
 
@@ -72,7 +73,7 @@ async def review_session(model, context, recipient, choice, candidates, reply_to
     exchange = {
         "earlier": list(_conversation(context)), "reply_to": reply_to,
         "asker": context.asker_display_name or context.member.display_name,
-        "message": context.state.request_text, "recipient": recipient.display_name,
+        "message": message_with_images(context.state.request_text, images), "recipient": recipient.display_name,
         **({"asker_id": context.member.id, "recipient_id": recipient.id} if context.state.replayed_history else {}),
         "recipient_is_asker": recipient.id == context.member.id,
         "requested_gif": choice["gif_requested"], "draft": choice["text"],

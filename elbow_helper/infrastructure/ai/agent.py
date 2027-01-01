@@ -15,6 +15,7 @@ class AgentImage:
     mime_type: str
     data: bytes
     label: str
+    source_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

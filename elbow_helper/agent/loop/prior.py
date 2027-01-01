@@ -13,7 +13,7 @@ from elbow_helper.agent.conversation.text import message_text
 from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals, request_metadata
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, own_message_text
 from elbow_helper.agent.engine.social_reply import SOCIAL_REPLY_NAME
-from elbow_helper.agent.files.images import earlier_images
+from elbow_helper.agent.files.images import earlier_images, message_with_images
 from elbow_helper.agent.safety.access import accessible_message_channel, has_lookup_access, require_evidence_access
 
 
@@ -190,7 +190,7 @@ async def prior_messages(context, referenced):
                 own_turns.append(label)
             elif member_id is not None:
                 other_speakers = True
-            asker_line = question_with_asker(question or "", data.get("asker"), member_id)
+            asker_line = question_with_asker(message_with_images(question or "", images), data.get("asker"), member_id)
             link = f" (replying to {target})" if target else ""
             message = {"role": "user", "content": f"{label}{link} {asker_line}"}
             if request_id in refused:

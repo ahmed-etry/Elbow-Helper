@@ -40,7 +40,7 @@ from elbow_helper.agent.engine.tool_call import (
 from elbow_helper.agent.engine.usage import RequestUsage
 from .lookup_access import disclosure_issue
 from .names import PERMISSIONS
-from elbow_helper.agent.files.images import request_images
+from elbow_helper.agent.files.images import message_with_images, request_images
 from elbow_helper.agent.files.attachment_tools import list_supported_attachments
 from elbow_helper.agent.knowledge.answers import private_answer_pass, private_check_available
 from elbow_helper.agent.knowledge.store import format_note_section, select_visible_notes
@@ -624,7 +624,8 @@ class LoopRun:
     async def _question_message(self, context, question, reply_to, standing_scope):
         combo = COMBO_AVAILABLE if context.state.reaction_combo_due else ""
         question = question_with_asker(
-            question, context.asker_display_name or context.member.display_name, context.member.id)
+            message_with_images(question, self.images),
+            context.asker_display_name or context.member.display_name, context.member.id)
         return (f"{await _question_context(context)}\n"
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
