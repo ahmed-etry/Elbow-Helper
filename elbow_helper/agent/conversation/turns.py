@@ -9,6 +9,7 @@ from dataclasses import replace
 
 from .state import ConversationRecord, ConversationTurn
 from .instructions import WorkingState
+from .reply_context import saved_reply
 from elbow_helper.agent.engine.models import AgentRequestContext, AgentTurnState
 from ..actions.targets import target_links
 from ..actions.codec import outcome_reason, outcome_result
@@ -130,7 +131,8 @@ class AgentTurnMixin:
             visible_previews = tuple(action.preview for action in context.state.proposed_changes
                                      if not action.details_hidden)
             entity_ids = set(context.state.resolved_members)
-            replied_author = context.state.reply_context.get('author', {}).get('member_id')
+            reply = context.state.reply_context
+            replied_author = reply.get('author', {}).get('member_id')
             if type(replied_author) is int and replied_author != getattr(getattr(context.guild, 'me', None), 'id', None):
                 entity_ids.add(replied_author)
             resolved_entities = []
@@ -146,6 +148,7 @@ class AgentTurnMixin:
                     "local_context": local_context[:12_000],
                     "report_ids": list(context.state.reports),
                     "resolved_entities": resolved_entities,
+                    **saved_reply(reply),
                     **({"media_sources": context.state.media_sources} if context.state.media_sources else {}),
                     **({"reactions": list(reactions)} if reactions else {}),
                     **({"files_sent": [{"name": name, "google_sheet": sheet} for name, sheet in files_sent]}

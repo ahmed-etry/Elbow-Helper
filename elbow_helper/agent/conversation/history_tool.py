@@ -48,11 +48,11 @@ def history_tools() -> tuple[RegisteredAgentTool, ...]:
 
 def _document(turn: ConversationTurn) -> str:
     record = turn.record
+    try:
+        data = json.loads(turn.text)
+    except ValueError:
+        data = {}
     if record is None:
-        try:
-            data = json.loads(turn.text)
-        except ValueError:
-            return turn.text
         if (action := action_outcome(data)) is not None:
             return json.dumps(action, ensure_ascii=False)
         if isinstance(data, dict) and isinstance(data.get("answer"), str):
@@ -61,6 +61,7 @@ def _document(turn: ConversationTurn) -> str:
     # Undelivered generated text is not conversation evidence.
     document = json.dumps({
         "question": record.question,
+        **({"reply_to": data["reply_to"]} if isinstance(data, dict) and data.get("reply_to") else {}),
         "answer": describe_sent_gifs(record.delivered_answer),
         **({"reactions_added": list(record.reactions)} if record.reactions else {}),
         **({"files_sent": [{"filename": name, "google_sheet": sheet} for name, sheet in record.files_sent]}

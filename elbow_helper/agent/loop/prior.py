@@ -8,7 +8,7 @@ import re
 import discord
 
 from elbow_helper.agent.conversation.own_output import action_outcome
-from elbow_helper.agent.conversation.reply_context import prepare_reply_context, turn_identity
+from elbow_helper.agent.conversation.reply_context import prepare_reply_context, reply_excerpt, turn_identity
 from elbow_helper.agent.conversation.text import message_text
 from elbow_helper.agent.conversation.transcripts import ALLOWANCE_REFUSED, allowance_refusals, request_metadata
 from elbow_helper.agent.discord_actions.gif_library import describe_sent_gifs, own_message_text
@@ -42,7 +42,7 @@ def _retained_reply(anchor, history_labels):
     text = anchor.get("content")
     if not text:
         return target
-    quote = _json(text[:100] + ("…" if len(text) > 100 else ""))
+    quote = _json(reply_excerpt(text))
     return f"{target}: {quote}"
 
 
@@ -119,6 +119,40 @@ def _reply_branch(turns, parents, anchor, member_id):
     return branch, comments
 
 
+def _quoted_message(identifier, name, member_id, text):
+    label = f"message {identifier} from {_member_label(name, member_id)}"
+    return f"{label}: {_json(reply_excerpt(text))}" if text else label
+
+
+def _reply_links(context, turns, parents, known):
+    """Keep the original Discord author even when the parent was never a bot conversation turn."""
+    channel_id = context.source_message.channel.id
+    labels = {}
+    for turn in turns:
+        if channel_id not in turn.source_channels:
+            continue
+        reply = json.loads(turn.text).get("reply_to")
+        if not reply or reply["channel_id"] != channel_id:
+            continue
+        request, _ = turn_identity(turn)
+        parent = reply["message_id"]
+        if request is None or parents.get(request, parent) != parent:
+            continue
+        parents[request] = parent
+        if parent in known:
+            continue
+        author = reply["author"]
+        labels[parent] = _quoted_message(parent, author["display_name"], author["member_id"], reply.get("quote"))
+
+    # Older turns kept just the parent ID. Match it to a visible message, never to a nearby speaker.
+    missing = set(parents.values()) - known - labels.keys()
+    for row in context.state.local_messages:
+        if row["message_id"] in missing:
+            labels[row["message_id"]] = _quoted_message(
+                row["message_id"], row["author"], row["author_id"], row.get("content"))
+    return labels
+
+
 def _other_comments(state, comments, parents, labels, refused):
     """Keep other members' words as quotes, without continuing the bot's exchanges with them."""
     rows = []
@@ -143,6 +177,11 @@ async def prior_messages(context, referenced):
     state = context.state
     authorized = state.authorized_history or ()
     parents, refused = await request_metadata(context, (turn_identity(turn)[0] for turn in authorized))
+    known = set()
+    for turn in context.history:
+        request_id, reply_ids = turn_identity(turn)
+        known.update((request_id, *reply_ids))
+    history_labels = _reply_links(context, authorized, parents, known)
     reference = getattr(context.source_message, "reference", None)
     anchor = getattr(reference, "message_id", None)
     if getattr(reference, "channel_id", None) not in (None, context.source_message.channel.id):
@@ -157,7 +196,6 @@ async def prior_messages(context, referenced):
         if (outcome := action_outcome(data)) is not None and type(data.get("proposal_request_id")) is int:
             outcomes.setdefault(data["proposal_request_id"], []).append(outcome)
     prior = []
-    history_labels = {}
     state.replayed_history.clear()
     own_turns = []
     other_speakers = False
@@ -248,10 +286,6 @@ async def prior_messages(context, referenced):
         state.source_channels.update(turn.source_channels)
         state.required_access.update(turn.required_access)
 
-    known = set()
-    for turn in context.history:
-        request_id, reply_ids = turn_identity(turn)
-        known.update((request_id, *reply_ids))
     if referenced is not None and referenced.id in known and referenced.id not in history_labels:
         context = replace(context, attachment_sources=tuple(
             message for message in context.attachment_sources if message.id != referenced.id))

@@ -48,6 +48,20 @@ def turn_identity(turn):
     return None, ()
 
 
+def reply_excerpt(text):
+    return text[:100] + ("…" if len(text) > 100 else "")
+
+
+def saved_reply(reply):
+    """Keep the direct Discord reference with its request, separately from any other members mentioned."""
+    if reply.get("status") != "resolved":
+        return {}
+    link = {key: reply[key] for key in ("channel_id", "message_id", "author")}
+    if "conversation" not in reply and reply.get("content"):
+        link["quote"] = reply_excerpt(reply["content"])
+    return {"reply_to": link}
+
+
 def _reply_text(message):
     """Keep complete content and embed text together as one untrusted body."""
     return message_text(SimpleNamespace(
