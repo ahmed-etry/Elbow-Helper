@@ -407,6 +407,10 @@ class AgentCog(AgentTurnMixin, ConversationContextMixin, AgentDeliveryMixin, com
             remaining = remaining.replace(mention, '')
         if not remaining.strip():
             from .files.gif_media import has_image_content
+            from .files.media import media_kind
+            if any(media_kind(item.filename, getattr(item, "content_type", None))
+                   for item in getattr(message, "attachments", ())):
+                return "Respond to the attached media."
             if has_image_content(message):
                 return "Respond to the image, sticker or GIF in this message."
             identity = agent_identity(self.bot, getattr(message, "guild", None))

@@ -62,6 +62,9 @@ def merge_reads(state, reads):
     baseline = deepcopy(audit)
     for read in reads:
         state.source_channels.update(read.source_channels)
+        for key in read.media_sources:
+            if key not in state.media_sources:
+                state.media_sources.append(key)
         state.source_access.update(read.source_access)
         state.required_access.update(read.required_access)
         state.help_requester_access.update(read.help_requester_access)

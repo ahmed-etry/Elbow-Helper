@@ -146,6 +146,7 @@ class AgentTurnMixin:
                     "local_context": local_context[:12_000],
                     "report_ids": list(context.state.reports),
                     "resolved_entities": resolved_entities,
+                    **({"media_sources": context.state.media_sources} if context.state.media_sources else {}),
                     **({"reactions": list(reactions)} if reactions else {}),
                     **({"files_sent": [{"name": name, "google_sheet": sheet} for name, sheet in files_sent]}
                        if files_sent else {}),

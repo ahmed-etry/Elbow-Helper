@@ -12,6 +12,7 @@ import discord
 from PIL import Image
 
 from elbow_helper.infrastructure.gifs.images import is_animated
+from elbow_helper.infrastructure.media import decode_media
 
 PROVIDERS = ("klipy.com", "giphy.com", "tenor.com")
 URLS = re.compile(r"https://[^\s<>\"'\\]+")
@@ -54,7 +55,7 @@ class MediaTags(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
-        if tag == "meta" and values.get("property") in ("og:image", "og:video", "og:video:url"):
+        if tag == "meta" and values.get("property") in ("og:image", "og:video", "og:video:url", "og:video:secure_url"):
             self.urls.append(values.get("content", ""))
 
 
@@ -105,14 +106,14 @@ async def gif_media(context, source, wait_until):
     groups.extend(([], [embed]) for embed in embeds if id(embed) not in used)
     result = []
     for selected_links, selected_embeds in groups[:4]:
-        data = await resolve_media(context, selected_links, selected_embeds)
-        result.append((selected_links[0] if selected_links else None, data))
+        data, sampled = await resolve_media(context, selected_links, selected_embeds)
+        result.append((selected_links[0] if selected_links else None, data, sampled))
     return tuple(result)
 
 
 async def _media_candidates(context, links, embeds):
     """Use direct animation URLs first, then the provider's own media tags and stills."""
-    direct, stills = [], []
+    direct, videos, stills = [], [], []
     for embed in embeds:
         for name in ("video", "image", "thumbnail"):
             part = getattr(embed, name, None)
@@ -122,17 +123,20 @@ async def _media_candidates(context, links, embeds):
                     continue
                 if urlsplit(url).path.lower().endswith((".gif", ".webp")):
                     direct.append(url)
-                elif name != "video":
+                elif name == "video":
+                    videos.append(url)
+                else:
                     stills.append(url)
     seen = set()
-    for url in [*direct, *links, *stills]:
+    for url in [*direct, *videos, *links, *stills]:
         if url in seen:
             continue
         seen.add(url)
         data = await download(context, url)
         if not data:
             continue
-        if url not in links or data.startswith((b"GIF87a", b"GIF89a", b"RIFF", b"\x89PNG", b"\xff\xd8\xff")):
+        if (url not in links or data[4:8] == b"ftyp"
+                or data.startswith((b"GIF87a", b"GIF89a", b"RIFF", b"\x89PNG", b"\xff\xd8\xff"))):
             yield data
             continue
         page = unescape(data.decode("utf-8", errors="replace").replace("\\/", "/"))
@@ -141,7 +145,7 @@ async def _media_candidates(context, links, embeds):
         # Other GIFs in the page can be recommendations for entirely different clips.
         for candidate in tags.urls[:6]:
             if (candidate not in seen and provider_url(candidate)
-                    and urlsplit(candidate).path.lower().endswith((".gif", ".webp"))):
+                    and urlsplit(candidate).path.lower().endswith((".gif", ".webp", ".mp4"))):
                 seen.add(candidate)
                 if media := await download(context, candidate):
                     yield media
@@ -151,12 +155,20 @@ async def resolve_media(context, links, embeds):
     """Discord's thumbnail can itself be the complete animation."""
     still = None
     async for data in _media_candidates(context, links, embeds):
+        if data[4:8] == b"ftyp":
+            try:
+                clip = await asyncio.to_thread(decode_media, data, gif=True, audio=False)
+            except ValueError:
+                continue
+            if clip.sheets and not clip.truncated:
+                return clip.sheets[0].jpeg, True
+            continue
         try:
             animated = await asyncio.to_thread(is_animated, data)
         except (OSError, EOFError, ValueError, SyntaxError, Image.DecompressionBombError):
             continue
         if animated:
-            return data
+            return data, False
         if still is None:
             still = data
-    return still
+    return still, False

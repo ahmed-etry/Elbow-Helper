@@ -1,4 +1,4 @@
-"""Request-local observed usage, without pricing or billing assumptions."""
+"""Request-local token and audio usage."""
 
 from dataclasses import dataclass
 
@@ -15,6 +15,11 @@ class RequestUsage:
     completion_tokens: int = 0
     cache_hit_tokens: int = 0
     cache_miss_tokens: int = 0
+    audio_seconds: int = 0
+
+    def observe_audio(self, duration_ms: int) -> None:
+        # Each upload is billed separately, including its last partial second.
+        self.audio_seconds += (duration_ms + 999) // 1_000
 
     def observe(self, usage: AgentUsage) -> None:
         self.reported_rounds += 1

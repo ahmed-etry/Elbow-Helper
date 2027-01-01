@@ -89,8 +89,13 @@ async def conversation_evidence(context, arguments):
                 row = {**metadata, 'message_id': message.id, 'channel_id': message.channel.id,
                        'source': getattr(message, 'jump_url', None),
                        'attachment_contents_read': False}
-                if projection in ('attachment_text', 'document_images'):
-                    kind = supported_by_id.get(identifier, {}).get('kind')
+                kind = supported_by_id.get(identifier, {}).get('kind')
+                if kind in ('video', 'audio'):
+                    key = (message.channel.id, message.id, identifier)
+                    if key not in context.state.media_sources:
+                        context.state.media_sources.append(key)
+                    rows.append({**row, 'kind': kind, 'coverage': 'Use inspect_media with this attachment ID.'})
+                elif projection in ('attachment_text', 'document_images'):
                     if not kind:
                         gaps.append({'attachment_id': identifier, 'cause': 'unsupported_format'})
                         continue
@@ -211,7 +216,8 @@ TOOLS = (
     {'mode':{'type':'string','enum':['reply','replay','reply_chain','message_window','channel_window','search','author_mentions','attachments'],
              'description': 'Defaults to reply.'},
      'projection': {'type': 'string', 'enum': ['messages', 'attachment_text', 'media', 'document_images'],
-                    'description': 'For attachments, media lists files. Use attachment_text to read Excel sheets, '
+                    'description': 'For attachments, media lists files for inspect_media (audio and video). '
+                                   'Use attachment_text to read Excel sheets, '
                                    'CSV, TSV and documents, including on an older message by channel_id and message_id. '
                                    'Only saved formula results are available. For document_images select one '
                                    'attachment ID and visual_numbers.'},

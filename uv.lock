@@ -102,6 +102,31 @@ wheels = [
 ]
 
 [[package]]
+name = "av"
+version = "19.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/0d/3147dd340fed4a3538f3b10ecf18943fb30e55b3e8b760e697c640386e2f/av-19.2.0.tar.gz", hash = "sha256:09f147ccf281f3e71d111fbe045cee02b023d6a6bd8447b167c126cbe0fe0d6f", size = 3371841, upload-time = "2027-01-01T00:37:56.617Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/58/1a/f7226f922f15156d0dbdabe188c64e2f2280ff330aa053b72bf2d3ae8a40/av-19.2.0-cp312-abi3-macosx_11_0_x86_64.whl", hash = "sha256:c87f6ea20789fd0611fa98f230fa9c991c87d4c523338641df5e9c60d5785497", size = 23434614, upload-time = "2027-01-01T00:36:32.079Z" },
+    { url = "https://files.pythonhosted.org/packages/87/c1/5a00f24a2e3a2d5f6858d96bd984af83ed17142503affd7f3c23a6d2be70/av-19.2.0-cp312-abi3-macosx_14_0_arm64.whl", hash = "sha256:ec856e96fcee53d1418a12866b39345821308973dfdc6ad67ad04c83afe65fbd", size = 20295970, upload-time = "2027-01-01T00:36:35.068Z" },
+    { url = "https://files.pythonhosted.org/packages/81/76/3bb3fe87dc3eb989a9db02fb83d13cf426c12dd795e05aad9991ad619c89/av-19.2.0-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:84f539b59dbf12637aa80740ce5f9e266a87755563921200f60344f4d069defd", size = 28420192, upload-time = "2027-01-01T00:36:38.63Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/d9/aa56f34e5b339cf488d58b8e16aa7a73e0b8f6f2b3a48fa5704d4f9fd361/av-19.2.0-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:404fbc7d2aae83dc42a7120ec8b1f75e37d97fb39dcf3cb86ee29d712a6cff59", size = 30121814, upload-time = "2027-01-01T00:36:42.651Z" },
+    { url = "https://files.pythonhosted.org/packages/22/bc/1d6bb70be78fe74f34a18c344db0a0fe37fba691eff6b1a584af9031dc73/av-19.2.0-cp312-abi3-manylinux_2_31_armv7l.whl", hash = "sha256:a470821c2fe79f53e2a608ea48515e901890c49346b88645eb068488e981c0d6", size = 21004401, upload-time = "2027-01-01T00:36:45.752Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/51/2b4a7c07e94823f1d793cf5243d46fed8603551f4fadfef6e815cfb7330d/av-19.2.0-cp312-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:7c5b59ff703f4c3cf1a5831990e58f09308ce389f3edb891947a5b6bf0246b23", size = 29755681, upload-time = "2027-01-01T00:36:49.2Z" },
+    { url = "https://files.pythonhosted.org/packages/12/b4/d010481dcb323619f5ade8f624194fbc38a4be786272305767a447f54fbc/av-19.2.0-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:419e16702921291684d5f38431cae43f9c3b0e0765cf0153f0040a3ad6cf61b0", size = 31245676, upload-time = "2027-01-01T00:36:52.69Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/47/2e072f7361ea320ce1946ee49387546d8a185ec88037e43c165dbf3c5227/av-19.2.0-cp312-abi3-win_amd64.whl", hash = "sha256:032ecdf25012d00c3252b7ed57f5f1181df7f9c883c957e8632137abd639f892", size = 30311914, upload-time = "2027-01-01T00:36:55.935Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/96/e5393006eeef4957c232c9a2597353a825a6a2aa5d011f5a9faa5b72ba81/av-19.2.0-cp312-abi3-win_arm64.whl", hash = "sha256:74180b861b45d0646a63e474398494d1ba05d5c3e73f9869ef707a335ab62868", size = 22791390, upload-time = "2027-01-01T00:36:59.041Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/8d/35b4d6fc429ce9979cc844abc1f1f8365625a9b5a766034508696106745e/av-19.2.0-cp315-abi3.abi3t-macosx_11_0_x86_64.whl", hash = "sha256:5de68cbce7665caa4a3fd7ae11d568a5e06f148fc2754bc2915d68b9d984e191", size = 23428207, upload-time = "2027-01-01T00:37:31.431Z" },
+    { url = "https://files.pythonhosted.org/packages/19/2e/a440d90604ad594858a86f44b96895b37393eb923e0e60088c33ce822916/av-19.2.0-cp315-abi3.abi3t-macosx_14_0_arm64.whl", hash = "sha256:d9d9fca90aa051821fbd701d1ce1823f74cb538d400e231c1f8346b4cc618a69", size = 20288612, upload-time = "2027-01-01T00:37:34.677Z" },
+    { url = "https://files.pythonhosted.org/packages/43/c5/86f12d806174401be7675ac7b89c3d3ac152abac9ea3813e24b830d786d7/av-19.2.0-cp315-abi3.abi3t-manylinux_2_28_aarch64.whl", hash = "sha256:499769f987acaf041e36b8f949a4617a7aaf199d5af0712779d125aad08d12c5", size = 28379478, upload-time = "2027-01-01T00:37:37.727Z" },
+    { url = "https://files.pythonhosted.org/packages/06/8c/655ada25da4d19babc7b7eae423efcc64ae5c6c363991c4711513fe598ea/av-19.2.0-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:b069c9c11045a8f177772e336116d1458b27ebee92704331bdf285f124a7243a", size = 30069277, upload-time = "2027-01-01T00:37:40.747Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/38/789b51e6cfe5c449cb96763a382c3f0f04566400039a4c286c5cef4c3ee3/av-19.2.0-cp315-abi3.abi3t-musllinux_1_2_aarch64.whl", hash = "sha256:72896efc126cde95173fcf06b4d7cfd2b5336dbd354d6cc5fa47b95158b6ffce", size = 29713797, upload-time = "2027-01-01T00:37:43.514Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/24/161e54bf482cb95375b1b9678f4d281fdf0660db78a769c5c5a70002e105/av-19.2.0-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:bbe2c154504567a4dc495d9a891e66b9d55df6ca9e924cac1ffc3b5010a25329", size = 31192209, upload-time = "2027-01-01T00:37:46.586Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/5e/27b4d6b62db2a85415f3d444acda337ba37992b3c07c0ac14822fe127bd2/av-19.2.0-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:b34cb2f234f9081cc87f0882c5056a6a2d0c0b14121d34ec9d9a347f5d3be5a9", size = 31139762, upload-time = "2027-01-01T00:37:49.977Z" },
+    { url = "https://files.pythonhosted.org/packages/55/e6/2975dbeb0753082b5faa56f90a6d660a1b479d3f335f3def0c44095e8aa8/av-19.2.0-cp315-abi3.abi3t-win_arm64.whl", hash = "sha256:47a89e4034d35ecfc4a5ac0516084f229f5efb8701a8e80afb83dea1309d6c30", size = 24052039, upload-time = "2027-01-01T00:37:53.032Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -306,6 +331,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "arabic-reshaper" },
+    { name = "av" },
     { name = "chat-exporter" },
     { name = "defusedxml" },
     { name = "discord-py" },
@@ -330,6 +356,7 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = "~=3.14.5" },
     { name = "arabic-reshaper", specifier = "~=3.1.0" },
+    { name = "av", specifier = "~=19.2.0" },
     { name = "chat-exporter", specifier = "~=3.1.0" },
     { name = "defusedxml", specifier = "~=0.7.1" },
     { name = "discord-py", specifier = "~=2.7.1" },

@@ -185,6 +185,7 @@ class AgentTurnState:
     candidate_member_ids: set[int] = field(default_factory=set)
     member_self_target: bool = False
     image_sources: list[tuple[int, int]] = field(default_factory=list)
+    media_sources: list[tuple[int, int, int]] = field(default_factory=list)
     image_source_status: list[str] = field(default_factory=list)
     document_images: tuple[AgentImage, ...] = ()
     gif_url: str | None = None

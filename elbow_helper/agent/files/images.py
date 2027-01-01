@@ -107,21 +107,24 @@ def _available_seconds(context):
     return 10 if deadline is None else max(0, min(10, deadline - time.monotonic() - 2))
 
 
-async def request_images(context):
+async def request_images(context, *, media=None):
     result = []
     available = _available_seconds(context)
     if available <= 0:
         return ()
     try:
         async with asyncio.timeout(available):
-            return await _request_images(context, result, time.monotonic() + min(2, available))
+            wait_until = time.monotonic() + min(2, available)
+            async for source, location in _sources(context):
+                if media is not None:
+                    media.add_source(context, source, location)
+                if len(result) < MAX_REQUEST_IMAGES:
+                    await _collect_images(context, _one(source, location), result,
+                                          MAX_REQUEST_IMAGES, wait_until)
+            return tuple(result)
     except TimeoutError:
         _source_status(context, "Request image lookup timed out.")
         return tuple(result)
-
-
-async def _request_images(context, result, wait_until):
-    return await _collect_images(context, _sources(context), result, MAX_REQUEST_IMAGES, wait_until)
 
 
 async def earlier_images(context, turns):
@@ -232,10 +235,10 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
                 result.append(image)
             if len(result) == limit:
                 return tuple(result)
-        for link, data in await gif_media(context, source, wait_until):
+        for link, data, sampled in await gif_media(context, source, wait_until):
             label = _source_label(context, source, location, earlier=earlier, gif_url=link)
             image = await model_image(data, "image/jpeg", label, source.id, len(result) + 1,
-                                      gif_source=True, source_url=link) if data else None
+                                      gif_source=True, source_url=link, sampled=sampled) if data else None
             if image is None:
                 _miss(misses)
                 _source_status(context, f"GIF could not be viewed (message {source.id}).")
@@ -274,6 +277,11 @@ async def _collect_images(context, pairs, result, limit, wait_until, *, earlier=
 
 def _source_label(context, source, label, *, earlier=False, gif_url=None):
     """Keep visual speakers and reply targets attached to their own media."""
+    details = source_details(context, source, earlier=earlier, gif_url=gif_url)
+    return label + ("; " + json.dumps(details, ensure_ascii=False) if details else "")
+
+
+def source_details(context, source, *, earlier=False, gif_url=None):
     bot_id = getattr(getattr(getattr(context, "bot", None), "user", None), "id", None)
 
     def author_identity(author):
@@ -302,7 +310,7 @@ def _source_label(context, source, label, *, earlier=False, gif_url=None):
                     and getattr(target, "author", None) is not None):
                 details["reply_recipient"] = author_identity(target.author)
                 break
-    return label + ("; " + json.dumps(details, ensure_ascii=False) if details else "")
+    return details
 
 
 def message_with_images(text, images):
@@ -313,23 +321,24 @@ def message_with_images(text, images):
 
 
 async def model_image(data, mime, label_source, message_id, number, *, gif_source=False, source_url=None,
-                      sticker=False):
+                      sticker=False, sampled=False):
     mime = _image_mime(data, None if gif_source else mime)
     if mime is None:
         return None
     label = f"Image {number}, from {label_source} (message {message_id})"
     if gif_source:
         label = f"Still of one GIF {number}, from {label_source} (message {message_id})"
-    if mime in ("image/gif", "image/webp", "image/png"):
+    sheet = data if sampled else None
+    if not sampled and mime in ("image/gif", "image/webp", "image/png"):
         try:
             sheet = await asyncio.to_thread(animation_sheet, data)
         except (OSError, EOFError, ValueError, SyntaxError, Image.DecompressionBombError):
             return None
-        if sheet is not None:
-            data, mime = sheet, "image/jpeg"
-            kind = "sticker" if sticker else "GIF"
-            label = (f"Frames of one {kind} {number} in playback order, left to right then down through "
-                     f"the ending, from {label_source} (message {message_id})")
+    if sheet is not None:
+        data, mime = sheet, "image/jpeg"
+        kind = "sticker" if sticker else "GIF"
+        label = (f"Frames of one {kind} {number} in playback order, left to right then down through "
+                 f"the ending, from {label_source} (message {message_id})")
     return AgentImage(mime, data, label, source_url)
 
 

@@ -107,6 +107,10 @@ class AgentModel(Protocol):
     @property
     def supports_images(self) -> bool: ...
 
+    async def transcribe_audio(self, data: bytes) -> tuple[str, int]:
+        """Return the transcript and duration in milliseconds for one PCM WAV clip."""
+        ...
+
     def create_agent_session(
         self,
         *,

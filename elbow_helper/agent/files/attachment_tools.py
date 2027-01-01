@@ -9,6 +9,7 @@ from elbow_helper.infrastructure.ai import AgentToolDefinition
 from ..engine.capability_contract import CapabilityContract
 from elbow_helper.agent.safety.access import accessible_message_channel, message_channel_unavailable, require_evidence_access
 from ..reports.base import ArtifactCapacityError, retain_report
+from .media import media_kind
 from .contracts import (
     AttachmentValidationError,
     CsvImportArtifact,
@@ -144,7 +145,9 @@ async def list_supported_attachments(
             elif suffix in TEXT_EXTENSIONS:
                 kind = TEXT_EXTENSIONS[suffix]
             else:
-                continue
+                kind = media_kind(metadata["filename"], metadata["content_type"])
+                if not kind:
+                    continue
             candidates.append({
                 **metadata, "kind": kind, "source": source, "message_id": message.id,
                 "channel_id": message.channel.id,

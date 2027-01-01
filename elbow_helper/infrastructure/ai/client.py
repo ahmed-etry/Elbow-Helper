@@ -86,13 +86,12 @@ def _provider_failure(error: OpenAIError) -> TextGenerationError:
     return failure(DeepSeekTextClient._format_provider_error(error))
 
 
-async def _request_completion(
-    client: AsyncOpenAI,
-    options: dict[str, Any],
+async def _request_with_credit(
+    request: Awaitable[Any],
     record_credit: Callable[[bool], None] | None = None,
 ):
     try:
-        response = await client.chat.completions.create(**options)
+        response = await request
     except OpenAIError as error:
         if record_credit is not None and getattr(error, "status_code", None) == 402:
             record_credit(True)
@@ -185,6 +184,27 @@ class DeepSeekTextClient:
     def supports_images(self) -> bool:
         return True
 
+    async def transcribe_audio(self, data: bytes) -> tuple[str, int]:
+        """Transcribe one mono 16 kHz, 16-bit PCM WAV clip of up to 120 seconds."""
+        if self._client is None:
+            raise TextGenerationError("The AI backend is not configured")
+        try:
+            request = self._client.with_options(max_retries=0).post(
+                "/v1/tools/asr", cast_to=object,
+                files={"file": ("speech.wav", data, "audio/wav")},
+                options={"headers": {"Content-Type": "multipart/form-data"}},
+            )
+            response = await _request_with_credit(request, self._record_credit)
+        except OpenAIError as error:
+            raise _provider_failure(error) from error
+        except ValueError as error:
+            raise TextGenerationError("DeepSeek returned an invalid transcription") from error
+        text = _message_value(response, "text")
+        duration_ms = _usage_value(response, "duration_ms")
+        if not isinstance(text, str) or duration_ms is None:
+            raise TextGenerationError("DeepSeek returned an invalid transcription")
+        return text.strip(), duration_ms
+
     async def complete(
         self,
         *,
@@ -216,7 +236,9 @@ class DeepSeekTextClient:
         if json_object:
             options["response_format"] = {"type": "json_object"}
         try:
-            response = await _request_completion(self._client, options, self._record_credit)
+            response = await _request_with_credit(
+                self._client.chat.completions.create(**options), self._record_credit,
+            )
             choice = response.choices[0]
             message = getattr(choice, "message", None)
             if isinstance(message, dict):
@@ -282,8 +304,9 @@ class DeepSeekTextClient:
             ],
         }
         try:
-            response = await _request_completion(
-                self._client.with_options(max_retries=0), options, self._record_credit,
+            response = await _request_with_credit(
+                self._client.with_options(max_retries=0).chat.completions.create(**options),
+                self._record_credit,
             )
         except OpenAIError as error:
             raise _provider_failure(error) from error
@@ -471,7 +494,9 @@ class _DeepSeekAgentSession:
 
         started_at = time.monotonic()
         try:
-            response = await _request_completion(self._client, options, self._record_credit)
+            response = await _request_with_credit(
+                self._client.chat.completions.create(**options), self._record_credit,
+            )
             choice = response.choices[0]
             message = choice.message
             content = _message_value(message, "content")

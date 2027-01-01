@@ -41,6 +41,7 @@ from elbow_helper.agent.engine.usage import RequestUsage
 from .lookup_access import disclosure_issue
 from .names import PERMISSIONS
 from elbow_helper.agent.files.images import message_with_images, request_images
+from elbow_helper.agent.files.media import MEDIA_TOOL, RequestMedia
 from elbow_helper.agent.files.attachment_tools import list_supported_attachments
 from elbow_helper.agent.knowledge.answers import private_answer_pass, private_check_available
 from elbow_helper.agent.knowledge.store import format_note_section, select_visible_notes
@@ -308,8 +309,8 @@ async def _question_context(context):
         files = (await list_supported_attachments(context, {}))["attachments"]
     open_cards = _open_cards(context.state)
     return (f"Request time: {message.created_at.isoformat()}"
-            + (f"\nFiles available to inspect (contents not yet read): {_json(files)}" if files else "")
-            + ("\nSome image sources were unavailable. Only the images supplied can be inspected."
+            + (f"\nFiles available to inspect: {_json(files)}" if files else "")
+            + ("\nSome media sources were unavailable. Only use the evidence supplied."
                if context.state.image_source_status else "")
             + (f"\nMentioned members: {_json(mentioned)}" if mentioned else "")
             + (f"\nMentioned channels: {_json(channels)}" if channels else "")
@@ -343,7 +344,7 @@ class LoopService:
             if tool.action_class is ActionClass.READ or tool.effect is AgentCapabilityEffect.ARTIFACT
         }
         # Command tools may not take the name of any other tool.
-        self.reserved_names = {*catalogue, SOCIAL_REPLY_NAME, WEB_TOOL.name}
+        self.reserved_names = {*catalogue, SOCIAL_REPLY_NAME, WEB_TOOL.name, MEDIA_TOOL.name}
         # The latest request's record, for diagnostics; concurrent requests overwrite it.
         self.last_run = None
         self.member_usage = MemberUsageLimiter()
@@ -438,8 +439,9 @@ class LoopService:
                 record.status = "failed"
             raise
         finally:
-            # The service keeps the last run for diagnostics, not the member's pictures.
+            # The service keeps the last run for diagnostics, without the member's media.
             run.images = ()
+            run.media = None
             run.reply_to = ""
             record.usage = run.usage_summary()
             LOGGER.info("Agent usage: request=%s status=%s invoker=%s rounds=%s tools=%s "
@@ -451,7 +453,7 @@ class LoopService:
             record.terminal_cause = state.terminal_cause
             log_scope(context)
             try:
-                if charge_member and (record.usage["reported_rounds"]
+                if charge_member and (record.usage["reported_rounds"] or run.usage.audio_seconds
                                       or state.member_limit_refused and not context.private_pass):
                     await archive.write_member_usage(context, record)
                 elif context.transcript_archive is not None:
@@ -482,6 +484,7 @@ class LoopRun:
         self.images = ()
         self.registry = {}
         self.usage = RequestUsage()
+        self.media = RequestMedia(service.model, self.usage)
         self.change_refused = False
         self.multiple_calls = False
         self.progress = {}
@@ -550,7 +553,8 @@ class LoopRun:
         try:
             async with asyncio.timeout(available):
                 session, clips = await review_session(
-                    self.service.model, context, recipient, choice, candidates, self.reply_to, self.images)
+                    self.service.model, context, recipient, choice, candidates, self.reply_to,
+                    (*self.images, *self.media.review_images), self.media.review_evidence)
                 if session is None:
                     return []
                 await require_evidence_access(context)
@@ -621,7 +625,7 @@ class LoopRun:
                 f"{self.holders}\n\n{self.channels}\n\n"
                 + f"Request context\n{_asker_context(context)}\n" + (f"{built_by}\n" if built_by else ""))
 
-    async def _question_message(self, context, question, reply_to, standing_scope):
+    async def _question_message(self, context, question, reply_to, standing_scope, media=""):
         combo = COMBO_AVAILABLE if context.state.reaction_combo_due else ""
         question = question_with_asker(
             message_with_images(question, self.images),
@@ -630,6 +634,7 @@ class LoopRun:
                 + (f"{combo}\n" if combo else "")
                 + (f"{self.banter_context}\n" if self.banter_context else "")
                 + (f"{standing_scope}\n\n" if standing_scope else "")
+                + media
                 + (f"{reply_to}\nCurrent message (answer its author by default):\n" if reply_to else "") + question)
 
     async def answer(self, question, context, standing_scope=""):
@@ -642,7 +647,8 @@ class LoopRun:
         context.state.source_channels.update(
             instruction.source_channel_id for instruction in context.state.authorized_instructions)
         system = await self._system_prompt(context)
-        self.images = await request_images(context)
+        self.images = await request_images(context, media=self.media)
+        media, frames = await self.media.prepare(context, prior, self.images)
         self.reply_to = reply_to
         registry = self.service.request_tools(context)
         # Every second reply under the channel's pacing may carry a reaction combination.
@@ -663,7 +669,7 @@ class LoopRun:
             examples = await asyncio.to_thread(banter_examples, context.bot.paths.data_root)
             recent_memes = await asyncio.to_thread(recent_meme_context, context)
             self.banter_context = "\n".join(filter(None, (recent_reaction_context(context), recent_memes)))
-        lookups = [PAGE_TOOL]
+        lookups = [PAGE_TOOL, MEDIA_TOOL]
         if callable(getattr(self.service.model, "search_web", None)):
             lookups.append(WEB_TOOL)
         tools = with_progress([*lookups, *model_tools(listed)], PAGE_TOOL.name)
@@ -676,9 +682,9 @@ class LoopRun:
             tools[position:position] = [OFFER_TOOL, *resumes, *banter]
         fixed = _json([system, [[tool.name, tool.description, tool.parameters] for tool in tools], *examples])
         session = self.service.model.create_agent_session(
-            system_prompt=system, prompt=await self._question_message(context, question, reply_to, standing_scope),
+            system_prompt=system, prompt=await self._question_message(context, question, reply_to, standing_scope, media),
             tools=tools,
-            images=self.images,
+            images=(*self.images, *frames),
             prior_messages=[*examples, {"role": "user", "content": self._stable_message(context)}, *prior],
             sent_reasoning_effort="high",
             max_output_tokens=limits.AGENT_MAX_OUTPUT_TOKENS,
@@ -820,6 +826,11 @@ class LoopRun:
             tool = registry.get(call.name)
             size = len(raw.encode("utf-8"))
             entry.update(result=result, result_bytes=size, error=error, status="error" if error else "completed")
+            if call.name == MEDIA_TOOL.name:
+                # The transcript and frames are for this answer only, including in operator diagnostics.
+                entry["result"] = {key: value for key, value in result.items() if key not in ("audio", "from")}
+                entry["sent_bytes"] = size
+                return raw
             if call.name == SOCIAL_REPLY_NAME and error is None:
                 entry["result"] = {**result, "gif_with_line": context.state.gif_with_line,
                                    "gif_choice": context.state.gif_choice}
@@ -913,6 +924,11 @@ class LoopRun:
         await require_evidence_access(context)
         if name == WEB_TOOL.name:
             return await self._search_web(context, arguments)
+        if name == MEDIA_TOOL.name:
+            issue = argument_issue({name: RegisteredAgentTool(MEDIA_TOOL, self.media.inspect)}, name, arguments)
+            if issue is not None:
+                return _argument_error(issue)
+            return _json(await self.media.inspect(context, **arguments))
         if name == SOCIAL_REPLY_NAME:
             if context.private_pass or call is None:
                 return _json({"error": "unavailable_lookup"})

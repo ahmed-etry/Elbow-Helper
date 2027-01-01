@@ -159,6 +159,7 @@ _LOOKUPS = {
     "read_bot_code": "Reading my code",
     "find_bot_files": "Finding source files",
     "list_supported_attachments": "Checking attachments",
+    "inspect_media": "Checking the clip",
     "import_csv_attachment": "Reading the CSV",
     "import_xlsx_attachment": "Reading the spreadsheet",
     "import_text_attachment": "Reading the text file",

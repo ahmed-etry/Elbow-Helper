@@ -47,7 +47,7 @@ def _conversation(context):
                    "reply": describe_sent_gifs(answer) if answer else ""}
 
 
-async def review_session(model, context, recipient, choice, candidates, reply_to, images):
+async def review_session(model, context, recipient, choice, candidates, reply_to, images, media=()):
     sheets = await asyncio.gather(*(preview(context, key) for key in candidates))
     clips = {}
     pictures = list(images)
@@ -74,6 +74,7 @@ async def review_session(model, context, recipient, choice, candidates, reply_to
         "earlier": list(_conversation(context)), "reply_to": reply_to,
         "asker": context.asker_display_name or context.member.display_name,
         "message": message_with_images(context.state.request_text, images), "recipient": recipient.display_name,
+        **({"attachment_evidence": media} if media else {}),
         **({"asker_id": context.member.id, "recipient_id": recipient.id} if context.state.replayed_history else {}),
         "recipient_is_asker": recipient.id == context.member.id,
         "requested_gif": choice["gif_requested"], "draft": choice["text"],

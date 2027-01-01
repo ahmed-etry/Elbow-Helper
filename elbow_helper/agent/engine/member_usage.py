@@ -29,6 +29,7 @@ def _charges(rows):
         cost = deepseek_cost(
             at, cache_hits=usage.get("cache_hit_tokens", 0),
             cache_misses=usage.get("cache_miss_tokens", 0), output=usage.get("completion_tokens", 0),
+            audio_seconds=usage.get("audio_seconds", 0),
         )
         charges.append((at, cost))
     return charges
