@@ -38,15 +38,15 @@ daylight saving, the roster's local opening and closing times can shift.
 - `/cwl roster` builds a workbook to help assign CWL signups to clans.
 - `/cwl bonus` builds a workbook to help assign CWL bonus medals.
 
-During CWL, the bot also:
+Before and during CWL, the bot also:
 
 - posts a board where CWL helpers pick the clans they'll help;
+- opens each clan's discussion room four days before CWL, pings helpers at
+  opening or when added later, and posts lineup changes and missed attacks there;
 - posts a brief and a war board in each clan's CWL channel. The board shows the
   current war, the next one, and the clan's place in its group. **CWL Stats**
   shows each round and every player's stars, and **Scout** shows the next
   opponent;
-- opens a thread for each clan's helpers, with lineup rotations and missed
-  attacks;
 - drafts each clan's bonuses after its last war, for helpers to check and post.
 
 ## Transfers

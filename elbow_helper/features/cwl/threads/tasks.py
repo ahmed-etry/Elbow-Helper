@@ -11,7 +11,7 @@ from discord.ext import commands
 from elbow_helper.configuration.clans import CLAN_CWL_HELPER_ROLE_IDS, CLAN_NAMES
 from elbow_helper.configuration.guild import GUILD_ID
 from elbow_helper.data.events import finish_on_cancel
-from elbow_helper.domain.cwl_season import SECOND
+from elbow_helper.domain.cwl_season import SECOND, absence_cutoff, helper_threads_open_at, scheduled_start
 from elbow_helper.infrastructure.discord.thread_discovery import fetch_thread
 
 from ..config import CWL_CLAN_TAGS, CWL_HQ_CHANNEL_ID, CWL_THREAD_ARCHIVE_AFTER_DAYS
@@ -29,14 +29,21 @@ class CwlThreadTasksMixin:
             return
         async with self._monthly_rooms_lock:
             for season, state in sorted(self._season_state["seasons"].items()):
-                if "started" not in state or "archive_threads" in state.get("completed", ()):
+                if "archive_threads" in state.get("completed", ()):
+                    continue
+                if "started" not in state and (
+                    season != self._latest_helper_signup() or self._utc_now() < helper_threads_open_at(season)
+                ):
                     continue
                 clans = self._season_groups.get(season, {})
                 try:
-                    opened = await self._open_season_threads(season, clans)
-                    if opened and "ended" in state:
+                    absent = self._season_absences.get(season, {})
+                    skipped = {tag for tag in CWL_CLAN_TAGS.values() if tag not in clans
+                               and absent.get(tag, 0) >= absence_cutoff(season)}
+                    opened = await self._open_season_threads(season, clans, skipped)
+                    if opened and ("ended" in state or len(skipped) == len(CWL_CLAN_TAGS)):
                         await self._deliver_season_action(season, "archive_threads", self._archive_season_threads,
-                                                          season, clans)
+                                                          season, clans, skipped)
                 except (RuntimeError, discord.HTTPException):
                     LOGGER.exception("Could not check CWL helper rooms for %s", season)
 
@@ -48,23 +55,37 @@ class CwlThreadTasksMixin:
             raise RuntimeError(f"CWL room {thread_id} is not a thread")
         return thread
 
-    async def _open_season_threads(self, season: str, clans: dict) -> bool:
-        participants = [code for code, tag in CWL_CLAN_TAGS.items()
-                        if tag in clans and clans[tag]["found_at"] is not None]
-        if not participants:
-            return False
-
+    async def _open_season_threads(self, season: str, clans: dict, skipped: set) -> bool:
         season_data = self._season_state["seasons"][season]
-        if "helpers_at_start" not in season_data:
+        current = season == self._latest_helper_signup()
+        if current and not self._helper_state(season).get("roles_reset"):
+            return False
+        if "started" in season_data and "helpers_at_start" not in season_data:
             if not await self._capture_room_helpers(season):
                 return False
 
-        month = datetime.strptime(season, "%Y-%m")
-        started = datetime.fromtimestamp(season_data["started"] / SECOND, timezone.utc)
+        # Resolve membership and transferred accounts once for all nine rooms.
+        picks = self._helper_state(season)
+        if picks.get("pending"):
+            return False
+        if "members" in picks:
+            guild = self.bot.get_guild(GUILD_ID)
+            if guild is None:
+                return False
+            visible = await self._current_helper_picks(guild, season)
+            helpers = {code: list(map(int, ids)) for code, ids in visible["pick_order"].items()}
+        else:
+            helpers = self._season_state["seasons"][season].get("helpers_at_start", {})
+
+        month = scheduled_start(season)
+        opening = helper_threads_open_at(season)
+        preparing = current and self._utc_now().timestamp() * SECOND < absence_cutoff(season)
         missing = {}
         complete = True
-        for code in participants:
+        for code, tag in CWL_CLAN_TAGS.items():
             entry = self._monthly_thread_entry(code, season)
+            if tag in skipped or (not preparing and not entry and clans.get(tag, {}).get("found_at") is None):
+                continue
             try:
                 if entry is not None:
                     thread_id, state = entry
@@ -77,7 +98,7 @@ class CwlThreadTasksMixin:
                             complete = False
                             continue
                     else:
-                        if not await self._ensure_room_opener(code, season, month, thread, state):
+                        if not await self._ensure_room_opener(code, season, thread, state, picks, helpers):
                             complete = False
                         continue
                 missing[code] = f"{code} CWL {month:%B %Y}"
@@ -90,7 +111,7 @@ class CwlThreadTasksMixin:
         channel = await self._season_channel(CWL_HQ_CHANNEL_ID)
         if channel is None:
             return False
-        found = await self._find_season_threads(channel, set(missing.values()), started)
+        found = await self._find_season_threads(channel, set(missing.values()), opening)
         for code, name in missing.items():
             try:
                 thread = found.get(name)
@@ -103,7 +124,7 @@ class CwlThreadTasksMixin:
                 if not await finish_on_cancel(self._save_thread_entry(str(thread.id), entry)):
                     complete = False
                     continue
-                if not await self._ensure_room_opener(code, season, month, thread, entry):
+                if not await self._ensure_room_opener(code, season, thread, entry, picks, helpers):
                     complete = False
             except discord.HTTPException:
                 complete = False
@@ -148,18 +169,22 @@ class CwlThreadTasksMixin:
         await self._edit_season_state(remember)
         return True
 
-    async def _ensure_room_opener(self, code, season, month, thread, entry):
+    async def _ensure_room_opener(self, code, season, thread, entry, picks, helpers):
         needs_opener = not entry.get("opener_message_id")
         ended = "ended" in self._season_state["seasons"][season]
         if thread.archived and (needs_opener or not ended):
             thread = await self._keep_season_thread_open(str(thread.id))
             if thread is None or thread.archived:
                 return False
-        if not needs_opener:
+        ids = helpers.get(code, [])
+        if not needs_opener and entry.get("helper_ids") == ids:
             return True
-        role_id = CLAN_CWL_HELPER_ROLE_IDS[code]
-        prefix = f"<@&{role_id}> {month:%B} CWL is on. Helping this month:"
-        return await self._post_season_thread_opener(thread, entry, prefix, season, code)
+        async with self._helper_picks_lock:
+            # A move while the rooms were opening will trigger a fresh check.
+            current = self._helper_state(season)
+            if current.get("pending") or current.get("members") != picks.get("members"):
+                return False
+            return await self._sync_room_helpers(thread, entry, season, code, ids)
 
     async def _find_season_threads(self, channel, names, started):
         # A thread can be created on Discord before its ID is saved locally.
@@ -179,26 +204,60 @@ class CwlThreadTasksMixin:
                     break
         return found
 
-    async def _post_season_thread_opener(self, thread, entry, prefix, season, code):
-        async for message in thread.history(limit=None, oldest_first=True):
-            if message.author.id == self.bot.user.id and message.content.startswith(prefix):
-                break
+    async def _sync_room_helpers(self, thread, entry, season, code, helpers):
+        month = scheduled_start(season)
+        role = f"<@&{CLAN_CWL_HELPER_ROLE_IDS[code]}>"
+        content = (
+            f"{role} welcome to your {month:%B} CWL discussion room! <:giga:1207390487284027502>\n\n"
+            f"Keep everything related to running {code} this CWL in here, from the first roster discussions "
+            "to the final bonus decisions.\n\n"
+            "You'll also find lineup changes, missed attacks and your bonus draft posted here automatically.\n\n"
+            f"Let's keep <#{CWL_HQ_CHANNEL_ID}> for discussions involving multiple clans or the whole family."
+        )
+        if helpers:
+            content += "\n\n**Helping this month**\n" + " ".join(f"<@{uid}>" for uid in helpers)
+
+        active = "ended" not in self._season_state["seasons"][season] and self._latest_helper_signup() in (None, season)
+        message = None
+        if entry.get("opener_message_id"):
+            message = thread.get_partial_message(entry["opener_message_id"])
         else:
-            async with self._helper_picks_lock:
-                await self._edit_season_state(lambda _: False)
-                helpers = self._season_state["seasons"][season]["helpers_at_start"]
-                late = self._helper_state(season).get("late_helpers", {}).get(code, ())
-                mentions = " ".join(f"<@{member_id}>" for member_id in helpers.get(code, ()) if member_id not in late)
-                latest = self._latest_helper_signup()
-                message = await thread.send(
-                    f"{prefix} {mentions}".rstrip(),
-                    allowed_mentions=discord.AllowedMentions(
-                        everyone=False, roles=not late and (latest is None or latest <= season), users=True,
-                    ),
+            # Recover a send that reached Discord before the thread record was saved.
+            async for candidate in thread.history(limit=None, oldest_first=True):
+                if candidate.author.id == self.bot.user.id and candidate.content.startswith(role + " "):
+                    message = candidate
+                    break
+
+        previous = entry.get("helper_ids")
+        if message is not None:
+            try:
+                if previous is None:
+                    if isinstance(message, discord.PartialMessage):
+                        message = await message.fetch()
+                    previous = message.raw_mentions
+                await message.edit(content=content, allowed_mentions=discord.AllowedMentions.none())
+            except discord.NotFound:
+                message = None
+        if message is None:
+            message = await thread.send(
+                content, allowed_mentions=discord.AllowedMentions(
+                    everyone=False, roles=False, users=active and previous is None,
+                ), nonce=f"room-{thread.id}",
+            )
+
+        updated = {**entry, "opener_message_id": message.id, "helper_ids": helpers}
+        if active and previous is not None:
+            added = [uid for uid in helpers if uid not in previous]
+            if added:
+                names = " ".join(f"<@{uid}>" for uid in added)
+                verb = "is" if len(added) == 1 else "are"
+                notice = await thread.send(
+                    f"{names} {verb} now helping {code}.",
+                    allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True),
+                    nonce=f"join-{entry.get('last_join_id', message.id)}",
                 )
-        return await finish_on_cancel(self._save_thread_entry(
-            str(thread.id), {**entry, "opener_message_id": message.id},
-        ))
+                updated["last_join_id"] = notice.id
+        return await finish_on_cancel(self._save_thread_entry(str(thread.id), updated))
 
     async def _keep_season_thread_open(self, thread_id: str) -> discord.Thread | None:
         thread = await fetch_thread(self.bot, int(thread_id))
@@ -209,7 +268,7 @@ class CwlThreadTasksMixin:
             return result.value if result else None
         return thread
 
-    async def _archive_season_threads(self, season: str, clans: dict) -> bool:
+    async def _archive_season_threads(self, season: str, clans: dict, skipped: set) -> bool:
         cutoff = self._utc_now() - timedelta(days=CWL_THREAD_ARCHIVE_AFTER_DAYS)
         complete = True
         for code, tag in CWL_CLAN_TAGS.items():
@@ -219,15 +278,16 @@ class CwlThreadTasksMixin:
             thread_id, entry = registration
             if entry.get("archived_at"):
                 continue
-            finals = list(clans.get(tag, {}).get("final_wars", {}).values())
-            if len(finals) != 1 or finals[0][1] != "warEnded":
-                complete = False
-                continue
-            ended = datetime.fromtimestamp(finals[0][0] / SECOND, timezone.utc)
-            if ended > cutoff:
-                await self._keep_season_thread_open(thread_id)
-                complete = False
-                continue
+            if tag not in skipped:
+                finals = list(clans.get(tag, {}).get("final_wars", {}).values())
+                if len(finals) != 1 or finals[0][1] != "warEnded":
+                    complete = False
+                    continue
+                ended = datetime.fromtimestamp(finals[0][0] / SECOND, timezone.utc)
+                if ended > cutoff:
+                    await self._keep_season_thread_open(thread_id)
+                    complete = False
+                    continue
 
             if self._room_has_pending_missed(code, season, int(thread_id)):
                 complete = False

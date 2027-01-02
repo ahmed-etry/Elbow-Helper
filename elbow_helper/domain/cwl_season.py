@@ -12,6 +12,10 @@ def scheduled_start(key):
     return datetime(year, month, 1, 8, tzinfo=timezone.utc)
 
 
+def helper_threads_open_at(key):
+    return scheduled_start(key) - timedelta(days=4)
+
+
 def absence_cutoff(key):
     settled = scheduled_start(key) + CWL_SIGNUP_DURATION + CWL_MATCHMAKING_GRACE
     return int(settled.timestamp()) * SECOND

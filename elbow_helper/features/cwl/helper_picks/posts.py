@@ -10,7 +10,7 @@ from discord.ext import commands
 
 from elbow_helper.configuration.roles import HELPER_CWL_BASE_ROLE_ID, LEAD_CWL_ROLE_ID
 from elbow_helper.configuration.style import DEFAULT_EMBED_COLOR_HEX
-from elbow_helper.domain.cwl_season import SECOND, scheduled_start
+from elbow_helper.domain.cwl_season import SECOND, helper_threads_open_at, scheduled_start
 from elbow_helper.features.rosters.services.accounts import RosterAccountDirectory
 from elbow_helper.infrastructure.discord.application_emojis import get_application_emoji_provider
 from elbow_helper.infrastructure.discord.war_emojis import cwl_league_emoji_name
@@ -37,7 +37,15 @@ def _started_content(season):
     return f'{scheduled_start(season):%B} CWL has started! Here is who is helping each clan'
 
 
-def _embeds(season, emojis, sat_out, started):
+def _pick_description(season, rooms_open):
+    description = "Pick the clans you'll help this CWL. You get their helper roles right away. "
+    if rooms_open:
+        return description + "You'll be pinged in each clan's discussion room when you pick it." + GAP
+    opening = discord.utils.format_dt(helper_threads_open_at(season), "f")
+    return description + f"You'll be pinged when the discussion rooms open on {opening}." + GAP
+
+
+def _embeds(season, emojis, sat_out, started, rooms_open=False):
     month = scheduled_start(season)
     banner = discord.Embed(color=DEFAULT_EMBED_COLOR_HEX).set_image(url=f'attachment://{BANNER}')
     post = discord.Embed(
@@ -54,8 +62,7 @@ def _embeds(season, emojis, sat_out, started):
                        value=f'{emojis.get("Clock") or ""} {discord.utils.format_dt(actual_start, "R")}'.lstrip())
         return [banner, post]
 
-    post.description = ("Pick the clans you'll help this CWL. You get their helper roles right away, "
-                        'and their threads ping you when CWL starts.' + GAP)
+    post.description = _pick_description(season, rooms_open)
     post.add_field(name='Changing picks', inline=False,
                    value=f'{emojis.get("war_sword") or ""} Press Pick My Clans again before CWL starts{GAP}'.lstrip())
     post.add_field(name='Picks are a preference', inline=False, value=(
@@ -172,6 +179,7 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
         self._helper_looks = {code: appearances[tag] for code, tag in CWL_CLAN_TAGS.items()}
         message = await self._find_helper_post(channel, season, state)
         self._helper_message = message
+        state = await self._current_helper_picks(channel.guild, season)
         members = state['members']
         sat_out = tuple(member_id for member_id in state['sat_out'] if str(member_id) not in members) if is_open else ()
         picks = _board_picks(members, state)
@@ -185,7 +193,11 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
                         for button in HelperPostView(self, is_open=is_open).children}
             controls_changed = state.get('message_id') != message.id or buttons != expected
         content_changed = message is not None and not is_open and message.content != started_content
-        if (not board_changed and not controls_changed and not content_changed
+        rooms_open = is_open and self._utc_now() >= helper_threads_open_at(season)
+        timing_changed = is_open and message is not None and (
+            len(message.embeds) < 2 or message.embeds[1].description != _pick_description(season, rooms_open)
+        )
+        if (not board_changed and not controls_changed and not content_changed and not timing_changed
                 and state.get('showing_sat_out') == list(sat_out)
                 and state.get('open') == is_open):
             if previous_pins_complete:
@@ -194,20 +206,18 @@ class CwlHelperPicksMixin(CwlHelperSelectionMixin):
 
         league_emojis = {name for league, _ in self._helper_looks.values() if (name := cwl_league_emoji_name(league))}
         emojis = await self._helper_emojis.get(required_names=(*EMOJIS, *sorted(league_emojis)))
-        embeds = _embeds(season, emojis, sat_out, started)
+        embeds = _embeds(season, emojis, sat_out, started, rooms_open)
         view = HelperPostView(self, emojis, is_open=is_open)
         if message is None:
             message = await self._post_helper_board(
                 channel, season, state, embeds, view, emojis, key, picks, started_content,
             )
         else:
-            fields = {'embeds': embeds}
+            fields = {'embeds': embeds, 'allowed_mentions': discord.AllowedMentions.none()}
             if controls_changed:
                 fields['view'] = view
             if content_changed:
                 fields['content'] = started_content
-            if not is_open:
-                fields['allowed_mentions'] = discord.AllowedMentions.none()
             if board_changed:
                 banner, png = await asyncio.gather(self._helper_board.banner(),
                                                    self._helper_board.render(key, self._helper_looks, picks))

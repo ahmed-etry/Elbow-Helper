@@ -1,6 +1,7 @@
 """Save helper choices and apply clan roles."""
 
 import asyncio
+from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
 import logging
@@ -14,6 +15,7 @@ from elbow_helper.infrastructure.discord.interactions import DEFAULT_FAILURE_MES
 from elbow_helper.infrastructure.discord.war_emojis import cwl_league_emoji_name
 
 from ..config import CWL_CLAN_NAMES
+from .art import BOARD_ORDER
 from .views import _emoji, may_move_helpers, text_view
 
 
@@ -31,6 +33,34 @@ def _pick_order(members, state):
 
 
 class CwlHelperSelectionMixin:
+    async def _current_helper_picks(self, guild, season):
+        state = self._helper_state(season)
+        members = state.get('members', {})
+        # A saved pick can outlive its Discord account. A partial member
+        # cache alone doesn't establish that someone left.
+        present = {}
+        for uid, picks in members.items():
+            if guild.get_member(int(uid)) is None:
+                if guild.chunked:
+                    continue
+                try:
+                    await guild.fetch_member(int(uid))
+                except discord.NotFound:
+                    continue
+            present[uid] = picks
+        # If both Discord accounts are still here after a transfer, the
+        # current link decides which pick owns the tag. Names aren't unique.
+        counts = Counter(tag for picks in present.values() for tag, _ in picks.values())
+        shared = tuple(tag for tag, count in counts.items() if count > 1)
+        if shared:
+            links = await asyncio.to_thread(self.account_links.get_links_by_tags, shared)
+            for uid, picks in present.items():
+                present[uid] = {code: pick for code, pick in picks.items()
+                                if not links.get(pick[0]) or str(links[pick[0]]['discord_user_id']) == uid}
+        order = {code: [uid for uid in ids if code in present.get(uid, {})]
+                 for code, ids in _pick_order(members, state).items()}
+        return {**state, 'members': present, 'pick_order': order}
+
     def _may_edit_helper_picks(self, actor, season, member_id, *, allow_move=True):
         if self._latest_helper_signup() != season or not self._helper_state(season).get('roles_reset'):
             return False
@@ -121,8 +151,7 @@ class CwlHelperSelectionMixin:
 
     def _helper_clan_options(self):
         # Keep the approved board and menu order for the current CWL clans.
-        order = ('BEH', 'BE4', 'BES', 'BE1', 'BEM', 'BEP', 'BEC', 'BEE', 'BEW')
-        codes = dict.fromkeys((*order, *CWL_CLAN_NAMES))
+        codes = dict.fromkeys((*BOARD_ORDER, *CWL_CLAN_NAMES))
         return [discord.SelectOption(label=CWL_CLAN_NAMES[code], value=code, emoji=_emoji(
             self._helper_emojis.current, cwl_league_emoji_name(self._helper_looks.get(code, (None, None))[0]),
         )) for code in codes if code in CWL_CLAN_NAMES and code in CLAN_CWL_HELPER_ROLE_IDS]

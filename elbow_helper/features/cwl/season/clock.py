@@ -25,6 +25,7 @@ class CwlSeasonMixin:
     async def _load_season_clock(self):
         self._season_state_lock = asyncio.Lock()
         self._season_groups = {}
+        self._season_absences = {}
         self._season_check_requested = asyncio.Event()
         started_at = datetime.now(timezone.utc)
         if await self.bot.workflow_events.call(load_state, WORKFLOW) is None:
@@ -119,6 +120,7 @@ class CwlSeasonMixin:
         groups, absences = await self.cwl_groups.reads.season_clock(sorted(known_tags), since=since)
 
         self._season_groups = groups
+        self._season_absences = absences
 
         def publish(events):
             for event, key, at in events:

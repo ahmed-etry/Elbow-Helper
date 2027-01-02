@@ -180,9 +180,8 @@ class CwlAnnouncementMixin:
                     continue
                 roster_url = roster_message.jump_url
                 break
-        helpers = await asyncio.to_thread(
-            self._brief_helper_accounts, code, self._helper_state(season), set(roster["player_tags"]),
-        )
+        picks = await self._current_helper_picks(channel.guild, season)
+        helpers = await asyncio.to_thread(self._brief_helper_accounts, code, picks, set(roster["player_tags"]))
         return render_cwl_brief(season, code, board_message.jump_url, roster_url, rotations, helpers)
 
     async def _find_brief_part(self, channel, content, after, *, before=None):

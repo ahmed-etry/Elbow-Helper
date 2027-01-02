@@ -13,6 +13,7 @@ from ..artwork import ArtAssets, Lettering
 
 
 LANCZOS = Image.Resampling.LANCZOS
+BOARD_ORDER = ('BEH', 'BE4', 'BES', 'BE1', 'BEM', 'BEP', 'BEC', 'BEW', 'BEE')
 
 
 def _shadow_mask(image, bounds, radius):
@@ -111,7 +112,24 @@ def _static_board(art):
     clans = layout['clans']
     column_width = round((layout['W'] - 2 * layout['frame']) * 100 / 3)
     _clan_name_shadows(image, clans, column_width)
-    return image, clans, column_width
+    # Titles are baked into the background. Move just the lettering and
+    # let the normal renderer draw badges, leagues and names in their slots.
+    original = image.copy()
+    by_code = {clan['code']: clan for clan in clans}
+    for slot, code in zip(clans, BOARD_ORDER, strict=True):
+        if slot['code'] == code:
+            continue
+        source = by_code[code]
+        width = column_width - round((source['nx'] - source['bx']) * 100) - 48
+        x, y = round(source['nx'] * 100) - 20, round(source['ny'] * 100) - 76
+        title = original.crop((x, y, x + width, y + 106))
+        target = round(slot['nx'] * 100) - 20, round(slot['ny'] * 100) - 76
+        old = original.crop((*target, target[0] + width, target[1] + title.height))
+        gold = np.maximum(np.asarray(title.getchannel('G')), np.asarray(old.getchannel('G')))
+        mask = Image.fromarray((gold > 65).astype('uint8') * 255)
+        mask = mask.filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.GaussianBlur(4))
+        image.paste(title, target, mask)
+    return image, [dict(slot, code=code) for slot, code in zip(clans, BOARD_ORDER)], column_width
 
 
 def draw_helpers_board(art, leagues, badges, picks, emoji_images=None):
@@ -140,7 +158,7 @@ def draw_helpers_board(art, leagues, badges, picks, emoji_images=None):
 
 
 def board_key(appearances, picks):
-    return sha256(repr((2, sorted(appearances.items()), sorted(picks.items()))).encode()).hexdigest()
+    return sha256(repr((2, BOARD_ORDER, sorted(appearances.items()), sorted(picks.items()))).encode()).hexdigest()
 
 
 class HelperBoard:
