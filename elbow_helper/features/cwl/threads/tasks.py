@@ -169,6 +169,25 @@ class CwlThreadTasksMixin:
         await self._edit_season_state(remember)
         return True
 
+    async def _clear_room_notice(self, thread, needs_opener):
+        if thread.parent_id != CWL_HQ_CHANNEL_ID or thread.owner_id != self.bot.user.id:
+            return False
+        channel = await self._season_channel(CWL_HQ_CHANNEL_ID)
+        if channel is None:
+            return False
+        # The creation notice in HQ shares the thread's ID.
+        try:
+            notice = await channel.fetch_message(thread.id)
+            if notice.type == discord.MessageType.thread_created and notice.author.id == self.bot.user.id:
+                await notice.delete()
+        except discord.NotFound:
+            # A new room can be visible before its notice.
+            return not needs_opener
+        except discord.HTTPException:
+            LOGGER.exception("Could not clear CWL room notice for %s", thread.id)
+            return False
+        return True
+
     async def _ensure_room_opener(self, code, season, thread, entry, picks, helpers):
         needs_opener = not entry.get("opener_message_id")
         ended = "ended" in self._season_state["seasons"][season]
@@ -176,8 +195,13 @@ class CwlThreadTasksMixin:
             thread = await self._keep_season_thread_open(str(thread.id))
             if thread is None or thread.archived:
                 return False
+        cleared = not entry.get("notice_cleared") and await self._clear_room_notice(thread, needs_opener)
+        if cleared:
+            entry = {**entry, "notice_cleared": True}
         ids = helpers.get(code, [])
         if not needs_opener and entry.get("helper_ids") == ids:
+            if cleared:
+                return await finish_on_cancel(self._save_thread_entry(str(thread.id), entry))
             return True
         async with self._helper_picks_lock:
             # A move while the rooms were opening will trigger a fresh check.
