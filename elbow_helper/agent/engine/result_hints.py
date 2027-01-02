@@ -339,7 +339,9 @@ RESULT_FIELDS = {
     "search_approved_knowledge": {
         **names("store_status?,match_status?,observed_at?,offset?,next_offset?,search_is_exhaustive?,search_complete?,truncated?"),
         "coverage?": "{visible search scope, method, counts, store completeness}",
-        "sections": [{**names("title,body,visibility"),
+        "entries?": [names("title,has_text,has_children,visibility")],
+        "hits?": [names("line,title,file,section_id,visibility")],
+        "sections?": [{**names("title,body,visibility"),
                       **names("section_id?,section_offset?,total_characters?,truncated?,next_section_offset?")}],
     },
     "remember_task_instruction": {

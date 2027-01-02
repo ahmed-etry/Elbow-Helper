@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from collections import Counter
 from datetime import datetime, timezone
+from functools import cached_property
 import logging
 from math import log1p
 from pathlib import Path
@@ -76,7 +77,19 @@ def _bm25(frequency, length, average_length):
     return 2.2 * frequency / (frequency + 1.2 * (0.25 + 0.75 * length / average_length))
 
 
-@dataclass(frozen=True, slots=True)
+def _literal(text):
+    return " ".join(text.strip().strip("`").casefold().split())
+
+
+def _inline_code(text):
+    return frozenset(_literal(item) for item in text.split("`")[1:-1:2] if item.strip())
+
+
+def _heading_at(title, depth):
+    return HEADING_SEPARATOR.join(title.split(HEADING_SEPARATOR, depth)[:depth])
+
+
+@dataclass(frozen=True)
 class KnowledgeSection:
     title: str
     body: str
@@ -86,6 +99,47 @@ class KnowledgeSection:
     part: int = 1
     parts: int = 1
     applicability: str = ""
+
+    @property
+    def file_path(self):
+        """A heading qualified by the file shown above it in the index."""
+        return self.file_name + HEADING_SEPARATOR + self.title
+
+    # Only cache text-derived features on this revision of a section. Which
+    # sections match, their scores and their positions depend on the audience.
+    @cached_property
+    def heading_only(self):
+        """A separate search document for finding private topics without their text."""
+        return KnowledgeSection(self.title, "", self.visibility, self.file_name)
+
+    @cached_property
+    def search_fields(self):
+        words = _words(self.title)
+        title = Counter(word for word in words if word not in _STOP_WORDS)
+        body = Counter(word for word in _words(self.body) if word not in _STOP_WORDS)
+        return words, title, body
+
+    @cached_property
+    def heading_literals(self):
+        leaf = self.title.rsplit(HEADING_SEPARATOR, 1)[-1]
+        return frozenset((_literal(leaf), *_inline_code(leaf)))
+
+    @cached_property
+    def body_literals(self):
+        return _inline_code(self.body)
+
+    @cached_property
+    def search_lines(self):
+        lines = [(line, frozenset(_stem(word) for word in _words(line)), _inline_code(line), None)
+                 for line in _lines(self.body)]
+        if self.body and HEADING_SEPARATOR in self.title:
+            # Include a command named only in its heading. Count the bot
+            # name for context only if this same query matches the leaf.
+            leaf = self.title.rsplit(HEADING_SEPARATOR, 1)[-1]
+            lines.append((leaf, frozenset(_stem(word) for word in self.search_fields[0]),
+                          self.heading_literals - self.body_literals,
+                          frozenset(_stem(word) for word in _words(leaf))))
+        return tuple(lines)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +156,7 @@ class KnowledgeCatalog:
         for section in sections:
             path = section.title.casefold()
             paths.setdefault(path, []).append(section)
+            paths.setdefault(section.file_path.casefold(), []).append(section)
             leaf = path.rsplit(HEADING_SEPARATOR, 1)[-1]
             leaves.setdefault(leaf, set()).add((section.file_name, path))
 
@@ -116,22 +171,49 @@ class KnowledgeCatalog:
                 selected[section] = None
         return tuple(selected)
 
-    def select(self, sections, *, titles=(), query=""):
-        """Open headings exactly; indexed file names narrow a lexical search.
+    def directory(self, sections, parent):
+        """List the visible topics in a file, or the children of one full path."""
+        key = parent.casefold()
+        entries = {}
+        parents = set()
+        for section in sections:
+            path = section.title
+            if section.file_name.casefold() == key:
+                depth = 2
+            elif path.casefold().startswith(key + HEADING_SEPARATOR):
+                depth = parent.count(HEADING_SEPARATOR) + 2
+            elif section.file_path.casefold().startswith(key + HEADING_SEPARATOR):
+                depth = parent.count(HEADING_SEPARATOR) + 1
+            else:
+                continue
+            title = _heading_at(path, depth)
+            if HEADING_SEPARATOR in path:
+                parents.add((section.file_name, _heading_at(path, 1)))
+            row = entries.setdefault((section.file_name, title), {
+                "title": title, "has_text": False, "has_children": False, "visibility": section.visibility})
+            row["has_text" if title == path else "has_children"] = True
+        for key in entries.keys() & parents:
+            entries[key]["has_children"] = True
+        return tuple(entries.values())
 
-        A filename is a container in the topic index, not a section title. Never
-        let it silently discard the accompanying query or widen visibility.
-        """
+    def select(self, sections, *, titles=(), query="", descendants=False):
+        """Open exact headings. A search may span a whole file or heading branch."""
         sections = tuple(sections)
         if not titles:
             return self.search(sections, query=query, limit=None), (
                 "lexical_ranked" if query.strip() else "browse")
         exact = self.matching_titles(sections, titles)
-        files = {value.casefold() for value in titles}
-        contained = tuple(section for section in sections if section.file_name.casefold() in files)
-        ranked = self.search(contained, query=query, limit=None) if contained else ()
-        return tuple(dict.fromkeys((*exact, *ranked))), (
-            "lexical_ranked" if contained and query.strip() else "exact_titles")
+        keys = {value.casefold() for value in titles}
+        prefixes = tuple(key + HEADING_SEPARATOR for key in keys) if query.strip() or descendants else ()
+        contained = tuple(section for section in sections if section.file_name.casefold() in keys
+                          or section.title.casefold().startswith(prefixes)
+                          or section.file_path.casefold().startswith(prefixes))
+        selected = tuple(dict.fromkeys((*exact, *contained)))
+        if query.strip() and contained:
+            # A parent can have its own introduction. Rank it on the same
+            # terms as its children instead of always putting it first.
+            return self.search(selected, query=query, limit=None), "lexical_ranked"
+        return selected, "exact_titles"
 
     def search(self, sections, *, query="", limit=8):
         phrase = _words(query)
@@ -139,12 +221,8 @@ class KnowledgeCatalog:
         if not phrase:
             return sections[:limit]
         words = set(phrase) - _STOP_WORDS
-        documents = []
-        for section in sections:
-            title_words = _words(section.title)
-            title = Counter(word for word in title_words if word not in _STOP_WORDS)
-            body = Counter(word for word in _words(section.body) if word not in _STOP_WORDS)
-            documents.append((section, title_words, title, body))
+        literal = _literal(query)
+        documents = [(section, *section.search_fields) for section in sections]
         if not documents:
             return ()
         average_title = sum(title.total() for _, _, title, _ in documents) / len(documents) or 1
@@ -160,26 +238,26 @@ class KnowledgeCatalog:
                 3 * _bm25(title[word], title_length, average_title)
                 + _bm25(body[word], body_length, average_body))
                 for word, weight in weights.items() if word in title or word in body)
-            exact = phrase == title_words
-            if exact or score:
-                ranked.append((-exact, -score, index, section))
+            # Preserve short command names even if they contain stop words.
+            heading = phrase == title_words or literal in section.heading_literals
+            exact = literal in section.body_literals
+            if heading or exact or score:
+                ranked.append((-heading, -exact, -score, index, section))
         return tuple(item[-1] for item in sorted(ranked)[:limit])
 
     def matching_lines(self, sections, searches):
-        """Every line holding words of any search, as (section, line), best first.
+        """Matching text and headings as (section, line), best first.
 
-        A line qualifies when it holds two of a search's words (its one word, for a
-        one-word search). More of a search's words come first, then more of all the
-        searched words, then the section's rank in the section search.
+        Inline command names match literally, even if a word would otherwise be
+        ignored. Other hits need two terms, or one for a single-word search.
         """
         sections = tuple(sections)
         queries = []
+        literals = set()
         for search in dict.fromkeys(searches):
+            literals.add(_literal(search))
             terms = frozenset(_stem(word) for word in _words(search) if word not in _STOP_WORDS)
-            if terms:
-                queries.append((search, terms))
-        if not queries:
-            return ()
+            queries.append((search, terms))
         searched = frozenset().union(*(terms for _, terms in queries))
         rank = {}
         for search, _ in queries:
@@ -187,15 +265,16 @@ class KnowledgeCatalog:
                 rank[section] = min(rank.get(section, position), position)
         found = []
         for order, section in enumerate(sections):
-            for number, line in enumerate(_lines(section.body)):
-                present = frozenset(_stem(word) for word in _words(line))
-                counts = [(len(terms & present), min(2, len(terms))) for _, terms in queries]
-                best = max(count for count, _ in counts)
-                if any(count >= needed for count, needed in counts):
-                    found.append((-best, -len(searched & present), rank.get(section, len(sections)),
+            for number, (line, present, code, leaf) in enumerate(section.search_lines):
+                exact = not code.isdisjoint(literals)
+                counts = [(len(terms & present), min(2, len(terms))) for _, terms in queries
+                          if terms and (leaf is None or not terms.isdisjoint(leaf))]
+                if exact or any(count >= needed for count, needed in counts):
+                    best = max((count for count, _ in counts), default=0)
+                    found.append((-exact, -best, -len(searched & present), rank.get(section, len(sections)),
                                   order, number, section, line))
-        found.sort(key=lambda item: item[:5])
-        return tuple(item[5:] for item in found)
+        found.sort(key=lambda item: item[:-2])
+        return tuple(item[-2:] for item in found)
 
     def visible_sections(self, levels=()):
         return tuple(section for section in self.active_sections
@@ -211,7 +290,7 @@ class KnowledgeCatalog:
 
 
 def select_visible_notes(sections, variant="core"):
-    """The notes carried in full, and an index of every visible note."""
+    """The notes carried in full and the top two levels of each visible file."""
     if variant == "all":
         return list(sections), ""
     return ([section for section in sections if section.file_name.startswith(("core", "clan-profiles", "culture"))],
@@ -225,14 +304,16 @@ def format_note_section(note):
 def _note_index(sections):
     files = {}
     for section in sections:
-        files.setdefault(section.file_name, {})[section.title] = None
+        title = _heading_at(section.title, 2)
+        titles = files.setdefault(section.file_name, {})
+        titles[title] = titles.get(title, False) or title != section.title
     if not files:
         return ""
-    lines = ["Every note section you may open, by file. The notes above are part of these; open the rest "
-             "with search_approved_knowledge by title."]
+    lines = ["Notes by file. In search_approved_knowledge, open titles or search any depth. "
+             "For a branch (+), pass its full path without the + as directory to list topics or as titles with a query."]
     for name, titles in files.items():
         lines.append(f"{name}:")
-        lines.extend(f"- {title}" for title in titles)
+        lines.extend(f"- {title}{' +' if branch else ''}" for title, branch in titles.items())
     return "\n".join(lines)
 
 
